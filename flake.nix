@@ -13,7 +13,7 @@
     nixosConfigurations.sicily = nixpkgs.lib.nixosSystem {
       modules = [
         ./configuration.nix
-      ]
+      ];
     };
   };
 }

@@ -1,5 +1,70 @@
 { pkgs, ... }: 
 
 {
-  
+  #BOOT EFI
+  boot.loader.systemd-boot.enable = true;
+  boot.loader.efi.canTouchEfiVariables = true;
+
+  #AMD GPU
+  boot.initrd.kernelModules = [ "amdgpu" ];
+
+  boot.kernelParams = [
+    "amdgpu.ppfeaturemask=0xffffffff"
+  ];
+
+  services.xserver.videoDrivers = [ "amdgpu" ];
+
+  hardware.graphics = {
+    enable = true;
+    enable32Bit = true;
+  };
+
+  programs.gamemode.enable = true;
+
+  services.lact.enable = true;
+
+  #LIB
+  programs.nix-ld.enable = true;
+  programs.nix-ld.libraries = with pkgs; [
+    stdenv.cc.cc
+    openssl
+    curl
+    zlib
+  ];
+
+  #TIME AND LANGUAGE
+  time.timeZone = "Europe/Amsterdam";
+
+  i18n.defaultLocale = "ru_RU.UTF-8";
+  i18n.extraLocaleSettings = {
+    LC_ADDRESS = "ru_RU.UTF-8";
+    LC_IDENTIFICATION = "ru_RU.UTF-8";
+    LC_MEASUREMENT = "ru_RU.UTF-8";
+    LC_MONETARY = "ru_RU.UTF-8";
+    LC_NAME = "ru_RU.UTF-8";
+    LC_NUMERIC = "ru_RU.UTF-8";
+    LC_PAPER = "ru_RU.UTF-8";
+    LC_TELEPHONE = "ru_RU.UTF-8";
+    LC_TIME = "ru_RU.UTF-8";
+  };
+
+  #BLUETOOTH
+  hardware.bluetooth = {
+    enable = true;
+    powerOnBoot = true;
+  };
+
+  #FONTS
+  fonts.packages = with pkgs; [
+    nerd-fonts.jetbrains-mono
+    noto-fonts
+    noto-fonts-color-emoji
+    noto-fonts-cjk-sans
+  ];
+
+  #OTHER
+  nixpkgs.config.allowUnfree = true;
+  security.rtkit.enable = true;
+  hardware.i2c.enable = true;
+  powerManagement.cpuFreqGovernor = "performance";
 }
