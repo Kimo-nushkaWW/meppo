@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, inputs, ... }:
 
 {
   imports =
@@ -12,7 +12,9 @@
     discord
     bubblewrap
     telegram-desktop
+    inputs.tg-ws-proxy.packages.${pkgs.stdenv.hostPlatform.system}.default
     vscodium
+    inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default
 
     #core utils
     nftables
