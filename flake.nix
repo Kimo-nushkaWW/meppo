@@ -4,6 +4,8 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+    qylock.url = "github:Darkkal44/qylock";
+
     quickshell = {
       url = "git+https://git.outfoxxed.me/outfoxxed/quickshell";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -25,7 +27,7 @@
     };
   };
 
-  outputs = { nixpkgs, quickshell, home-manager, ... } @ inputs: 
+  outputs = { nixpkgs, quickshell, home-manager, qylock, ... } @ inputs: 
   let 
     system = "x86_64-linux";
   in 
@@ -35,6 +37,7 @@
       specialArgs = {inherit inputs; };
       modules = [
         ./configuration.nix
+        qylock.nixosModules.default
 
         {
           nixpkgs.overlays = [ quickshell.overlays.default ];

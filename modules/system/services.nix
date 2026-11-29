@@ -2,6 +2,12 @@
 
 {
   #SERVICES
+  #sddm
+  services.displayManager.sddm = {
+    enable = true;
+    wayland.enable = true;
+  };
+
   services.udev.packages = with pkgs; [libmtp];
   services.gvfs.enable = true;
   services.dbus.enable = true;
@@ -36,6 +42,14 @@
   };
 
   #PROGRAMS
+  #qylock
+  programs.qylock = {
+    enable = true;
+    theme = "enfield";
+    sddm.enable = true;
+    quickshell.enable = true;
+  };
+
   programs.thunar = {
     enable = true;
     plugins = with pkgs.xfce; [
