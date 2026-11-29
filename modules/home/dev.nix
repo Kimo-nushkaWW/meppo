@@ -1,0 +1,178 @@
+{ pkgs, ... }:
+
+{
+  programs.git = {
+    enable = true;
+    settings = {
+      user = {
+        name = "Kimo-nushkaWW";
+        email = "redbirdshouse5@gmail.com";
+      };
+      init.defaultBranch = "main";
+    };
+  };
+
+  programs.ssh = {
+    enable = true;
+    enableDefaultConfig = false;
+    #matchBlocks."github.com" = {
+    #  hostname = "github.com";
+    #  user = "git";
+    #  identityFile = "~/.ssh/id_ed25519";
+    #  addKeysToAgent = "yes";
+    #};
+  };
+
+  programs.vscode = {
+    enable = true;
+    package = pkgs.vscodium;
+    mutableExtensionsDir = false;
+
+    profiles.default = {
+      extensions = with pkgs.vscode-extensions; [
+        jnoortheen.nix-ide
+        ms-python.python
+        monokai.theme-monokai-pro-vscode
+      ];
+
+      userSettings = {
+        "explorer.confirmDelete" = false;
+        "security.workspace.trust.untrustedFiles" = "open";
+        "editor.fontFamily" = "Monocraft";
+        "editor.cursorBlinking" = "expand";
+        "editor.cursorSmoothCaretAnimation" = "on";
+        "editor.fontLigatures" = true;
+        "workbench.editor.empty.hint" = "hidden";
+
+        "terminal.integrated.fontFamily" = "Monocraft";
+        "diffEditor.renderSideBySide" = false;
+        "diffEditor.ignoreTrimWhitespace" = false;
+        "emmet.triggerExpansionOnTab" = true;
+
+        "files.autoSave" = "afterDelay";
+        "files.autoSaveDelay" = 1000;
+        "workbench.colorTheme" = "Monokai Pro";
+        "explorer.fileNesting.patterns" = {
+          "*.ts" = "\${capture}.js";
+          "*.js" = "\${capture}.js.map, \${capture}.min.js, \${capture}.d.ts";
+          "*.jsx" = "\${capture}.js";
+          "*.tsx" = "\${capture}.ts";
+          "tsconfig.json" = "tsconfig.*.json";
+          "package.json" = "package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lockb, bun.lock";
+          "*.sqlite" = "\${capture}.\${extname}-*";
+          "*.db" = "\${capture}.\${extname}-*";
+          "*.sqlite3" = "\${capture}.\${extname}-*";
+          "*.db3" = "\${capture}.\${extname}-*";
+          "*.sdb" = "\${capture}.\${extname}-*";
+          "*.s3db" = "\${capture}.\${extname}-*";
+        };
+
+        # Настройки редактора
+        "editor.minimap.enabled" = true;
+        "editor.fontSize" = 17;
+        "editor.find.seedSearchStringFromSelection" = "selection";
+        "editor.autoClosingComments" = "always";
+        "editor.autoClosingQuotes" = "always";
+        "editor.definitionLinkOpensInPeek" = true;
+        "explorer.autoReveal" = false;
+        "workbench.list.openMode" = "doubleClick";
+        "editor.hover.delay" = 1000;
+        "editor.stickyScroll.enabled" = false;
+        "editor.scrollbar.horizontal" = "visible";
+        "editor.scrollbar.vertical" = "visible";
+        "editor.scrollbar.scrollByPage" = true;
+        "editor.selectionHighlight" = false;
+        "editor.unicodeHighlight.ambiguousCharacters" = false;
+        "editor.unicodeHighlight.includeStrings" = false;
+        "search.defaultViewMode" = "tree";
+        "debug.inlineValues" = "on";
+        "debug.terminal.clearBeforeReusing" = true;
+        "workbench.editor.enablePreview" = false;
+
+        # Настройки терминала
+        "terminal.integrated.cursorStyle" = "line";
+        "terminal.integrated.cursorBlinking" = true;
+        "terminal.integrated.cursorWidth" = 2;
+        "terminal.integrated.fontSize" = 19;
+
+        # Отключение ненужных функций
+        "editor.accessibilitySupport" = "off";
+        "editor.roundedSelection" = false;
+        "window.density.editorTabHeight" = "compact";
+        "window.commandCenter" = false;
+        "explorer.compactFolders" = false;
+        "workbench.startupEditor" = "none";
+        "workbench.cloudChanges.autoResume" = "off";
+        "workbench.cloudChanges.continueOn" = "off";
+        "workbench.enableExperiments" = false;
+        "workbench.quickOpen.closeOnFocusLost" = false;
+
+        # Настройки Go и Python
+        "gopls" = {
+          "ui.navigation.expandWorkspaceToModule" = true;
+        };
+        "python.languageServer" = "Jedi";
+        "python.analysis.typeCheckingMode" = "off";
+        "python.analysis.diagnosticMode" = "workspace";
+        "python.analysis.autoSearchPaths" = true;
+        "python.analysis.autoImportCompletions" = true;
+        "python.analysis.importFormat" = "absolute";
+        "python.analysis.completeFunctionParens" = true;
+        "python.analysis.autoFormatStrings" = true;
+        "python.analysis.indexing" = true;
+
+        # Дополнительные настройки
+        "editor.inlineSuggest.showToolbar" = "always";
+        "terminal.integrated.allowedLinkSchemes" = [
+          "file"
+          "http"
+          "https"
+          "mailto"
+          "vscode"
+          "vscode-insiders"
+          "docker-desktop"
+        ];
+
+        # Настройки Nix (nixd + alejandra)
+        "nix.enableLanguageServer" = true;
+        "nix.serverPath" = "nixd";
+        "nix.formatterPath" = "alejandra";
+        "nix.serverSettings" = {
+          "nixd" = {
+            "nixpkgs" = {
+              "expr" = "import <nixpkgs> { }";
+            };
+            "formatting" = {
+              "command" = [ "alejandra" ];
+            };
+            "options" = {
+              "nixos" = {
+                "expr" = "(builtins.getFlake \"/home/kimo/meppo\").nixosConfigurations.sicily.options";
+              };
+              "home-manager" = {
+                "expr" = "(builtins.getFlake \"/home/kimo/meppo\").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []";
+              };
+            };
+          };
+        };
+      };
+    };
+  };
+
+  home.packages = with pkgs; [
+    zip
+    unzip
+    nixd
+    alejandra
+
+    # python
+    uv
+    (python3.withPackages (ps:
+      with ps; [
+        dbus-python
+        pygobject3
+        flask
+        requests
+      ]))
+  ];
+}

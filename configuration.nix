@@ -13,13 +13,10 @@
     bubblewrap
     telegram-desktop
     inputs.tg-ws-proxy.packages.${pkgs.stdenv.hostPlatform.system}.default
-    vscodium
-    inputs.zen-browser.packages.${pkgs.stdenv.hostPlatform.system}.default
 
     #core utils
     nftables
     vim 
-    git
     wget
     curl
     lact
@@ -27,16 +24,6 @@
     libva-utils
     mesa-demos
     xdg-utils
-
-    #python
-    uv
-    (python3.withPackages (ps:
-      with ps; [
-        dbus-python
-        pygobject3
-        flask
-        requests
-      ]))
 
     # audio / media
     pavucontrol

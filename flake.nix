@@ -3,6 +3,17 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    quickshell = {
+      url = "git+https://outfoxxed.me";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     tg-ws-proxy = {
       url = "github:pialtor/tg-ws-proxy-flake";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -14,7 +25,7 @@
     };
   };
 
-  outputs = { nixpkgs, tg-ws-proxy, zen-browser, ... } @ inputs: 
+  outputs = { nixpkgs, quickshell, home-manager, ... } @ inputs: 
   let 
     system = "x86_64-linux";
   in 
@@ -25,6 +36,18 @@
       modules = [
         ./configuration.nix
       ];
+      {
+          nixpkgs.overlays = [ quickshell.overlays.default ];
+      }
+      home-manager.nixosModules.home-manager
+      {
+          home-manager = {
+            useGlobalPkgs = true;
+            useUserPackages = true;
+            backupFileExtension = "hm-backup";
+            users.kimo = import ./home.nix;
+            extraSpecialArgs = { inherit inputs; };
+          };
+      };
     };
-  };
-}
+  }
