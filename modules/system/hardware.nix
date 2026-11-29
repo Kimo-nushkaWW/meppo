@@ -36,7 +36,7 @@
   ];
 
   #TIME AND LANGUAGE
-  time.timeZone = "Europe/Amsterdam";
+  time.timeZone = "Asia/Yekaterinburg";
 
   i18n.defaultLocale = "ru_RU.UTF-8";
   i18n.extraLocaleSettings = {

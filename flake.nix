@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     quickshell = {
-      url = "git+https://outfoxxed.me";
+      url = "git+https://git.outfoxxed.me/outfoxxed/quickshell";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -35,19 +35,22 @@
       specialArgs = {inherit inputs; };
       modules = [
         ./configuration.nix
-      ];
-      {
+
+        {
           nixpkgs.overlays = [ quickshell.overlays.default ];
-      }
-      home-manager.nixosModules.home-manager
-      {
+        }
+        home-manager.nixosModules.home-manager
+        {
           home-manager = {
             useGlobalPkgs = true;
             useUserPackages = true;
             backupFileExtension = "hm-backup";
             users.kimo = import ./home.nix;
-            extraSpecialArgs = { inherit inputs; };
+              extraSpecialArgs = { inherit inputs; };
           };
-      };
+        }
+      ];
+      
     };
-  }
+  };
+}
