@@ -36,7 +36,6 @@
         esbenp.prettier-vscode
         golang.go
         gruntfuggly.todo-tree
-        jeanp413.open-remote-ssh
         jnoortheen.nix-ide
         llvm-vs-code-extensions.vscode-clangd
         ms-python.debugpy
