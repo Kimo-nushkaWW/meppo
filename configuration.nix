@@ -30,7 +30,6 @@
 
     # file management
     gvfs
-    mtpfs
     jmtpfs
     libmtp
     usbutils
