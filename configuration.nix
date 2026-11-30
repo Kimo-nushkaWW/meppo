@@ -32,8 +32,7 @@
     gvfs
     libmtp
     usbutils
-    xfce.thunar
-    xfce.tumbler
+    tumbler
     file-roller
 
     # jellyfin stack
