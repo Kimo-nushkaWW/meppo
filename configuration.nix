@@ -23,6 +23,7 @@
     radeontop
     libva-utils
     mesa-demos
+    fuzzel
     xdg-utils
 
     # audio / media
