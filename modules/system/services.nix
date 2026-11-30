@@ -1,4 +1,4 @@
-{pkgs, inputs, ...}: 
+{pkgs, ...}: 
 
 {
   #SERVICES
@@ -42,6 +42,11 @@
   };
 
   #PROGRAMS
+  #steam
+  programs.steam = {
+    enable = true;
+  };
+
   #qylock
   programs.qylock = {
     enable = true;

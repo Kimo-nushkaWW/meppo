@@ -7,9 +7,15 @@ input {
         }
     }
     mouse {
-        // accel-profile "flat" // раскомментируйте для отключения акселерации мыши (полезно в играх)
+        accel-speed 0
+        accel-profile "flat"
     }
     focus-follows-mouse max-scroll-amount="0%"
+}
+
+cursor {
+    xcursor-theme "Bibata-Modern-Classic"
+    xcursor-size 24
 }
 
 // 2. Мониторы (узнайте точные имена через команду `niri msg outputs`)

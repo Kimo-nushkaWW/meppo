@@ -1,4 +1,4 @@
-{ config, lib, pkgs, inputs, ... }:
+{pkgs, inputs, ... }:
 
 {
   imports =
@@ -25,6 +25,7 @@
     mesa-demos
     fuzzel
     xdg-utils
+    xwayland-satellite
 
     # audio / media
     pavucontrol
