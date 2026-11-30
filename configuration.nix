@@ -30,7 +30,6 @@
 
     # file management
     gvfs
-    jmtpfs
     libmtp
     usbutils
     xfce.thunar
