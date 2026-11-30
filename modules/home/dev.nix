@@ -26,13 +26,22 @@
   programs.vscode = {
     enable = true;
     package = pkgs.vscodium;
-    mutableExtensionsDir = false;
+    mutableExtensionsDir = true;
 
     profiles.default = {
       extensions = with pkgs.vscode-extensions; [
+        charliermarsh.ruff
+        dbaeumer.vscode-eslint
+        eamodio.gitlens
+        esbenp.prettier-vscode
+        golang.go
+        gruntfuggly.todo-tree
+        jeanp413.open-remote-ssh
         jnoortheen.nix-ide
+        llvm-vs-code-extensions.vscode-clangd
+        ms-python.debugpy
         ms-python.python
-        monokai.theme-monokai-pro-vscode
+        pkief.material-icon-theme
       ];
 
       userSettings = {
