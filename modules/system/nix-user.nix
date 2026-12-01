@@ -1,9 +1,12 @@
 { pkgs, ... }:
 
 {
+  programs.fish.enable = true;
+
   #USER
   users.users.kimo = {
     isNormalUser = true;
+    shell = pkgs.fish;
     extraGroups = ["wheel" "i2c" "networkmanager"];
     packages = with pkgs; [tree];
   };
