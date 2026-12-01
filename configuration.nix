@@ -9,10 +9,14 @@
 
   environment.systemPackages = with pkgs; [
     #other
-    discord
     bubblewrap
-    telegram-desktop
     inputs.tg-ws-proxy.packages.${pkgs.stdenv.hostPlatform.system}.default
+    onlyoffice-desktopeditors
+
+    # wayland / display
+    wl-clipboard
+    wl-clip-persist
+    cliphist
 
     #core utils
     nftables
@@ -41,7 +45,6 @@
     jellyfin-desktop
 
     # display / notifications
-    kitty
     nitch
   ];
 

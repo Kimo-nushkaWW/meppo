@@ -1,4 +1,4 @@
-// 1. Ввод (клавиатура и мышь)
+//input zalupa
 input {
     keyboard {
         xkb {
@@ -7,7 +7,7 @@ input {
         }
     }
     mouse {
-        accel-speed 0
+        accel-speed 0.2
         accel-profile "flat"
     }
     focus-follows-mouse max-scroll-amount="0%"
@@ -18,7 +18,7 @@ cursor {
     xcursor-size 24
 }
 
-// 2. Мониторы (узнайте точные имена через команду `niri msg outputs`)
+//monitors
 output "DP-1" {
     mode "2560x1440@164.835"
     scale 1
@@ -27,22 +27,50 @@ output "DP-1" {
     variable-refresh-rate on-demand=true
     focus-at-startup
 }
-
-// Правый монитор: Samsung LC27RG50 (включаем 240 Гц вместо 60 Гц)
 output "DP-2" {
     mode "1920x1080@239.760"
     scale 1
     transform "normal"
-    position x=2560 y=0
+    position x=2560 y=180
 }
 
-// 3. Автозапуск при входе в сессию
+//autostart
+spawn-at-startup "swww-daemon"
 spawn-at-startup "quickshell"
 spawn-at-startup "xwayland-satellite"
+spawn-at-startup "Telegram"
+spawn-at-startup "zen-beta"
+spawn-at-startup "discord"
 
-// 4. Внешний вид и макет окон
+//clipboard
+spawn-at-startup "wl-clip-persist" "--clipboard" "regular"
+spawn-at-startup "wl-paste" "--type" "text" "--watch" "cliphist" "store"
+spawn-at-startup "wl-paste" "--type" "image" "--watch" "cliphist" "store"
+
+//window rules
+window-rule {
+    match at-startup=true app-id="org.telegram.desktop"
+    open-on-output "DP-2"
+}
+
+window-rule {
+    match at-startup=true app-id="zen-beta"
+    open-on-output "DP-2"
+}
+
+window-rule {
+    match at-startup=true app-id="discord"
+    open-on-output "DP-2"
+}
+
+window-rule {
+    geometry-corner-radius 10
+    clip-to-geometry true
+}
+
+//hui znaet cho pisat`
 layout {
-    gaps 8
+    gaps 16
     center-focused-column "never"
 
     preset-column-widths {
@@ -53,63 +81,48 @@ layout {
 
     default-column-width { proportion 0.5; }
 
-    focus-ring {
-        width 2
-        active-color "#cba6f7"   // акцент Catppuccin Mauve
-        inactive-color "#313244"
-    }
+    //focus-ring {
+    //    width 2
+    //    active-color "#ffffff"
+    //    inactive-color "#313244"
+    //}
 
     border {
         off
     }
 }
 
-// Убираем рамки заголовков у окон (CSD) и задаём скругления
 prefer-no-csd
 
-window-rule {
-    geometry-corner-radius 10
-    clip-to-geometry true
-}
-
-// 5. Горячие клавиши (Mod = клавиша Super / Win)
+//keybinds
 binds {
-    // Справка по всем биндам
     Mod+Shift+Slash { show-hotkey-overlay; }
 
-    // Основные программы
     Mod+T { spawn "kitty"; }
-    Mod+D { spawn "fuzzel"; }
+    Mod+E { spawn "thunar"; }
+    Mod+Space { spawn "fuzzel"; }
     Mod+Escape { spawn "qylock-lock"; }
 
-    // Управление окнами
-    Mod+Q { close-window; }
+    Mod+S repeat=false { toggle-overview; }
+    Mod+Q repeat=false { close-window; }
     Mod+F { maximize-column; }
     Mod+Shift+F { fullscreen-window; }
     Mod+R { switch-preset-column-width; }
-    Mod+V { toggle-window-floating; }
+    Mod+H { toggle-window-floating; }
 
-    // Навигация по окнам и колонкам (стрелки и HJKL)
     Mod+Left  { focus-column-left; }
     Mod+Right { focus-column-right; }
     Mod+Down  { focus-window-down; }
     Mod+Up    { focus-window-up; }
-    Mod+H     { focus-column-left; }
-    Mod+L     { focus-column-right; }
-    Mod+J     { focus-window-down; }
-    Mod+K     { focus-window-up; }
 
-    // Перемещение окон
     Mod+Ctrl+Left  { move-column-left; }
     Mod+Ctrl+Right { move-column-right; }
     Mod+Ctrl+H     { move-column-left; }
     Mod+Ctrl+L     { move-column-right; }
 
-    // Навигация между мониторами
     Mod+Shift+Left  { focus-monitor-left; }
     Mod+Shift+Right { focus-monitor-right; }
 
-    // Рабочие столы (воркспейсы)
     Mod+1 { focus-workspace 1; }
     Mod+2 { focus-workspace 2; }
     Mod+3 { focus-workspace 3; }
@@ -122,17 +135,15 @@ binds {
     Mod+Shift+4 { move-column-to-workspace 4; }
     Mod+Shift+5 { move-column-to-workspace 5; }
 
-    // Скролл ленты колесом мыши с зажатым Super
     Mod+WheelScrollDown      cooldown-ms=150 { focus-workspace-down; }
     Mod+WheelScrollUp        cooldown-ms=150 { focus-workspace-up; }
     Mod+Ctrl+WheelScrollDown cooldown-ms=150 { focus-column-right; }
     Mod+Ctrl+WheelScrollUp   cooldown-ms=150 { focus-column-left; }
 
-    // Скриншоты (встроенный инструмент Niri!)
-    Print { screenshot; }
-    Ctrl+Print { screenshot-screen; }
-    Alt+Print { screenshot-window; }
+    Mod+C { screenshot; }
+    Mod+Shift+C { screenshot-screen; }
 
-    // Выход из Niri
     Mod+Shift+E { quit; }
 }
+
+include "colors.kdl"
