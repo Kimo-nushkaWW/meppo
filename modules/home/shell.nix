@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ ... }:
 
 {
 
@@ -7,20 +7,23 @@
     nrs = "sudo nixos-rebuild switch --flake ~/meppo#sicily";
   };
 
-  programs.fish.enable = true;
+  programs.fish = {
+    enable = true;
 
-  functions = {
-    wallpaper = {
-      body = ''
-        if test (count $argv) -eq 0
-          echo "need path: wallpaper <file>"
-          return 1
-        end
+    functions = {
+      wallpaper = {
+        body = ''
+          if test (count $argv) -eq 0
+            echo "need path: wallpaper <file>"
+            return 1
+          end
 
-        set -l img (realpath $argv)
-        swww img "$img" --transition-type grow
-        and matugen image "$img"
-      '';
+          set -l img (realpath $argv)
+          awww img "$img" --transition-type grow
+          and matugen image "$img"
+        '';
+      };
     };
   };
+
 }

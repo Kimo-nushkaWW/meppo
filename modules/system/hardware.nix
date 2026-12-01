@@ -67,7 +67,7 @@
     vista-fonts    
     liberation_ttf     
     dejavu_fonts
-    Monocraft
+    monocraft
   ];
 
   #OTHER
