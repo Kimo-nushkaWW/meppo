@@ -20,23 +20,15 @@ ShellRoot {
 
     NiriWatcher {
         id: niriWatcher
-        currentReplicaScreenName: root.replicaScreen.name
+        replicaX: root.globalX
+        replicaY: root.globalY
+        replicaWidth: 86
+        replicaHeight: 76
         isBusy: root.mode === "launcher"
 
         onDodgeRequested: (targetX, targetY) => {
-            // Запоминаем место перед побегом
-            root.savedX = root.globalX;
-            root.savedY = root.globalY;
-
-            // Перелетаем на свободный монитор
             root.globalX = targetX;
             root.globalY = targetY;
-        }
-
-        onRestoreRequested: {
-            // Возвращаемся обратно после сворачивания/закрытия игры
-            root.globalX = root.savedX;
-            root.globalY = root.savedY;
         }
     }
 
@@ -152,6 +144,8 @@ ShellRoot {
                 ReplicaAvatar {
                     anchors.fill: parent
                     mode: root.mode
+                    posX: root.globalX
+                    posY: root.globalY
                     visible: !(root.mode === "launcher" && win.isTargetScreen)
                 }
 

@@ -4,45 +4,89 @@ Item {
     id: avatar
     property string mode: "idle"
 
-    transform: Translate {
-        id: floatTransform
-        y: 0
+    property real posX: 0
+    property real posY: 0
 
+    // Текущее визуальное отклонение кончиков ушей и лапок
+    property real bendX: 0
+    property real bendY: 0
+
+    // Скорость (импульс), которая постепенно затухает и пружинит
+    property real velX: 0
+    property real velY: 0
+
+    property real lastX: posX
+    property real lastY: posY
+    property bool initialized: false
+
+    // Физический цикл (60 кадров в секунду): моделирует реальную пружину с трением
+    Timer {
+        interval: 16
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!avatar.initialized) {
+                avatar.lastX = avatar.posX;
+                avatar.lastY = avatar.posY;
+                avatar.initialized = true;
+                return;
+            }
+
+            // 1. Вычисляем мгновенное смещение за кадр
+            const dx = avatar.posX - avatar.lastX;
+            const dy = avatar.posY - avatar.lastY;
+            avatar.lastX = avatar.posX;
+            avatar.lastY = avatar.posY;
+
+            // 2. Добавляем импульс от движения (в противоположную сторону)
+            avatar.velX += -dx * 0.45;
+            avatar.velY += -dy * 0.40;
+
+            // 3. Сила упругости пружины (тянет кончики обратно в 0)
+            const stiffness = 0.18;
+            avatar.velX -= avatar.bendX * stiffness;
+            avatar.velY -= avatar.bendY * stiffness;
+
+            // 4. Сопротивление среды / затухание (чтобы ушки колебались 2-3 раза и замирали)
+            const damping = 0.78;
+            avatar.velX *= damping;
+            avatar.velY *= damping;
+
+            // 5. Применяем скорость к углу изгиба и ограничиваем максимум
+            avatar.bendX = Math.max(-24, Math.min(24, avatar.bendX + avatar.velX));
+            avatar.bendY = Math.max(-18, Math.min(18, avatar.bendY + avatar.velY));
+
+            // 6. Перерисовываем Canvas, если есть заметное движение
+            if (Math.abs(avatar.bendX) > 0.05 || Math.abs(avatar.bendY) > 0.05 ||
+                Math.abs(avatar.velX) > 0.05 || Math.abs(avatar.velY) > 0.05) {
+                earsCanvas.requestPaint();
+            }
+        }
+    }
+
+    // Визуальное парение в невесомости
+    transform: Translate {
+        y: 0
         SequentialAnimation on y {
-            // Парит, пока не открыто меню; при захвате мышью или в меню плавно останавливается
             running: avatar.mode !== "launcher"
             loops: Animation.Infinite
-
-            NumberAnimation {
-                to: -7
-                duration: 1800
-                easing.type: Easing.InOutSine
-            }
-            NumberAnimation {
-                to: 7
-                duration: 1800
-                easing.type: Easing.InOutSine
-            }
+            NumberAnimation { to: -6; duration: 1800; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 6; duration: 1800; easing.type: Easing.InOutSine }
         }
     }
 
-    SequentialAnimation on rotation {
+    property real idleTilt: 0
+    SequentialAnimation on idleTilt {
         running: avatar.mode !== "launcher"
         loops: Animation.Infinite
-
-        NumberAnimation {
-            to: 5
-            duration: 2400
-            easing.type: Easing.InOutSine
-        }
-        NumberAnimation {
-            to: -5
-            duration: 2400
-            easing.type: Easing.InOutSine
-        }
+        NumberAnimation { to: 3.5; duration: 2400; easing.type: Easing.InOutSine }
+        NumberAnimation { to: -3.5; duration: 2400; easing.type: Easing.InOutSine }
     }
 
-    // 1. Ушки и нижние плавники (рисуются позади тела)
+    // Итоговый угол корпуса = фоновое покачивание + наклон от инерции при движении
+    rotation: idleTilt + Math.max(-18, Math.min(18, -avatar.bendX * 0.65))
+
+    // 1. Ушки и нижние плавники
     Canvas {
         id: earsCanvas
         anchors.fill: parent
@@ -62,12 +106,24 @@ Item {
             ctx.lineJoin = "round";
 
             const s = earSpread;
+            const bx = avatar.bendX;
+            const by = avatar.bendY;
 
             // Левое верхнее ушко
             ctx.beginPath();
             ctx.moveTo(width * 0.28, height * 0.44);
-            ctx.quadraticCurveTo(width * (0.12 - s), height * 0.16, width * (0.06 - s), height * 0.04);
-            ctx.quadraticCurveTo(width * (0.24 - s), height * 0.14, width * 0.36, height * 0.38);
+            ctx.quadraticCurveTo(
+                width * (0.12 - s) + bx * 0.45,
+                height * 0.16 + by * 0.45,
+                width * (0.06 - s) + bx,
+                height * 0.04 + by
+            );
+            ctx.quadraticCurveTo(
+                width * (0.24 - s) + bx * 0.45,
+                height * 0.14 + by * 0.45,
+                width * 0.36,
+                height * 0.38
+            );
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
@@ -75,8 +131,18 @@ Item {
             // Правое верхнее ушко
             ctx.beginPath();
             ctx.moveTo(width * 0.72, height * 0.44);
-            ctx.quadraticCurveTo(width * (0.88 + s), height * 0.16, width * (0.94 + s), height * 0.04);
-            ctx.quadraticCurveTo(width * (0.76 + s), height * 0.14, width * 0.64, height * 0.38);
+            ctx.quadraticCurveTo(
+                width * (0.88 + s) + bx * 0.45,
+                height * 0.16 + by * 0.45,
+                width * (0.94 + s) + bx,
+                height * 0.04 + by
+            );
+            ctx.quadraticCurveTo(
+                width * (0.76 + s) + bx * 0.45,
+                height * 0.14 + by * 0.45,
+                width * 0.64,
+                height * 0.38
+            );
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
@@ -84,7 +150,12 @@ Item {
             // Левый нижний плавник
             ctx.beginPath();
             ctx.moveTo(width * 0.30, height * 0.78);
-            ctx.lineTo(width * 0.33, height * 0.96);
+            ctx.quadraticCurveTo(
+                width * 0.31 + bx * 0.35,
+                height * 0.88 + by * 0.35,
+                width * 0.33 + bx * 0.75,
+                height * 0.96 + by * 0.55
+            );
             ctx.lineTo(width * 0.41, height * 0.82);
             ctx.closePath();
             ctx.fill();
@@ -93,7 +164,12 @@ Item {
             // Правый нижний плавник
             ctx.beginPath();
             ctx.moveTo(width * 0.70, height * 0.78);
-            ctx.lineTo(width * 0.67, height * 0.96);
+            ctx.quadraticCurveTo(
+                width * 0.69 + bx * 0.35,
+                height * 0.88 + by * 0.35,
+                width * 0.67 + bx * 0.75,
+                height * 0.96 + by * 0.55
+            );
             ctx.lineTo(width * 0.59, height * 0.82);
             ctx.closePath();
             ctx.fill();
@@ -101,7 +177,7 @@ Item {
         }
     }
 
-    // 2. Основной корпус (смещён ниже, чтобы сверху поместились ушки)
+    // 2. Основной корпус
     Rectangle {
         id: body
         anchors.horizontalCenter: parent.horizontalCenter
@@ -136,9 +212,11 @@ Item {
             }
         }
 
+        // Глаза тоже слегка сдвигаются по инерции
         Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            y: parent.height * 0.30
+            anchors.horizontalCenterOffset: -avatar.bendX * 0.22
+            y: parent.height * 0.30 - avatar.bendY * 0.18
             spacing: parent.width * 0.22
 
             Rectangle {

@@ -2,69 +2,151 @@ import Quickshell
 import Quickshell.Io
 import QtQuick
 
-Item {
+QtObject {
     id: watcher
 
-    // Входные данные от главного shell.qml
-    required property string currentReplicaScreenName
-    required property bool isBusy // true, если пользователь тащит Реплику мышью или открыто меню
+    required property real replicaX
+    required property real replicaY
+    required property real replicaWidth
+    required property real replicaHeight
+    required property bool isBusy
 
-    // Внутреннее состояние уклонения
-    property bool isDodging: false
-
-    // Сигналы, которые мы отправляем в shell.qml
     signal dodgeRequested(real targetX, real targetY)
-    signal restoreRequested()
 
-    // Постоянный поток событий Niri
-    Process {
-        id: eventStream
+    property Process eventStream: Process {
         command: ["niri", "msg", "-j", "event-stream"]
         running: true
 
         stdout: SplitParser {
             onRead: (line) => {
-                try {
-                    const event = JSON.parse(line);
-                    if (event.WindowFocusChanged || event.WindowOpenedOrChanged || event.WindowClosed) {
-                        checkWindowProc.running = true;
-                    }
-                } catch (e) {}
+                if (line.includes("Window") || line.includes("Workspace")) {
+                    debounceTimer.restart();
+                }
             }
         }
     }
 
-    // Проверка активного окна на полноэкранный режим или игру
-    Process {
-        id: checkWindowProc
-        command: ["niri", "msg", "-j", "focused-window"]
+    property Timer debounceTimer: Timer {
+        interval: 100
+        repeat: false
+        onTriggered: {
+            if (!watcher.isBusy) {
+                checkLayoutProc.running = false;
+                checkLayoutProc.running = true;
+            }
+        }
+    }
 
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: (data) => {
+    property Process checkLayoutProc: Process {
+        command: ["sh", "-c", "niri msg -j workspaces && echo '|||SPLIT|||' && niri msg -j windows"]
+
+        // StdioCollector надёжно собирает весь вывод команды до её завершения
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const parts = this.text.split("|||SPLIT|||");
+                if (parts.length < 2) return;
+
                 try {
-                    const win = JSON.parse(data);
-                    if (!win) return;
+                    const workspaces = JSON.parse(parts[0].trim());
+                    const windows = JSON.parse(parts[1].trim());
 
-                    const isGameOrFullscreen = win.is_fullscreen ||
-                        (win.app_id && (win.app_id.startsWith("steam_app_") || win.app_id === "dota2"));
-
-                    if (isGameOrFullscreen && !watcher.isBusy) {
-                        // Ищем свободный монитор (не тот, на котором открыта игра)
-                        const freeScreen = Quickshell.screens.find(s => s.name !== win.output);
-
-                        if (freeScreen && watcher.currentReplicaScreenName === win.output) {
-                            watcher.isDodging = true;
-                            // Вычисляем координаты правого верхнего угла свободного экрана
-                            const targetX = freeScreen.x + freeScreen.width - 140;
-                            const targetY = freeScreen.y + 40;
-                            watcher.dodgeRequested(targetX, targetY);
+                    // 1. Находим активные воркспейсы на каждом мониторе
+                    const activeWsMap = {};
+                    for (const ws of workspaces) {
+                        if (ws.is_active && ws.output) {
+                            const scr = Quickshell.screens.find(s => s.name === ws.output);
+                            if (scr) {
+                                activeWsMap[ws.id] = scr;
+                            }
                         }
-                    } else if (!isGameOrFullscreen && watcher.isDodging && !watcher.isBusy) {
-                        watcher.isDodging = false;
-                        watcher.restoreRequested();
                     }
-                } catch (e) {}
+
+                    // 2. Собираем координаты всех видимых окон
+                    const obstacles = [];
+                    for (const win of windows) {
+                        const scr = activeWsMap[win.workspace_id];
+                        if (!scr || !win.layout || !win.layout.window_size) continue;
+
+                        const w = win.layout.window_size[0];
+                        const h = win.layout.window_size[1];
+
+                        // Если окно не в fullscreen и у него нет позиции во вьюпорте — оно за кадром ленты
+                        const isFullscreen = (w >= scr.width && h >= scr.height);
+                        if (!win.layout.tile_pos_in_workspace_view && !isFullscreen) {
+                            continue;
+                        }
+
+                        let localX = win.layout.tile_pos_in_workspace_view ? win.layout.tile_pos_in_workspace_view[0] : 0;
+                        let localY = win.layout.tile_pos_in_workspace_view ? win.layout.tile_pos_in_workspace_view[1] : 0;
+
+                        if (win.layout.window_offset_in_tile) {
+                            localX += win.layout.window_offset_in_tile[0];
+                            localY += win.layout.window_offset_in_tile[1];
+                        }
+
+                        // Отсекаем окна, которые ушли за край монитора
+                        if (localX + w <= 0 || localX >= scr.width || localY + h <= 0 || localY >= scr.height) {
+                            continue;
+                        }
+
+                        obstacles.push({
+                            x: scr.x + localX,
+                            y: scr.y + localY,
+                            w: w,
+                            h: h
+                        });
+                    }
+
+                    const isOverlapping = (rx, ry, rw, rh) => {
+                        const pad = 8;
+                        for (const obs of obstacles) {
+                            const noOverlap =
+                                (rx + rw + pad) <= obs.x ||
+                                (rx - pad) >= (obs.x + obs.w) ||
+                                (ry + rh + pad) <= obs.y ||
+                                (ry - pad) >= (obs.y + obs.h);
+                            if (!noOverlap) return true;
+                        }
+                        return false;
+                    };
+
+                    // 3. Проверяем, накрыта ли сейчас Реплика
+                    const covered = isOverlapping(watcher.replicaX, watcher.replicaY, watcher.replicaWidth, watcher.replicaHeight);
+
+                    if (!covered) return;
+
+                    // 4. Ищем ближайшую свободную точку по сетке на всех мониторах
+                    let bestX = null;
+                    let bestY = null;
+                    let minDist = Infinity;
+                    const step = 40;
+                    const margin = 20;
+
+                    for (const scr of Quickshell.screens) {
+                        const maxX = scr.x + scr.width - watcher.replicaWidth - margin;
+                        const maxY = scr.y + scr.height - watcher.replicaHeight - margin;
+
+                        for (let cx = scr.x + margin; cx <= maxX; cx += step) {
+                            for (let cy = scr.y + margin; cy <= maxY; cy += step) {
+                                if (!isOverlapping(cx, cy, watcher.replicaWidth, watcher.replicaHeight)) {
+                                    const dist = Math.hypot(cx - watcher.replicaX, cy - watcher.replicaY);
+                                    if (dist < minDist) {
+                                        minDist = dist;
+                                        bestX = cx;
+                                        bestY = cy;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (bestX !== null && bestY !== null) {
+                        console.log("[NiriWatcher] Перелёт в ближайшую свободную точку:", bestX, bestY);
+                        watcher.dodgeRequested(bestX, bestY);
+                    }
+                } catch (e) {
+                    console.log("[NiriWatcher] Ошибка:", e);
+                }
             }
         }
     }
