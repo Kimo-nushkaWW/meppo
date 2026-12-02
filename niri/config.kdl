@@ -41,6 +41,7 @@ spawn-at-startup "xwayland-satellite"
 spawn-at-startup "Telegram"
 spawn-at-startup "zen-beta"
 spawn-at-startup "discord"
+spawn-at-startup "Throne"
 
 //clipboard
 spawn-at-startup "wl-clip-persist" "--clipboard" "regular"
@@ -100,8 +101,9 @@ binds {
 
     Mod+T { spawn "kitty"; }
     Mod+E { spawn "thunar"; }
-    Mod+Space { spawn "fuzzel"; }
+    Mod+Space { spawn "quickshell" "ipc" "call" "replica" "toggleMenu"; }
     Mod+Escape { spawn "qylock-lock"; }
+    Mod+V { spawn "sh" "-c" "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
 
     Mod+S repeat=false { toggle-overview; }
     Mod+Q repeat=false { close-window; }

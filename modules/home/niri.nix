@@ -2,6 +2,8 @@
 
 {
   home.packages = with pkgs; [
+    quickshell
+    kdePackages.qtdeclarative
     awww
     matugen
   ];
@@ -12,7 +14,7 @@
 
   #QUICKSHELL
   xdg.configFile."quickshell".source =
-    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/meppo/quickshell";
+    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/meppo/replica";
 
   #MATUGEN
   xdg.configFile."matugen".source =
