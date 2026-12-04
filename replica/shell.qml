@@ -10,8 +10,61 @@ ShellRoot {
     property real globalX: 2400
     property real globalY: 40
 
-    readonly property var expandedModes: ["launcher", "notifications", "settings"]
-    readonly property bool isExpanded: expandedModes.includes(mode)
+    // ЕДИНЫЙ РЕЕСТР МОДУЛЕЙ
+    // Чтобы добавить новый модуль, просто допишите объект в этот массив!
+    property var modulesRegistry: [
+        {
+            id: "launcher",
+            name: "Приложения",
+            desc: "Поиск и запуск программ",
+            type: "panel",
+            file: "modules/LauncherMenu.qml",
+            w: 460,
+            h: 380,
+            enabled: true
+        },
+        {
+            id: "notifications",
+            name: "Уведомления",
+            desc: "Всплывающие облачка и история",
+            type: "panel",
+            file: "modules/NotificationPanel.qml",
+            w: 420,
+            h: 440,
+            enabled: true
+        },
+        {
+            id: "dodge",
+            name: "Уклонение от окон",
+            desc: "Авто-перелёт на свободное место",
+            type: "service",
+            file: "",
+            w: 0,
+            h: 0,
+            enabled: true
+        }
+    ]
+
+    function isModuleEnabled(modId) {
+        const mod = modulesRegistry.find(m => m.id === modId);
+        return mod ? mod.enabled : false;
+    }
+
+    function toggleModule(modId) {
+        modulesRegistry = modulesRegistry.map(m => {
+            if (m.id === modId) {
+                return Object.assign({}, m, { enabled: !m.enabled });
+            }
+            return m;
+        });
+        // Если выключили модуль, который сейчас открыт — сворачиваем в каплю
+        if (root.mode === modId && !isModuleEnabled(modId)) {
+            root.mode = "idle";
+        }
+    }
+
+    readonly property var activeModule: modulesRegistry.find(m => m.id === mode && m.type === "panel") ?? null
+    readonly property bool isExpanded: mode === "modules" || Boolean(activeModule)
 
     readonly property var replicaScreen: {
         const cx = globalX + 43;
@@ -30,7 +83,7 @@ ShellRoot {
         replicaY: root.globalY
         replicaWidth: 86
         replicaHeight: 76
-        isBusy: root.isExpanded
+        isBusy: root.isExpanded || !root.isModuleEnabled("dodge")
 
         onDodgeRequested: (targetX, targetY) => {
             root.globalX = targetX;
@@ -39,6 +92,7 @@ ShellRoot {
     }
 
     function setModeOnFocusedOutput(targetMode) {
+        if (targetMode !== "modules" && !isModuleEnabled(targetMode)) return;
         getFocusedOutput.pendingMode = targetMode;
         getFocusedOutput.running = true;
     }
@@ -65,21 +119,18 @@ ShellRoot {
     IpcHandler {
         target: "replica"
 
-        function toggleNotifications(): void {
-            if (root.mode === "notifications") {
+        // Универсальный вызов любого модуля из биндов Niri:
+        // quickshell ipc call replica toggle <id_модуля>
+        function toggle(targetMode: string): void {
+            if (root.mode === targetMode) {
                 root.mode = "idle";
             } else {
-                setModeOnFocusedOutput("notifications");
+                setModeOnFocusedOutput(targetMode);
             }
         }
 
-        function toggleMenu(): void {
-            if (root.mode === "launcher") {
-                root.mode = "idle";
-            } else {
-                setModeOnFocusedOutput("launcher");
-            }
-        }
+        function toggleNotifications(): void { toggle("notifications"); }
+        function toggleMenu(): void { toggle("launcher"); }
 
         function toggleVoice(): void {
             root.mode = (root.mode === "listening") ? "idle" : "listening";
@@ -95,11 +146,14 @@ ShellRoot {
 
             mode: root.mode
             isExpanded: root.isExpanded
+            activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen
             globalX: root.globalX
             globalY: root.globalY
             notifManager: root.notifManager
+            modulesRegistry: root.modulesRegistry
+            notificationsEnabled: root.isModuleEnabled("notifications")
 
             onUpdatePosition: (newX, newY) => {
                 root.globalX = newX;
@@ -107,6 +161,7 @@ ShellRoot {
             }
             onModeRequested: (newMode) => root.mode = newMode
             onFocusedModeRequested: (newMode) => root.setModeOnFocusedOutput(newMode)
+            onToggleModuleRequested: (modId) => root.toggleModule(modId)
         }
     }
 }

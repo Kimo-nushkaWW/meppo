@@ -1,6 +1,7 @@
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
+import "modules"
 
 PanelWindow {
     id: win
@@ -8,31 +9,37 @@ PanelWindow {
     required property var targetScreen
     required property string mode
     required property bool isExpanded
+    required property var activeModule
     required property string activeScreenName
     required property var replicaScreen
     required property real globalX
     required property real globalY
     required property var notifManager
+    required property var modulesRegistry
+    required property bool notificationsEnabled
 
     signal updatePosition(real newX, real newY)
     signal modeRequested(string newMode)
     signal focusedModeRequested(string newMode)
+    signal toggleModuleRequested(string modId)
 
     screen: targetScreen
 
     readonly property bool isTargetScreen: win.isExpanded
         ? (win.screen.name === win.activeScreenName)
-        : (win.replicaScreen === win.screen)
+        : (win.replicaScreen.name === win.screen.name)
+
+    // Размеры раскрытого окна берутся из реестра модулей (по умолчанию 460x380)
+    readonly property real targetWidth: win.activeModule ? win.activeModule.w : 460
+    readonly property real targetHeight: win.activeModule ? win.activeModule.h : 380
 
     anchors { top: true; left: true; right: true; bottom: true }
     color: "transparent"
 
-    // 1. Перехватываем клавиатуру для ЛЮБОГО раскрытого меню (чтобы работал Esc)
     WlrLayershell.keyboardFocus: (win.isExpanded && win.isTargetScreen)
         ? WlrKeyboardFocus.Exclusive
         : WlrKeyboardFocus.None
 
-    // 2. Если меню открыто — ловим клики по всему экрану (чтобы закрывать по клику мимо)
     mask: win.isExpanded ? null : idleMask
 
     Region {
@@ -43,17 +50,17 @@ PanelWindow {
         ]
     }
 
-    // 3. Невидимая фоновая зона: закрывает любое меню при клике за его пределами
+    // Закрытие по клику мимо окна
     MouseArea {
         anchors.fill: parent
         enabled: win.isExpanded
         onClicked: win.modeRequested("idle")
     }
 
-    // Всплывающее облачко уведомления
+    // Облачко уведомлений (показывается только если включён модуль уведомлений)
     NotificationToast {
         id: toastBubble
-        isShowing: Boolean(win.notifManager?.popupVisible) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        isShowing: win.notificationsEnabled && Boolean(win.notifManager?.popupVisible) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
         updateTrigger: win.notifManager?.updateTrigger ?? 0
         notification: win.notifManager?.latestNotification ?? null
         anchorX: replicaBody.x
@@ -64,13 +71,11 @@ PanelWindow {
         screenHeight: win.height
 
         onClicked: {
-            win.notifManager.popupVisible = false;
+            if (win.notifManager) win.notifManager.popupVisible = false;
             win.focusedModeRequested("notifications");
         }
     }
 
-
-    // Главный трансформируемый корпус
     Rectangle {
         id: replicaBody
 
@@ -84,8 +89,8 @@ PanelWindow {
             ? (win.height - height) / 2
             : (win.globalY - win.screen.y)
 
-        width: (win.isExpanded && win.isTargetScreen) ? 460 : 86
-        height: (win.isExpanded && win.isTargetScreen) ? 380 : 76
+        width: (win.isExpanded && win.isTargetScreen) ? win.targetWidth : 86
+        height: (win.isExpanded && win.isTargetScreen) ? win.targetHeight : 76
         radius: (win.isExpanded && win.isTargetScreen) ? 24 : height / 2
 
         color: (win.isExpanded && win.isTargetScreen) ? "#11131a" : "transparent"
@@ -105,7 +110,6 @@ PanelWindow {
         Behavior on radius { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: 250 } }
 
-        // Перехватываем клики внутри самого окна, чтобы оно не закрывалось при клике по пустому месту внутри меню
         MouseArea {
             anchors.fill: parent
             enabled: win.isExpanded
@@ -159,7 +163,7 @@ PanelWindow {
             onClicked: (mouse) => {
                 if (!moved) {
                     if (mouse.button === Qt.RightButton) {
-                        win.focusedModeRequested("notifications");
+                        win.focusedModeRequested("modules");
                     } else {
                         win.modeRequested((win.mode === "idle") ? "listening" : "idle");
                     }
@@ -167,26 +171,42 @@ PanelWindow {
             }
         }
 
-        LauncherMenu {
+        // Хаб выбора и настройки модулей (открывается по ПКМ)
+        ModuleHub {
             anchors.fill: parent
             anchors.margins: 20
-            visible: win.mode === "launcher" && win.isTargetScreen
+            modulesModel: win.modulesRegistry
+            visible: win.mode === "modules" && win.isTargetScreen
             opacity: visible ? 1.0 : 0.0
             Behavior on opacity { NumberAnimation { duration: 250 } }
 
+            onOpenModuleRequested: (modId) => win.modeRequested(modId)
+            onToggleModuleEnabled: (modId) => win.toggleModuleRequested(modId)
             onCloseRequested: win.modeRequested("idle")
         }
 
-        NotificationPanel {
+        // Универсальный загрузчик активного модуля-панели
+        Loader {
+            id: dynamicModuleLoader
             anchors.fill: parent
             anchors.margins: 20
-            notificationsModel: win.notifManager?.history?.values ?? []
-            visible: win.mode === "notifications" && win.isTargetScreen
-            opacity: visible ? 1.0 : 0.0
+            active: Boolean(win.activeModule) && win.isTargetScreen
+            source: active ? win.activeModule.file : ""
+
+            opacity: active ? 1.0 : 0.0
             Behavior on opacity { NumberAnimation { duration: 250 } }
 
-            onCloseRequested: win.modeRequested("idle")
-            onClearAllRequested: win.notifManager.clearAll()
+            onLoaded: {
+                if (item.hasOwnProperty("notificationsModel")) {
+                    item.notificationsModel = Qt.binding(() => win.notifManager?.history?.values ?? []);
+                }
+                if (item.closeRequested) {
+                    item.closeRequested.connect(() => win.modeRequested("idle"));
+                }
+                if (item.clearAllRequested) {
+                    item.clearAllRequested.connect(() => win.notifManager?.clearAll());
+                }
+            }
         }
     }
 }
