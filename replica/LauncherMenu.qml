@@ -45,7 +45,7 @@ ColumnLayout {
     }
 
     Text {
-        text: "REPLICA LAUNCHER"
+        text: "REPLICA // LAUNCHER"
         color: '#78689d'
         font.family: "Monocraft"
         Layout.alignment: Qt.AlignHCenter
