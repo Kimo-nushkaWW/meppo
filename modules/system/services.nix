@@ -15,9 +15,9 @@
   services.power-profiles-daemon.enable = true;
   services.jellyfin = {
     enable = true;
-    openFirewall = true;
-    user = "kimo";
-    group = "users";
+    openFirewall = false;
+    user = "jellyfin";
+    group = "jellyfin";
   };
 
   services.pipewire = {

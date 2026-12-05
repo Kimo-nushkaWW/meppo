@@ -19,12 +19,14 @@ PanelWindow {
     required property var modulesRegistry
     required property bool notificationsEnabled
     required property bool trayEnabled
+    required property string recordingMode
 
     signal updatePosition(real newX, real newY)
     signal modeRequested(string newMode)
     signal focusedModeRequested(string newMode)
     signal toggleModuleRequested(string modId)
     signal togglePinRequested(string modId)
+    signal stopRecordingRequested()
 
     screen: targetScreen
 
@@ -143,6 +145,7 @@ PanelWindow {
         ReplicaAvatar {
             anchors.fill: parent
             mode: win.mode
+            recordingMode: win.recordingMode
             posX: win.globalX
             posY: win.globalY
             visible: !(win.isExpanded && win.isTargetScreen)
@@ -189,6 +192,9 @@ PanelWindow {
                 if (!moved) {
                     if (mouse.button === Qt.RightButton) {
                         win.focusedModeRequested("modules");
+                    } else if (win.recordingMode !== "") {
+                        // Если идёт запись — левый клик по Реплике сразу её останавливает!
+                        win.stopRecordingRequested();
                     } else {
                         win.modeRequested((win.mode === "idle") ? "listening" : "idle");
                     }

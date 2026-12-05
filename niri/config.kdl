@@ -60,7 +60,7 @@ window-rule {
     match at-startup=true app-id="zen-beta"
     open-on-output "DP-2"
     open-on-workspace "main"
-    default-column-width { proportion 1; }
+    default-column-width { proportion 1.0; }
 }
 
 window-rule {
@@ -126,8 +126,8 @@ binds {
     Mod+Q repeat=false { close-window; }
     Mod+F { maximize-column; }
     Mod+Shift+F { fullscreen-window; }
-    Mod+Shift+R { spawn "niri-record"; }
-    Mod+Ctrl+R { spawn "niri-record-mic"; }
+    Mod+Shift+R { spawn "niri-record" "screen"; }
+    Mod+Ctrl+R { spawn "niri-record" "mic"; }
     Mod+R { switch-preset-column-width; }
     Mod+H { toggle-window-floating; }
 

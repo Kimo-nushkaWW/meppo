@@ -70,6 +70,15 @@ ShellRoot {
         }
     ]
 
+    // "" (нет записи), "screen" (экран), "mic" (экран + микрофон)
+    property string recordingMode: ""
+
+    // Вызывает нужный скрипт остановки (с очисткой аудио-микшера, если был режим "mic")
+    Process {
+        id: stopRecordingProc
+        command: root.recordingMode === "mic" ? ["niri-record-mic"] : ["niri-record"]
+    }
+
     // Сохранение и загрузка состояния (enabled / pinned) между сессиями
     FileView {
         id: stateFile
@@ -198,6 +207,10 @@ ShellRoot {
 
         function toggleNotifications(): void { toggle("notifications"); }
         function toggleMenu(): void { toggle("launcher"); }
+        function setRecording(recMode: string): void {
+            root.recordingMode = recMode;
+        }
+
 
         function toggleVoice(): void {
             root.mode = (root.mode === "listening") ? "idle" : "listening";
@@ -213,6 +226,7 @@ ShellRoot {
 
             mode: root.mode
             isExpanded: root.isExpanded
+            recordingMode: root.recordingMode
             activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen
@@ -232,6 +246,7 @@ ShellRoot {
             onFocusedModeRequested: (newMode) => root.setModeOnFocusedOutput(newMode)
             onToggleModuleRequested: (modId) => root.toggleModule(modId)
             onTogglePinRequested: (modId) => root.toggleModulePinned(modId)
+            onStopRecordingRequested: stopRecordingProc.running = true
         }
     }
 }

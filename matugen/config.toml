@@ -12,4 +12,4 @@ post_hook = "pkill -SIGUSR1 kitty"
 
 [templates.quickshell]
 input_path = "~/.config/matugen/templates/colors.json"
-output_path = "~/.config/quickshell/colors.json"
+output_path = "~/.local/state/replica/colors.json"

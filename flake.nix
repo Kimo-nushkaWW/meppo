@@ -35,7 +35,26 @@
     ...
   } @ inputs: let
     system = "x86_64-linux";
+    pkgs = nixpkgs.legacyPackages.${system};
+    flakeAudit = pkgs.writeShellApplication {
+      name = "flake-audit";
+      runtimeInputs = [pkgs.python3];
+      text = ''
+        exec python3 ${./tools/flake-audit.py} "$@"
+      '';
+    };
   in {
+    apps.${system}.flake-audit = {
+      type = "app";
+      program = "${flakeAudit}/bin/flake-audit";
+    };
+
+    packages.${system}.flake-audit = flakeAudit;
+
+    checks.${system}.flake-audit = pkgs.runCommand "flake-audit-check" {} ''
+      ${flakeAudit}/bin/flake-audit --root ${./.} --out "$out/report" --check
+    '';
+
     nixosConfigurations.sicily = nixpkgs.lib.nixosSystem {
       inherit system;
       specialArgs = {inherit inputs;};

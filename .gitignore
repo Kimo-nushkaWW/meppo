@@ -1,0 +1,5 @@
+# Generated theme files
+replica/colors.json
+
+# Local analysis output
+flake-audit-out/

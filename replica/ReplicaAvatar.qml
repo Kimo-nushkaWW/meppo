@@ -19,6 +19,20 @@ Item {
     property real lastY: posY
     property bool initialized: false
 
+    // Режим записи экрана ("" | "screen" | "mic")
+    property string recordingMode: ""
+    readonly property bool isRecording: recordingMode !== ""
+
+    // Динамический цвет акцента: оранжевый (с микрофоном), красный (экран), фиолетовый (обычный)
+    readonly property color accentColor: recordingMode === "mic"
+        ? "#f97316"
+        : (recordingMode === "screen" ? "#ef4444" : "#78689d")
+
+    onAccentColorChanged: {
+        earsCanvas.requestPaint();
+        faceCanvas.requestPaint();
+    }
+
     // Физический цикл (60 кадров в секунду): моделирует реальную пружину с трением
     Timer {
         interval: 16
@@ -32,31 +46,25 @@ Item {
                 return;
             }
 
-            // 1. Вычисляем мгновенное смещение за кадр
             const dx = avatar.posX - avatar.lastX;
             const dy = avatar.posY - avatar.lastY;
             avatar.lastX = avatar.posX;
             avatar.lastY = avatar.posY;
 
-            // 2. Добавляем импульс от движения (в противоположную сторону)
             avatar.velX += -dx * 0.45;
             avatar.velY += -dy * 0.40;
 
-            // 3. Сила упругости пружины (тянет кончики обратно в 0)
             const stiffness = 0.18;
             avatar.velX -= avatar.bendX * stiffness;
             avatar.velY -= avatar.bendY * stiffness;
 
-            // 4. Сопротивление среды / затухание (чтобы ушки колебались 2-3 раза и замирали)
             const damping = 0.78;
             avatar.velX *= damping;
             avatar.velY *= damping;
 
-            // 5. Применяем скорость к углу изгиба и ограничиваем максимум
             avatar.bendX = Math.max(-24, Math.min(24, avatar.bendX + avatar.velX));
             avatar.bendY = Math.max(-18, Math.min(18, avatar.bendY + avatar.velY));
 
-            // 6. Перерисовываем Canvas, если есть заметное движение
             if (Math.abs(avatar.bendX) > 0.05 || Math.abs(avatar.bendY) > 0.05 ||
                 Math.abs(avatar.velX) > 0.05 || Math.abs(avatar.velY) > 0.05) {
                 earsCanvas.requestPaint();
@@ -83,7 +91,6 @@ Item {
         NumberAnimation { to: -3.5; duration: 2400; easing.type: Easing.InOutSine }
     }
 
-    // Итоговый угол корпуса = фоновое покачивание + наклон от инерции при движении
     rotation: idleTilt + Math.max(-18, Math.min(18, -avatar.bendX * 0.65))
 
     // 1. Ушки и нижние плавники
@@ -101,7 +108,7 @@ Item {
             ctx.clearRect(0, 0, width, height);
 
             ctx.fillStyle = "#0e1017";
-            ctx.strokeStyle = "#78689d";
+            ctx.strokeStyle = avatar.accentColor; // теперь берёт динамический цвет!
             ctx.lineWidth = 2;
             ctx.lineJoin = "round";
 
@@ -186,17 +193,18 @@ Item {
         height: parent.height * 0.52
         radius: height / 2
         color: "#0e1017"
-        border.color: "#78689d"
-        border.width: avatar.mode === "listening" ? 2.5 : 2
+        border.color: avatar.accentColor // динамическая обводка корпуса!
+        border.width: (avatar.mode === "listening" || avatar.isRecording) ? 2.5 : 2
         clip: true
 
         Canvas {
+            id: faceCanvas // добавили id, чтобы перерисовывать при смене цвета!
             anchors.fill: parent
             onPaint: {
                 var ctx = getContext("2d");
                 ctx.clearRect(0, 0, width, height);
 
-                ctx.strokeStyle = "#78689d";
+                ctx.strokeStyle = avatar.accentColor; // динамический цвет линии!
                 ctx.lineWidth = 2.5;
                 ctx.lineCap = "round";
                 ctx.lineJoin = "round";
@@ -212,19 +220,31 @@ Item {
             }
         }
 
-        // Глаза тоже слегка сдвигаются по инерции
+        // Глаза со смещением по инерции и пульсацией во время записи
         Row {
+            id: eyesRow
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.horizontalCenterOffset: -avatar.bendX * 0.22
             y: parent.height * 0.30 - avatar.bendY * 0.18
             spacing: parent.width * 0.22
+
+            // Плавная пульсация глаз, пока идёт запись экрана
+            SequentialAnimation on opacity {
+                running: avatar.isRecording
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.25; duration: 600; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                onRunningChanged: {
+                    if (!running) eyesRow.opacity = 1.0;
+                }
+            }
 
             Rectangle {
                 id: leftEye
                 width: 10
                 height: avatar.mode === "listening" ? 5 : 4
                 radius: 2
-                color: "#ffffff"
+                color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }
             }
 
@@ -233,14 +253,14 @@ Item {
                 width: 10
                 height: avatar.mode === "listening" ? 5 : 4
                 radius: 2
-                color: "#ffffff"
+                color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }
             }
         }
 
         Timer {
             interval: 4000
-            running: avatar.mode === "idle"
+            running: avatar.mode === "idle" && !avatar.isRecording
             repeat: true
             onTriggered: blinkAnim.start()
         }

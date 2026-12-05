@@ -1,5 +1,5 @@
 {
-  config,
+  lib,
   pkgs,
   ...
 }: {
@@ -11,14 +11,17 @@
   ];
 
   #NIRI
-  xdg.configFile."niri/config.kdl".source =
-    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/meppo/niri/config.kdl";
+  xdg.configFile."niri/config.kdl".source = ../../niri/config.kdl;
+
+  home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then
+      install -Dm644 /dev/null "$HOME/.config/niri/colors.kdl"
+    fi
+  '';
 
   #QUICKSHELL
-  xdg.configFile."quickshell".source =
-    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/meppo/replica";
+  xdg.configFile."quickshell".source = ../../replica;
 
   #MATUGEN
-  xdg.configFile."matugen".source =
-    config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/meppo/matugen";
+  xdg.configFile."matugen".source = ../../matugen;
 }

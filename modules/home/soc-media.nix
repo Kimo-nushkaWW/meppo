@@ -1,68 +1,89 @@
-{pkgs, ...}: {
+{pkgs, ...}: let
+  recordRuntimeInputs = with pkgs; [
+    wf-recorder
+    jq
+    libnotify
+    procps
+    coreutils
+    pulseaudio
+    quickshell
+    niri
+    gnugrep
+    gawk
+    findutils
+  ];
+
+  recordScript = ''
+    MODE="''${1:-screen}"
+
+    cleanup_audio() {
+      # Игнорируем отсутствие старого микшера при обычном старте.
+      pactl list short modules | grep "niri_rec_mix" | awk '{print $1}' | xargs -r -n1 pactl unload-module || true
+    }
+
+    if pgrep -x "wf-recorder" > /dev/null; then
+      pkill -SIGINT -x "wf-recorder" || true
+      while pgrep -x "wf-recorder" > /dev/null; do sleep 0.1; done
+      cleanup_audio
+      quickshell ipc call replica setRecording "" || true
+      notify-send "Запись остановлена" "Видео сохранено в ~/Videos/Recordings"
+      exit 0
+    fi
+
+    OUTPUT=$(niri msg --json focused-output | jq -r '.name')
+    if [ -z "$OUTPUT" ] || [ "$OUTPUT" == "null" ]; then
+      notify-send "Ошибка записи" "Не удалось определить активный монитор"
+      exit 1
+    fi
+
+    mkdir -p "$HOME/Videos/Recordings"
+    cleanup_audio
+
+    if [ "$MODE" == "mic" ]; then
+      pactl load-module module-null-sink sink_name=niri_rec_mix sink_properties=device.description="Niri_Record_Mix" > /dev/null
+      pactl load-module module-loopback source="@DEFAULT_SINK@.monitor" sink=niri_rec_mix latency_msec=1 > /dev/null
+      pactl load-module module-loopback source="@DEFAULT_SOURCE@" sink=niri_rec_mix latency_msec=1 > /dev/null
+      FILE="$HOME/Videos/Recordings/rec_full_''${OUTPUT}_$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+      AUDIO_ARGS=(-a="niri_rec_mix.monitor")
+      LABEL="Экран + Микрофон"
+    else
+      FILE="$HOME/Videos/Recordings/rec_''${OUTPUT}_$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+      AUDIO_ARGS=(-a)
+      LABEL="Экран"
+    fi
+
+    (
+      # shellcheck disable=SC2329
+      finish_recording() {
+        cleanup_audio
+        quickshell ipc call replica setRecording "" || true
+      }
+
+      trap 'exit 130' INT
+      trap 'exit 143' TERM
+      trap finish_recording EXIT
+
+      quickshell ipc call replica setRecording "$MODE" || true
+      notify-send "Запись ($LABEL)" "Старт на мониторе $OUTPUT..."
+      wf-recorder -o "$OUTPUT" "''${AUDIO_ARGS[@]}" -f "$FILE"
+    ) &
+  '';
+
+  recordApp = pkgs.writeShellApplication {
+    name = "niri-record";
+    runtimeInputs = recordRuntimeInputs;
+    text = recordScript;
+  };
+in {
   home.packages = with pkgs; [
     discord
     telegram-desktop
-    (writeShellApplication {
-      name = "niri-record";
-      runtimeInputs = [wf-recorder jq libnotify procps coreutils];
-      text = ''
-        if pgrep -x "wf-recorder" > /dev/null; then
-          pkill -SIGINT -x "wf-recorder"
-          notify-send "Запись экрана" "Видео сохранено в ~/Videos/Recordings"
-          exit 0
-        fi
-
-        OUTPUT=$(niri msg --json focused-output | jq -r '.name')
-
-        if [ -z "$OUTPUT" ] || [ "$OUTPUT" == "null" ]; then
-          notify-send "Ошибка записи" "Не удалось определить активный монитор"
-          exit 1
-        fi
-
-        mkdir -p "$HOME/Videos/Recordings"
-        FILE="$HOME/Videos/Recordings/rec_''${OUTPUT}_$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-
-        notify-send "Запись экрана ($OUTPUT)" "Запись началась..."
-        wf-recorder -o "$OUTPUT" -a -f "$FILE" &
-      '';
-    })
+    recordApp
     (writeShellApplication {
       name = "niri-record-mic";
-      runtimeInputs = [wf-recorder jq libnotify procps coreutils pulseaudio]; # pulseaudio дает утилиту pactl
+      runtimeInputs = [recordApp];
       text = ''
-          # Функция очистки виртуальных аудиоустройств
-          cleanup_audio() {
-            pactl list short modules | grep "niri_rec_mix" | awk '{print $1}' | xargs -r -n1 pactl unload-module
-          }
-
-          if pgrep -x "wf-recorder" > /dev/null; then
-            pkill -SIGINT -x "wf-recorder"
-            # Ждем завершения записи файла перед удалением аудио-микшера
-            while pgrep -x "wf-recorder" > /dev/null; do sleep 0.1; done
-            cleanup_audio
-            notify-send "Запись (Микрофон + Система)" "Видео сохранено в ~/Videos/Recordings"
-            exit 0
-          fi
-
-        OUTPUT=$(niri msg --json focused-output | jq -r '.name')
-          if [ -z "$OUTPUT" ] || [ "$OUTPUT" == "null" ]; then
-            notify-send "Ошибка записи" "Не удалось определить активный монитор"
-            exit 1
-          fi
-
-          # На всякий случай чистим зависшие модули от прошлых сбоев
-          cleanup_audio
-
-          # Создаем виртуальный микшер и направляем туда звук системы и микрофон
-          pactl load-module module-null-sink sink_name=niri_rec_mix sink_properties=device.description="Niri_Record_Mix" > /dev/null
-          pactl load-module module-loopback source="@DEFAULT_SINK@.monitor" sink=niri_rec_mix latency_msec=1 > /dev/null
-          pactl load-module module-loopback source="@DEFAULT_SOURCE@" sink=niri_rec_mix latency_msec=1 > /dev/null
-
-          mkdir -p "$HOME/Videos/Recordings"
-          FILE="$HOME/Videos/Recordings/rec_full_''${OUTPUT}_$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-
-          notify-send "Запись со звуком и микрофоном ($OUTPUT)" "Запись началась..."
-          wf-recorder -o "$OUTPUT" -a="niri_rec_mix.monitor" -f "$FILE" &
+        exec niri-record mic
       '';
     })
   ];

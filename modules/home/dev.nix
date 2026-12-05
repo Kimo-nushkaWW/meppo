@@ -1,4 +1,6 @@
-{pkgs, ...}: {
+{pkgs, ...}: let
+  flakePath = toString ../..;
+in {
   programs.git = {
     enable = true;
     settings = {
@@ -152,10 +154,10 @@
             };
             "options" = {
               "nixos" = {
-                "expr" = "(builtins.getFlake \"/home/kimo/meppo\").nixosConfigurations.sicily.options";
+                "expr" = "(builtins.getFlake \"${flakePath}\").nixosConfigurations.sicily.options";
               };
               "home-manager" = {
-                "expr" = "(builtins.getFlake \"/home/kimo/meppo\").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []";
+                "expr" = "(builtins.getFlake \"${flakePath}\").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []";
               };
             };
           };
