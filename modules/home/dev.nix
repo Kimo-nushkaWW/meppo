@@ -42,7 +42,7 @@ in {
         pkief.material-icon-theme
       ];
 
-      userSettings = {
+     userSettings = {
         "explorer.confirmDelete" = false;
         "security.workspace.trust.untrustedFiles" = "open";
         "editor.fontFamily" = "Monocraft";
@@ -101,6 +101,15 @@ in {
         "terminal.integrated.cursorBlinking" = true;
         "terminal.integrated.cursorWidth" = 2;
         "terminal.integrated.fontSize" = 19;
+        "terminal.integrated.allowedLinkSchemes" = [
+          "file"
+          "http"
+          "https"
+          "mailto"
+          "vscode"
+          "vscode-insiders"
+          "docker-desktop"
+        ];
 
         # Отключение ненужных функций
         "editor.accessibilitySupport" = "off";
@@ -128,43 +137,36 @@ in {
         "python.analysis.autoFormatStrings" = true;
         "python.analysis.indexing" = true;
 
-        # Дополнительные настройки
-        "editor.inlineSuggest.showToolbar" = "always";
-        "terminal.integrated.allowedLinkSchemes" = [
-          "file"
-          "http"
-          "https"
-          "mailto"
-          "vscode"
-          "vscode-insiders"
-          "docker-desktop"
-        ];
-
-        # Настройки Nix (nixd + alejandra)
+        # Настройки Nix
         "nix.enableLanguageServer" = true;
-        "nix.serverPath" = "nixd";
         "nix.formatterPath" = "alejandra";
+        "nix.serverPath" = "nixd";
         "nix.serverSettings" = {
           "nixd" = {
+            "formatting" = {
+              "command" = [ "alejandra" ];
+            };
             "nixpkgs" = {
               "expr" = "import <nixpkgs> { }";
             };
-            "formatting" = {
-              "command" = ["alejandra"];
-            };
             "options" = {
-              "nixos" = {
-                "expr" = "(builtins.getFlake \"${flakePath}\").nixosConfigurations.sicily.options";
-              };
               "home-manager" = {
-                "expr" = "(builtins.getFlake \"${flakePath}\").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []";
+                "expr" = ''(builtins.getFlake "/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []'';
+              };
+              "nixos" = {
+                "expr" = ''(builtins.getFlake "/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source").nixosConfigurations.sicily.options'';
               };
             };
           };
         };
+
+        # Дополнительные настройки
+        "editor.inlineSuggest.showToolbar" = "always";
+        "roo-cline.debug" = false;
       };
     };
   };
+
 
   home.packages = with pkgs; [
     zip

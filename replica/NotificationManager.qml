@@ -16,8 +16,8 @@ QtObject {
 
     // Проигрывание кастомного звука через PipeWire
     property Process soundProc: Process {
-        // Положите свой звуковой файл по этому пути (поддерживаются .wav, .ogg, .flac)
-        command: ["sh", "-c", "pw-play \"$HOME/meppo/replica/sounds/notify.wav\" 2>/dev/null || true"]
+        // Звук находится рядом с Quickshell-конфигурацией Home Manager.
+        command: ["pw-play", Quickshell.env("HOME") + "/.config/quickshell/sounds/notify.wav"]
     }
 
     property NotificationServer server: NotificationServer {
