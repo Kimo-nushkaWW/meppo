@@ -7,7 +7,7 @@ ColumnLayout {
     id: panel
     spacing: 12
 
-    required property var notificationsModel
+    property var notificationsModel: []
     signal closeRequested()
     signal clearAllRequested()
         onVisibleChanged: {
@@ -21,7 +21,7 @@ ColumnLayout {
         Layout.fillWidth: true
 
         Text {
-            text: "REPLICA // NOTIFICATION (" + notifList.count + ")"
+            text: "REPLICA // NOTIFICATIONS (" + notifList.count + ")"
             color: "#78689d"
             font.family: "Monocraft"
             font.pixelSize: 13
@@ -41,7 +41,7 @@ ColumnLayout {
 
             Text {
                 anchors.centerIn: parent
-                text: "Очистить"
+                text: "CLEAR"
                 color: "#cbd5e1"
                 font.family: "Monocraft"
                 font.pixelSize: 11
@@ -64,7 +64,7 @@ ColumnLayout {
 
         Text {
             anchors.centerIn: parent
-            text: "Новых сообщений нет"
+            text: "NO NOTIFICATIONS"
             color: "#64748b"
             font.family: "Monocraft"
             font.pixelSize: 13

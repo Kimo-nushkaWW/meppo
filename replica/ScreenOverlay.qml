@@ -17,11 +17,13 @@ PanelWindow {
     required property var notifManager
     required property var modulesRegistry
     required property bool notificationsEnabled
+    required property bool trayEnabled
 
     signal updatePosition(real newX, real newY)
     signal modeRequested(string newMode)
     signal focusedModeRequested(string newMode)
     signal toggleModuleRequested(string modId)
+    signal togglePinRequested(string modId)
 
     screen: targetScreen
 
@@ -46,7 +48,8 @@ PanelWindow {
         id: idleMask
         regions: [
             Region { item: replicaBody },
-            Region { item: toastBubble }
+            Region { item: toastBubble },
+            Region { item: orbitalTray }
         ]
     }
 
@@ -55,6 +58,15 @@ PanelWindow {
         anchors.fill: parent
         enabled: win.isExpanded
         onClicked: win.modeRequested("idle")
+    }
+
+    OrbitalTray {
+        id: orbitalTray
+        visible: win.trayEnabled && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+
+        // Центрируем орбиту строго по центру корпуса Реплики
+        x: replicaBody.x + (replicaBody.width / 2) - (width / 2)
+        y: replicaBody.y + (replicaBody.height / 2) - (height / 2)
     }
 
     // Облачко уведомлений (показывается только если включён модуль уведомлений)
@@ -183,6 +195,7 @@ PanelWindow {
             onOpenModuleRequested: (modId) => win.modeRequested(modId)
             onToggleModuleEnabled: (modId) => win.toggleModuleRequested(modId)
             onCloseRequested: win.modeRequested("idle")
+            onTogglePinRequested: (modId) => win.togglePinRequested(modId)
         }
 
         // Универсальный загрузчик активного модуля-панели

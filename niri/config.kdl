@@ -52,22 +52,38 @@ spawn-at-startup "wl-paste" "--type" "image" "--watch" "cliphist" "store"
 window-rule {
     match at-startup=true app-id="org.telegram.desktop"
     open-on-output "DP-2"
+    open-on-workspace "chats"
+    default-column-width { proportion 0.25; }
 }
 
 window-rule {
     match at-startup=true app-id="zen-beta"
     open-on-output "DP-2"
+    open-on-workspace "main"
+    default-column-width { proportion 1; }
 }
 
 window-rule {
     match at-startup=true app-id="discord"
     open-on-output "DP-2"
+    open-on-workspace "chats"
+    default-column-width { proportion 0.75; }
 }
 
 window-rule {
     geometry-corner-radius 10
     clip-to-geometry true
 }
+
+//workspace linking
+workspace "main" {
+    open-on-output "DP-2"
+}
+
+workspace "chats" {
+    open-on-output "DP-2"
+}
+
 
 //hui znaet cho pisat`
 layout {
@@ -104,6 +120,7 @@ binds {
     Mod+Space { spawn "quickshell" "ipc" "call" "replica" "toggleMenu"; }
     Mod+Escape { spawn "qylock-lock"; }
     Mod+V { spawn "sh" "-c" "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
+    Mod+X { spawn "quickshell" "ipc" "call" "replica" "toggle" "modules"; }
 
     Mod+S repeat=false { toggle-overview; }
     Mod+Q repeat=false { close-window; }

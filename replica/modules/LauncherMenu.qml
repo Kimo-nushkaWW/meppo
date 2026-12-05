@@ -9,6 +9,12 @@ ColumnLayout {
 
     signal closeRequested()
 
+    Component.onCompleted: {
+        searchInput.text = "";
+        updateFilter();
+        searchInput.forceActiveFocus();
+    }
+
     onVisibleChanged: {
         if (visible) {
             searchInput.text = "";

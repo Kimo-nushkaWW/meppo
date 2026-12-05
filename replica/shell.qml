@@ -10,40 +10,86 @@ ShellRoot {
     property real globalX: 2400
     property real globalY: 40
 
-    // ЕДИНЫЙ РЕЕСТР МОДУЛЕЙ
-    // Чтобы добавить новый модуль, просто допишите объект в этот массив!
+    // Единый реестр модулей (на английском)
     property var modulesRegistry: [
         {
+         id: "tray",
+         name: "ORBITAL TRAY",
+         desc: "Background apps orbiting Replica",
+         type: "service",
+         file: "",
+         w: 0,
+         h: 0,
+         enabled: true,
+         pinned: false
+        },
+        {
             id: "launcher",
-            name: "Приложения",
-            desc: "Поиск и запуск программ",
+            name: "APPS",
+            desc: "Search and launch applications",
             type: "panel",
             file: "modules/LauncherMenu.qml",
             w: 460,
             h: 380,
-            enabled: true
+            enabled: true,
+            pinned: true
         },
         {
             id: "notifications",
-            name: "Уведомления",
-            desc: "Всплывающие облачка и история",
+            name: "NOTIFICATIONS",
+            desc: "Popups and notification history",
             type: "panel",
             file: "modules/NotificationPanel.qml",
             w: 420,
             h: 440,
-            enabled: true
+            enabled: true,
+            pinned: false
         },
         {
             id: "dodge",
-            name: "Уклонение от окон",
-            desc: "Авто-перелёт на свободное место",
+            name: "AUTO DODGE",
+            desc: "Avoid overlapping windows",
             type: "service",
             file: "",
             w: 0,
             h: 0,
-            enabled: true
+            enabled: true,
+            pinned: false
         }
     ]
+
+    // Сохранение и загрузка состояния (enabled / pinned) между сессиями
+    FileView {
+        id: stateFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/modules.json"
+        blockLoading: true
+
+        onLoaded: {
+            try {
+                const saved = JSON.parse(stateFile.text());
+                if (saved && typeof saved === "object") {
+                    root.modulesRegistry = root.modulesRegistry.map(m => {
+                        if (saved[m.id]) {
+                            return Object.assign({}, m, {
+                                enabled: saved[m.id].enabled ?? m.enabled,
+                                pinned: saved[m.id].pinned ?? m.pinned
+                            });
+                        }
+                        return m;
+                    });
+                }
+            } catch (e) {}
+        }
+    }
+
+    // Функция записи текущего состояния в JSON
+    function saveState(): void {
+        const data = {};
+        for (const m of root.modulesRegistry) {
+            data[m.id] = { enabled: m.enabled, pinned: m.pinned };
+        }
+        stateFile.setText(JSON.stringify(data, null, 2));
+    }
 
     function isModuleEnabled(modId) {
         const mod = modulesRegistry.find(m => m.id === modId);
@@ -57,10 +103,21 @@ ShellRoot {
             }
             return m;
         });
-        // Если выключили модуль, который сейчас открыт — сворачиваем в каплю
+        saveState();
+
         if (root.mode === modId && !isModuleEnabled(modId)) {
             root.mode = "idle";
         }
+    }
+
+    function toggleModulePinned(modId) {
+        modulesRegistry = modulesRegistry.map(m => {
+            if (m.id === modId) {
+                return Object.assign({}, m, { pinned: !m.pinned });
+            }
+            return m;
+        });
+        saveState();
     }
 
     readonly property var activeModule: modulesRegistry.find(m => m.id === mode && m.type === "panel") ?? null
@@ -119,8 +176,6 @@ ShellRoot {
     IpcHandler {
         target: "replica"
 
-        // Универсальный вызов любого модуля из биндов Niri:
-        // quickshell ipc call replica toggle <id_модуля>
         function toggle(targetMode: string): void {
             if (root.mode === targetMode) {
                 root.mode = "idle";
@@ -146,6 +201,7 @@ ShellRoot {
 
             mode: root.mode
             isExpanded: root.isExpanded
+            trayEnabled: root.isModuleEnabled("tray")
             activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen
@@ -162,6 +218,7 @@ ShellRoot {
             onModeRequested: (newMode) => root.mode = newMode
             onFocusedModeRequested: (newMode) => root.setModeOnFocusedOutput(newMode)
             onToggleModuleRequested: (modId) => root.toggleModule(modId)
+            onTogglePinRequested: (modId) => root.toggleModulePinned(modId)
         }
     }
 }
