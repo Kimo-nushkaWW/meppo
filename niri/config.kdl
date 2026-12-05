@@ -126,6 +126,8 @@ binds {
     Mod+Q repeat=false { close-window; }
     Mod+F { maximize-column; }
     Mod+Shift+F { fullscreen-window; }
+    Mod+Shift+R { spawn "niri-record"; }
+    Mod+Ctrl+R { spawn "niri-record-mic"; }
     Mod+R { switch-preset-column-width; }
     Mod+H { toggle-window-floating; }
 

@@ -14,6 +14,8 @@
     onlyoffice-desktopeditors
 
     # wayland / display
+    wf-recorder
+    jq
     wl-clipboard
     wl-clip-persist
     cliphist
@@ -46,6 +48,7 @@
 
     # display / notifications
     nitch
+    libnotify
   ];
 
   # i18n.defaultLocale = "en_US.UTF-8";
