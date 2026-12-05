@@ -1,9 +1,12 @@
 {
   lib,
+  config,
   pkgs,
   ...
 }: {
   home.packages = with pkgs; [
+    whisper-cpp-vulkan
+    llama-cpp-vulkan
     quickshell
     kdePackages.qtdeclarative
     awww
@@ -20,7 +23,7 @@
   '';
 
   #QUICKSHELL
-  xdg.configFile."quickshell".source = ../../replica;
+  xdg.configFile."quickshell".source = config.lib.file.mkOutOfStoreSymlink "/home/kimo/meppo/replica";
 
   #MATUGEN
   xdg.configFile."matugen".source = ../../matugen;

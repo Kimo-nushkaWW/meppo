@@ -3,6 +3,8 @@ import QtQuick
 Item {
     id: avatar
     property string mode: "idle"
+    property string voiceState: "idle"
+    property real micLevel: 0.0
 
     property real posX: 0
     property real posY: 0
@@ -26,7 +28,12 @@ Item {
     // Динамический цвет акцента: оранжевый (с микрофоном), красный (экран), фиолетовый (обычный)
     readonly property color accentColor: recordingMode === "mic"
         ? "#f97316"
-        : (recordingMode === "screen" ? "#ef4444" : "#78689d")
+        : (recordingMode === "screen"
+            ? "#ef4444"
+            : (voiceState === "listening"
+                ? "#38bdf8"
+                : (voiceState === "processing" ? "#a855f7" : "#78689d")))
+
 
     onAccentColorChanged: {
         earsCanvas.requestPaint();
@@ -99,7 +106,7 @@ Item {
         anchors.fill: parent
         z: -1
 
-        property real earSpread: avatar.mode === "listening" ? 0.04 : 0.0
+        property real earSpread: (avatar.voiceState === "listening") ? (0.04 + avatar.micLevel * 0.08) : 0.0
         Behavior on earSpread { NumberAnimation { duration: 250; easing.type: Easing.OutBack } }
         onEarSpreadChanged: requestPaint()
 
@@ -242,7 +249,7 @@ Item {
             Rectangle {
                 id: leftEye
                 width: 10
-                height: avatar.mode === "listening" ? 5 : 4
+                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : 4
                 radius: 2
                 color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }
@@ -251,7 +258,7 @@ Item {
             Rectangle {
                 id: rightEye
                 width: 10
-                height: avatar.mode === "listening" ? 5 : 4
+                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : 4
                 radius: 2
                 color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }

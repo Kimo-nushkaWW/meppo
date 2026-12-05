@@ -78,6 +78,8 @@ in {
   home.packages = with pkgs; [
     discord
     telegram-desktop
+    playerctl
+    wireplumber
     recordApp
     (writeShellApplication {
       name = "niri-record-mic";

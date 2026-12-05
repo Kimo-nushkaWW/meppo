@@ -20,12 +20,15 @@ PanelWindow {
     required property bool notificationsEnabled
     required property bool trayEnabled
     required property string recordingMode
+    required property string voiceState
+    required property real micLevel
 
     signal updatePosition(real newX, real newY)
     signal modeRequested(string newMode)
     signal focusedModeRequested(string newMode)
     signal toggleModuleRequested(string modId)
     signal togglePinRequested(string modId)
+    signal toggleVoiceRequested()
     signal stopRecordingRequested()
 
     screen: targetScreen
@@ -144,6 +147,8 @@ PanelWindow {
 
         ReplicaAvatar {
             anchors.fill: parent
+            voiceState: win.voiceState
+            micLevel: win.micLevel
             mode: win.mode
             recordingMode: win.recordingMode
             posX: win.globalX
@@ -196,7 +201,7 @@ PanelWindow {
                         // Если идёт запись — левый клик по Реплике сразу её останавливает!
                         win.stopRecordingRequested();
                     } else {
-                        win.modeRequested((win.mode === "idle") ? "listening" : "idle");
+                        win.toggleVoiceRequested();
                     }
                 }
             }

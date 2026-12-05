@@ -16,7 +16,7 @@ Rectangle {
 
     signal clicked()
 
-    readonly property real maxToastWidth: 280
+    readonly property real maxToastWidth: 360
     readonly property real contentMaxW: maxToastWidth - 20
 
     // Фиксируем надёжную ширину и высоту по контенту
@@ -96,7 +96,7 @@ Rectangle {
             font.family: "Monocraft"
             font.pixelSize: 11
             wrapMode: Text.Wrap
-            maximumLineCount: 3
+            maximumLineCount: 12
             elide: Text.ElideRight
             visible: text !== ""
             Layout.maximumWidth: toast.contentMaxW

@@ -11,8 +11,18 @@ ShellRoot {
     property real globalX: 2400
     property real globalY: 40
 
-    // Единый реестр модулей (на английском)
     property var modulesRegistry: [
+        {
+            id: "llm",
+            name: "NEURAL BRAIN",
+            desc: "Local Qwen 2.5 AI (uses ~2GB VRAM)",
+            type: "service",
+            file: "",
+            w: 0,
+            h: 0,
+            enabled: true,
+            pinned: false
+        },
         {
             id: "clock",
             name: "CLOCK & TIMER",
@@ -25,15 +35,15 @@ ShellRoot {
             pinned: false
         },
         {
-         id: "tray",
-         name: "ORBITAL TRAY",
-         desc: "Background apps orbiting Replica",
-         type: "service",
-         file: "",
-         w: 0,
-         h: 0,
-         enabled: true,
-         pinned: false
+            id: "tray",
+            name: "ORBITAL TRAY",
+            desc: "Background apps orbiting Replica",
+            type: "service",
+            file: "",
+            w: 0,
+            h: 0,
+            enabled: true,
+            pinned: false
         },
         {
             id: "launcher",
@@ -70,7 +80,6 @@ ShellRoot {
         }
     ]
 
-    // Сохранение и загрузка состояния (enabled / pinned) между сессиями
     FileView {
         id: stateFile
         path: Quickshell.env("HOME") + "/.local/state/replica/modules.json"
@@ -91,10 +100,10 @@ ShellRoot {
                     });
                 }
             } catch (e) {}
+            root.assistantController.setLlmEnabled(root.isModuleEnabled("llm"));
         }
     }
 
-    // Функция записи текущего состояния в JSON
     function saveState(): void {
         const data = {};
         for (const m of root.modulesRegistry) {
@@ -116,6 +125,10 @@ ShellRoot {
             return m;
         });
         saveState();
+
+        if (modId === "llm") {
+            root.assistantController.setLlmEnabled(isModuleEnabled("llm"));
+        }
 
         if (root.mode === modId && !isModuleEnabled(modId)) {
             root.mode = "idle";
@@ -144,6 +157,9 @@ ShellRoot {
         ) ?? Quickshell.screens[0];
     }
 
+    property AssistantController assistantController: AssistantController {
+        onOpenPanelRequested: (panelId) => root.setModeOnFocusedOutput(panelId)
+    }
     property NotificationManager notifManager: NotificationManager {}
     property RecordingController recordingController: RecordingController {}
 
@@ -203,9 +219,8 @@ ShellRoot {
             root.recordingController.setRecording(recMode);
         }
 
-
         function toggleVoice(): void {
-            root.mode = (root.mode === "listening") ? "idle" : "listening";
+            root.assistantController.toggleListening();
         }
     }
 
@@ -219,6 +234,8 @@ ShellRoot {
             mode: root.mode
             isExpanded: root.isExpanded
             recordingMode: root.recordingController.recordingMode
+            voiceState: root.assistantController.state
+            micLevel: root.assistantController.micLevel
             activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen
@@ -239,6 +256,7 @@ ShellRoot {
             onToggleModuleRequested: (modId) => root.toggleModule(modId)
             onTogglePinRequested: (modId) => root.toggleModulePinned(modId)
             onStopRecordingRequested: root.recordingController.stop()
+            onToggleVoiceRequested: root.assistantController.toggleListening()
         }
     }
 }
