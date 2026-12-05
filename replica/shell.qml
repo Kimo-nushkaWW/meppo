@@ -14,6 +14,17 @@ ShellRoot {
     // Единый реестр модулей (на английском)
     property var modulesRegistry: [
         {
+            id: "clock",
+            name: "CLOCK & TIMER",
+            desc: "Floating HUD clock and timer",
+            type: "panel",
+            file: "modules/ClockPanel.qml",
+            w: 380,
+            h: 350,
+            enabled: true,
+            pinned: false
+        },
+        {
          id: "tray",
          name: "ORBITAL TRAY",
          desc: "Background apps orbiting Replica",
@@ -202,7 +213,6 @@ ShellRoot {
 
             mode: root.mode
             isExpanded: root.isExpanded
-            trayEnabled: root.isModuleEnabled("tray")
             activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen
@@ -211,6 +221,8 @@ ShellRoot {
             notifManager: root.notifManager
             modulesRegistry: root.modulesRegistry
             notificationsEnabled: root.isModuleEnabled("notifications")
+            trayEnabled: root.isModuleEnabled("tray")
+            clockEnabled: root.isModuleEnabled("clock")
 
             onUpdatePosition: (newX, newY) => {
                 root.globalX = newX;

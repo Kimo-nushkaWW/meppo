@@ -7,25 +7,28 @@ import QtQuick.Layouts
 Item {
     id: orbit
 
-    width: 480
-    height: 440
+    width: 180
+    height: 180
+
+    // Принимаем из ScreenOverlay флаг, включён ли модуль часов
+    property bool clockEnabled: false
+    signal openClockRequested()
 
     property real orbitAngle: 0
     property bool isHovered: false
 
     property var activeMenuHandle: null
-    property real menuX: 0
     property real menuY: 0
+    property bool isLeftSideMenu: false
     readonly property bool menuOpen: activeMenuHandle !== null
 
-    // Экспортируем список только реальных круглых иконок для точечной маски кликов!
-    readonly property var interactiveItems: {
-        const list = [];
-        for (let i = 0; i < trayRepeater.count; i++) {
-            const item = trayRepeater.itemAt(i);
-            if (item) list.push(item);
-        }
-        return list;
+    // Общее число спутников на орбите (часы + приложения трея)
+    readonly property int totalCount: trayRepeater.count + (orbit.clockEnabled ? 1 : 0)
+    readonly property real orbitRadius: 72
+
+    SystemClock {
+        id: clock
+        precision: SystemClock.Minutes
     }
 
     NumberAnimation on orbitAngle {
@@ -34,11 +37,53 @@ Item {
         to: 360
         duration: 24000
         loops: Animation.Infinite
-        running: orbit.visible && trayRepeater.count > 0
+        running: orbit.visible && orbit.totalCount > 0
         paused: orbit.isHovered || orbit.menuOpen
     }
 
-    // Спутники вокруг Реплики
+    // 1. Главный спутник — КАПСУЛА ВРЕМЕНИ (индекс 0, если часы включены)
+    Rectangle {
+        id: clockSatellite
+        visible: orbit.clockEnabled
+
+        width: 46
+        height: 24
+        radius: 12
+        color: clockMouse.containsMouse ? "#252136" : "#11131a"
+        border.color: clockMouse.containsMouse ? "#a855f7" : "#78689d"
+        border.width: 1.5
+
+        readonly property real currentRad: orbit.orbitAngle * Math.PI / 180
+        x: (orbit.width / 2) + Math.cos(currentRad) * orbit.orbitRadius - (width / 2)
+        y: (orbit.height / 2) + Math.sin(currentRad) * orbit.orbitRadius - (height / 2)
+
+        scale: clockMouse.containsMouse ? 1.15 : 1.0
+        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
+
+        Text {
+            anchors.centerIn: parent
+            text: Qt.formatTime(clock.date, "hh:mm")
+            color: clockMouse.containsMouse ? "#ffffff" : "#e2e8f0"
+            font.family: "Monocraft"
+            font.pixelSize: 10
+            font.bold: true
+        }
+
+        MouseArea {
+            id: clockMouse
+            anchors.fill: parent
+            hoverEnabled: true
+
+            onEntered: orbit.isHovered = true
+            onExited: orbit.isHovered = false
+            onClicked: {
+                orbit.activeMenuHandle = null;
+                orbit.openClockRequested();
+            }
+        }
+    }
+
+    // 2. Остальные спутники — ИКОНКИ СИСТЕМНОГО ТРЕЯ
     Repeater {
         id: trayRepeater
         model: SystemTray.items
@@ -55,12 +100,13 @@ Item {
             border.color: satMouse.containsMouse ? "#a855f7" : "#78689d"
             border.width: 1.5
 
-            readonly property real stepAngle: (2 * Math.PI) / Math.max(1, trayRepeater.count)
-            readonly property real currentRad: (orbit.orbitAngle * Math.PI / 180) + (index * stepAngle)
-            readonly property real orbitRadius: 72
+            // Сдвигаем индекс на +1, если 0-й слот занят капсулой времени
+            readonly property int slotIndex: index + (orbit.clockEnabled ? 1 : 0)
+            readonly property real stepAngle: (2 * Math.PI) / Math.max(1, orbit.totalCount)
+            readonly property real currentRad: (orbit.orbitAngle * Math.PI / 180) + (slotIndex * stepAngle)
 
-            x: (orbit.width / 2) + Math.cos(currentRad) * orbitRadius - (width / 2)
-            y: (orbit.height / 2) + Math.sin(currentRad) * orbitRadius - (height / 2)
+            x: (orbit.width / 2) + Math.cos(currentRad) * orbit.orbitRadius - (width / 2)
+            y: (orbit.height / 2) + Math.sin(currentRad) * orbit.orbitRadius - (height / 2)
 
             scale: satMouse.containsMouse ? 1.2 : 1.0
             Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
@@ -86,17 +132,9 @@ Item {
                         if (orbit.activeMenuHandle === satellite.modelData.menu) {
                             orbit.activeMenuHandle = null;
                         } else {
-                            // Определяем, в какой половине орбиты (левой или правой) находится иконка,
-                            // чтобы меню открывалось НАРУЖУ от Реплики и не перекрывало её!
-                            const centerX = orbit.width / 2;
-                            const isRightSide = (satellite.x + satellite.width / 2) >= centerX;
-
-                            // Внешняя граница орбиты с запасом, чтобы не задеть ушки Реплики
-                            orbit.menuX = isRightSide
-                                ? (centerX + orbitRadius + 24)
-                                : (centerX - orbitRadius - 24); // в customMenu учтём ширину меню для левой стороны
-                            orbit.menuY = satellite.y;
+                            const isRightSide = (satellite.x + satellite.width / 2) >= (orbit.width / 2);
                             orbit.isLeftSideMenu = !isRightSide;
+                            orbit.menuY = satellite.y;
                             orbit.activeMenuHandle = satellite.modelData.menu;
                         }
                     };
@@ -116,22 +154,19 @@ Item {
         }
     }
 
-    property bool isLeftSideMenu: false
-
     QsMenuOpener {
         id: menuOpener
         menu: orbit.activeMenuHandle
     }
 
-    // Кастомное меню в стиле Реплики (открывается снаружи орбиты!)
+    // Всплывающее меню приложений трея
     Rectangle {
         id: customMenu
         visible: orbit.menuOpen && menuOpener.children.values.length > 0
-        z: 50
+        z: 100
 
-        readonly property real rawX: orbit.isLeftSideMenu ? (orbit.menuX - width) : orbit.menuX
-        x: Math.max(8, Math.min(orbit.width - width - 8, rawX))
-        y: Math.max(8, Math.min(orbit.height - height - 8, orbit.menuY))
+        x: orbit.isLeftSideMenu ? (-width - 8) : (orbit.width + 8)
+        y: Math.max(-80, Math.min(orbit.height - 40, orbit.menuY))
 
         width: Math.max(170, menuCol.implicitWidth + 16)
         height: menuCol.implicitHeight + 16

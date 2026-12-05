@@ -6,6 +6,7 @@ import "modules"
 PanelWindow {
     id: win
 
+    required property bool clockEnabled
     required property var targetScreen
     required property string mode
     required property bool isExpanded
@@ -48,9 +49,11 @@ PanelWindow {
         id: idleMask
         regions: [
             Region { item: replicaBody },
-            Region { item: toastBubble }
+            Region { item: toastBubble },
+            Region { item: orbitalTray }
         ]
     }
+
 
 
     // Закрытие по клику мимо окна
@@ -66,15 +69,18 @@ PanelWindow {
         }
     }
 
-
     OrbitalTray {
         id: orbitalTray
-        visible: win.trayEnabled && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        z: 20
+        visible: (win.trayEnabled || win.clockEnabled) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        clockEnabled: win.clockEnabled
 
-        // Центрируем орбиту строго по центру корпуса Реплики
         x: replicaBody.x + (replicaBody.width / 2) - (width / 2)
         y: replicaBody.y + (replicaBody.height / 2) - (height / 2)
+
+        onOpenClockRequested: win.focusedModeRequested("clock")
     }
+
 
     // Облачко уведомлений (показывается только если включён модуль уведомлений)
     NotificationToast {
