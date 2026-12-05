@@ -1,6 +1,4 @@
-{ pkgs, ... }:
-
-{
+{pkgs, ...}: {
   programs.git = {
     enable = true;
     settings = {
@@ -150,7 +148,7 @@
               "expr" = "import <nixpkgs> { }";
             };
             "formatting" = {
-              "command" = [ "alejandra" ];
+              "command" = ["alejandra"];
             };
             "options" = {
               "nixos" = {

@@ -27,20 +27,24 @@
     };
   };
 
-  outputs = { nixpkgs, quickshell, home-manager, qylock, ... } @ inputs: 
-  let 
+  outputs = {
+    nixpkgs,
+    quickshell,
+    home-manager,
+    qylock,
+    ...
+  } @ inputs: let
     system = "x86_64-linux";
-  in 
-  {
+  in {
     nixosConfigurations.sicily = nixpkgs.lib.nixosSystem {
       inherit system;
-      specialArgs = {inherit inputs; };
+      specialArgs = {inherit inputs;};
       modules = [
         ./configuration.nix
         qylock.nixosModules.default
 
         {
-          nixpkgs.overlays = [ quickshell.overlays.default ];
+          nixpkgs.overlays = [quickshell.overlays.default];
         }
         home-manager.nixosModules.home-manager
         {
@@ -49,11 +53,10 @@
             useUserPackages = true;
             backupFileExtension = "hm-backup";
             users.kimo = import ./home.nix;
-              extraSpecialArgs = { inherit inputs; };
+            extraSpecialArgs = {inherit inputs;};
           };
         }
       ];
-      
     };
   };
 }

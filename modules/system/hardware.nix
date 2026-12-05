@@ -1,21 +1,19 @@
-{ pkgs, ... }: 
-
-{
+{pkgs, ...}: {
   #NIRI
   programs.niri.enable = true;
-  
+
   #BOOT EFI
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
 
   #AMD GPU
-  boot.initrd.kernelModules = [ "amdgpu" ];
+  boot.initrd.kernelModules = ["amdgpu"];
 
   boot.kernelParams = [
     "amdgpu.ppfeaturemask=0xffffffff"
   ];
 
-  services.xserver.videoDrivers = [ "amdgpu" ];
+  services.xserver.videoDrivers = ["amdgpu"];
 
   hardware.graphics = {
     enable = true;
@@ -63,9 +61,9 @@
     noto-fonts
     noto-fonts-color-emoji
     noto-fonts-cjk-sans
-    corefonts          
-    vista-fonts    
-    liberation_ttf     
+    corefonts
+    vista-fonts
+    liberation_ttf
     dejavu_fonts
     monocraft
   ];

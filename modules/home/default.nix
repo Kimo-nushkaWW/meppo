@@ -1,6 +1,4 @@
-{ ... }:
-
-{
+{...}: {
   imports = [
     ./dev.nix
     ./browsers.nix
@@ -10,5 +8,4 @@
     ./shell.nix
     ./soc-media.nix
   ];
-  
 }

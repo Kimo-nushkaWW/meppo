@@ -1,11 +1,13 @@
-{pkgs, inputs, ... }:
-
 {
-  imports =
-    [ # Include the results of the hardware scan.
-      ./hardware-configuration.nix
-      ./modules/system
-    ];
+  pkgs,
+  inputs,
+  ...
+}: {
+  imports = [
+    # Include the results of the hardware scan.
+    ./hardware-configuration.nix
+    ./modules/system
+  ];
 
   environment.systemPackages = with pkgs; [
     #other
@@ -22,7 +24,7 @@
 
     #core utils
     nftables
-    vim 
+    vim
     wget
     curl
     lact
@@ -69,4 +71,3 @@
 
   system.stateVersion = "26.11";
 }
-

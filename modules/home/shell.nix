@@ -1,7 +1,4 @@
-{ ... }:
-
-{
-
+{...}: {
   home.shellAliases = {
     ll = "ls -la";
     nrs = "sudo nixos-rebuild switch --flake ~/meppo#sicily";
@@ -29,5 +26,4 @@
       };
     };
   };
-
 }

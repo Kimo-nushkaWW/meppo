@@ -1,6 +1,4 @@
-{ ... }:
-
-{
+{...}: {
   programs.kitty = {
     enable = true;
     extraConfig = "include colors.conf";

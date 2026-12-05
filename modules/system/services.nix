@@ -1,6 +1,4 @@
-{pkgs, ...}: 
-
-{
+{pkgs, ...}: {
   #SERVICES
   #sddm
   services.displayManager.sddm = {
@@ -64,7 +62,6 @@
   };
   programs.throne = {
     enable = true;
-    tunMode.enable = true; 
+    tunMode.enable = true;
   };
-
 }
