@@ -42,23 +42,30 @@ PanelWindow {
         ? WlrKeyboardFocus.Exclusive
         : WlrKeyboardFocus.None
 
-    mask: win.isExpanded ? null : idleMask
+    mask: (win.isExpanded || orbitalTray.menuOpen) ? null : idleMask
 
     Region {
         id: idleMask
         regions: [
             Region { item: replicaBody },
-            Region { item: toastBubble },
-            Region { item: orbitalTray }
+            Region { item: toastBubble }
         ]
     }
+
 
     // Закрытие по клику мимо окна
     MouseArea {
         anchors.fill: parent
-        enabled: win.isExpanded
-        onClicked: win.modeRequested("idle")
+        enabled: win.isExpanded || orbitalTray.menuOpen
+        onClicked: {
+            if (orbitalTray.menuOpen) {
+                orbitalTray.activeMenuHandle = null;
+            } else {
+                win.modeRequested("idle");
+            }
+        }
     }
+
 
     OrbitalTray {
         id: orbitalTray
