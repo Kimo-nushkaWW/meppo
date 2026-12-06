@@ -95,6 +95,7 @@ PanelWindow {
         notification: win.notifManager?.latestNotification ?? null
         anchorX: replicaBody.x
         anchorY: replicaBody.y
+        z: 50
         anchorWidth: replicaBody.width
         anchorHeight: replicaBody.height
         screenWidth: win.width

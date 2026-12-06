@@ -104,6 +104,26 @@ ShellRoot {
         }
     }
 
+    FileView {
+        id: customModulesFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/custom_modules.json"
+        blockLoading: true
+        watchChanges: true
+
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const customList = JSON.parse(customModulesFile.text());
+                if (Array.isArray(customList)) {
+                    const baseIds = new Set(root.modulesRegistry.filter(m => !m.id.startsWith("custom_")).map(m => m.id));
+                    const filteredBase = root.modulesRegistry.filter(m => baseIds.has(m.id));
+                    root.modulesRegistry = filteredBase.concat(customList);
+                }
+            } catch (e) {}
+        }
+    }
+
+
     function saveState(): void {
         const data = {};
         for (const m of root.modulesRegistry) {

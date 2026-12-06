@@ -96,7 +96,7 @@ Rectangle {
             font.family: "Monocraft"
             font.pixelSize: 11
             wrapMode: Text.Wrap
-            maximumLineCount: 12
+            maximumLineCount: 15
             elide: Text.ElideRight
             visible: text !== ""
             Layout.maximumWidth: toast.contentMaxW

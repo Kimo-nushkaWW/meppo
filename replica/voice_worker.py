@@ -29,7 +29,7 @@ CHUNK_SAMPLES = 800
 SILENCE_THRESHOLD = 300
 MAX_SILENCE_CHUNKS = 22
 
-BASE_WHISPER_PROMPT = "Реплика, NixOS, Niri, Wayland, Quickshell, JSON, config, skills."
+BASE_WHISPER_PROMPT = "Реплика, NixOS, Niri, Wayland, Quickshell, JSON, config, skills, бинд, хоткей, Super, Mod."
 
 def get_whisper_prompt() -> str:
     triggers = [s.get("trigger", "") for s in load_skills() if s.get("trigger")]
@@ -41,6 +41,7 @@ FAST_SYSTEM_PROMPT = (
     "Ты — быстрый маршрутизатор Реплика в NixOS + Niri. Отвечай ТОЛЬКО JSON-объектом.\n"
     "ГЛАВНОЕ ПРАВИЛО: Если пользователь просит выполнить ЛЮБУЮ команду, которой нет в списке ниже (узнать IP, проверить систему, включить Bluetooth, создать плагин, изменить конфиг NixOS/Niri) — "
     'НЕ ОТВЕЧАЙ САМ! Сразу верни: {"intent": "escalate"}\n'
+    '- Если пользователь жалуется на работу Реплики, просит новую фичу или спрашивает то, чего нет в списке — сразу верни: {"intent": "escalate"}\n'
     "Твой ограниченный список базовых команд:\n"
     '- {"intent": "volume", "action": "up" | "down" | "mute" | "unmute" | "set", "value": 50}\n'
     '- {"intent": "media", "action": "play-pause" | "next" | "previous"}\n'
@@ -178,6 +179,12 @@ def parse_fast_intent(text: str) -> dict | None:
 
     if t in ["громче", "погромче", "прибавь звук"]:
         return {"intent": "volume", "action": "up", "text": text}
+    if t in ["сброс", "сбрось диалог", "забудь", "отмена"]:
+        global in_interview, pending_item, chat_history
+        in_interview = False
+        pending_item = None
+        chat_history = []
+        return {"intent": "reply", "text": "Контекст диалога очищен."}
     if t in ["тише", "потише", "убавь звук"]:
         return {"intent": "volume", "action": "down", "text": text}
     if any(w in t for w in ["выключи звук", "отключи звук", "без звука", "мут", "mute"]):
@@ -222,6 +229,7 @@ def query_llm_server(port: int, sys_prompt: str, messages_list: list, timeout_se
         "messages": [{"role": "system", "content": sys_prompt}] + messages_list,
         "temperature": 0.1,
         "max_tokens": 250,
+        "repeat_penalty" : 1.15,
         "response_format": {"type": "json_object"},
     }).encode("utf-8")
 
@@ -259,6 +267,12 @@ def delegate_to_architect(text: str) -> dict:
         return {"intent": "reply", "text": parsed.get("text", "Уточните детали.")}
     in_interview = False
 
+    if intent == "propose_qml" and parsed.get("name") and parsed.get("code"):
+        pending_item = parsed
+        chat_history = []
+        return {"intent": "reply", "text": parsed.get("confirm_text", f"Создать виджет '{parsed.get('title', parsed['name'])}'? Скажи 'да'.")}
+
+
     if intent == "propose_skill" and parsed.get("trigger") and parsed.get("actions"):
         pending_item = parsed
         chat_history = []
@@ -269,14 +283,9 @@ def delegate_to_architect(text: str) -> dict:
         chat_history = []
         return {"intent": "reply", "text": parsed.get("confirm_text", f"Установить плагин '{parsed['name']}'? Скажи 'да'.")}
 
-    if intent == "propose_config" and parsed.get("file") and parsed.get("old_text") is not None:
-        ok, info_or_path, staged_content = architect_engine.validate_and_stage_config(
-            parsed["file"], parsed["old_text"], parsed["new_text"]
-        )
-        if not ok:
-            return {"intent": "reply", "text": f"Правка отклонена проверкой: {info_or_path}"}
-        parsed["_full_path"] = info_or_path
-        parsed["_staged_content"] = staged_content
+    if intent == "propose_config":
+        if not parsed.get("_full_path"):
+            return {"intent": "reply", "text": "Правка не прошла проверку безопасности."}
         pending_item = parsed
         chat_history = []
         return {"intent": "reply", "text": parsed.get("confirm_text", f"Применить правку в {parsed['file']}? Скажи 'да'.")}
@@ -316,9 +325,30 @@ def process_with_ai(text: str) -> dict:
                 return {"intent": "reply", "text": msg}
             if p_intent == "propose_config":
                 msg = architect_engine.apply_staged_config(item["_full_path"], item["_staged_content"])
+                # Если Реплика обновил сам себя (architect_engine.py) — сразу перезагружаем модуль в памяти без перезапуска Quickshell!
+                if item["_full_path"].endswith("architect_engine.py"):
+                    import importlib
+                    importlib.reload(architect_engine)
+                    msg += " Модуль перезагружен на лету!"
+                if item["_full_path"].endswith("voice_worker.py"):
+                    stop_fast_llm()
+                    send_event("result", intent="reply", text=msg + " Перезапускаю голосовой движок на лету...")
+                    time.sleep(0.5)
+                    os.execv(sys.executable, [sys.executable] + sys.argv)
                 return {"intent": "reply", "text": msg}
+
             if p_intent == "propose_shell":
                 return {"intent": "shell", "cmd": item["cmd"], "text": f"Выполняю: {item['cmd']}"}
+            if p_intent == "propose_qml":
+                ok, msg = architect_engine.validate_and_save_qml(
+                    item["name"],
+                    item.get("title", item["name"]),
+                    item.get("desc", "Custom QML widget"),
+                    item.get("w", 360),
+                    item.get("h", 360),
+                    item["code"],
+                )
+                return {"intent": "reply", "text": msg}
 
         elif any(w in t_clean.split() for w in no_words):
             pending_item = None
@@ -332,7 +362,13 @@ def process_with_ai(text: str) -> dict:
         return delegate_to_architect(text)
 
     # 2. Если идёт опрос (в chat_history есть незавершённый диалог с архитектором) или запрос на разработку/правку конфига
-    dev_keywords = ["запомни", "научи", "создай навык", "напиши плагин", "сделай плагин", "поменяй конфиг", "измени конфиг", "добавь бинд"]
+    dev_keywords = [
+        "запомни", "научи", "создай навык", "напиши плагин", "сделай плагин",
+        "создай виджет", "сделай виджет", "напиши виджет",
+        "поменяй конфиг", "измени конфиг", "добавь бинд",
+        "допиши себя", "измени свой код", "обнови свой код", "доработай себя",
+        "самоанализ", "подумай над улучшениями", "проанализируй себя"
+    ]
     if any(w in t_clean for w in dev_keywords):
         return delegate_to_architect(text)
 
@@ -455,6 +491,8 @@ def listen_and_transcribe():
             timeout=15,
         )
         recognized_text = " ".join(res.stdout.strip().split())
+        send_event("debug", stage="whisper", text=recognized_text)
+
 
         fast = parse_fast_intent(recognized_text)
         if fast is not None:

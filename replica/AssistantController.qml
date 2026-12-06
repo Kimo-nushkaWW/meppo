@@ -25,6 +25,8 @@ QtObject {
                         if (msg.state !== "listening") assistant.micLevel = 0.0;
                     } else if (msg.event === "level") {
                         assistant.micLevel = msg.value;
+                    } else if (msg.event === "debug") {
+                        console.log("[Replica DEBUG]:", JSON.stringify(msg)); 
                     } else if (msg.event === "result") {
                         console.log("[Replica AI]:", JSON.stringify(msg));
                         assistant.lastText = msg.raw_speech || msg.text || "";
