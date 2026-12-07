@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Resident JSON-lines runtime for Replica's voice and agent engine."""
+
+import atexit
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import stat
+import threading
+
+from context_broker import ContextBroker
+from system_observer import SystemObserver
+from tts_engine import TTSEngine
+import voice_worker
+
+
+VALID_STATES = {"idle", "listening", "processing", "thinking_hard", "speaking", "error"}
+
+
+def default_socket_path() -> Path:
+    configured = os.environ.get("REPLICA_RUNTIME_SOCKET")
+    if configured:
+        return Path(configured).expanduser()
+    state_home = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser()
+    return state_home / "replica" / "runtime.sock"
+
+
+class ReplicaRuntime:
+    def __init__(self, socket_path: Path):
+        self.socket_path = socket_path
+        self.clients: set[socket.socket] = set()
+        self.clients_lock = threading.Lock()
+        self.command_lock = threading.Lock()
+        self.state = "idle"
+        self.awaiting_confirmation = False
+        self.context_label = ""
+        self.active_request_id: str | None = None
+        self.listener: socket.socket | None = None
+        self.running = True
+        self.context_broker = ContextBroker()
+        self.capability_broker = voice_worker.capability_broker
+        self.tts_enabled = True
+        self.tts = TTSEngine(self._on_speaking_change)
+        self.observer = SystemObserver(
+            on_event=self._on_observer_event,
+            state_provider=lambda: self.state,
+        )
+
+    def payload(self, event: str, request_id: str | None = None, **data) -> dict:
+        next_state = data.pop("state", None)
+        if next_state is not None:
+            if next_state in VALID_STATES:
+                self.state = next_state
+            else:
+                data["debug"] = {"invalid_state": next_state}
+
+        payload = {
+            "event": event,
+            "state": self.state,
+            "request_id": request_id if request_id is not None else self.active_request_id,
+            "level": None,
+            "result": None,
+            "error": None,
+            "debug": None,
+            "awaiting_confirmation": self.awaiting_confirmation,
+            "context_label": self.context_label,
+        }
+        if event == "level":
+            payload["level"] = data.get("value")
+        elif event == "result":
+            payload["result"] = data
+        elif event == "error":
+            payload["error"] = data.get("error") or data.get("message") or "Unknown runtime error"
+        elif event == "debug":
+            payload["debug"] = data
+
+        payload.update(data)
+        return payload
+
+    def send(self, client: socket.socket, payload: dict) -> bool:
+        try:
+            client.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            return True
+        except OSError:
+            return False
+
+    def publish(self, event: str, request_id: str | None = None, **data) -> None:
+        payload = self.payload(event, request_id, **data)
+        with self.clients_lock:
+            clients = list(self.clients)
+        failed = [client for client in clients if not self.send(client, payload)]
+        if failed:
+            with self.clients_lock:
+                for client in failed:
+                    self.clients.discard(client)
+                    client.close()
+
+    def voice_event(self, event: str, **data) -> None:
+        if event == "context":
+            self.context_label = str(data.get("label") or "")
+        elif event == "confirmation_required":
+            self.awaiting_confirmation = bool(data.get("awaiting_confirmation"))
+        if event == "state" and data.get("state") == "idle" and self.tts.is_active():
+            return
+        if event == "result":
+            if data.get("intent") == "tts":
+                self.set_tts_enabled(bool(data.get("enabled")), data.get("text"))
+            elif data.get("intent") == "observer_status":
+                text = self.observer.status_report()
+                self.publish("result", text=text, intent="reply", observer="status")
+                if self.tts_enabled:
+                    self.tts.speak(text)
+                return
+            elif data.get("intent") == "observer_quiet":
+                enabled = bool(data.get("enabled", True))
+                self.observer.set_quiet_mode(enabled)
+                text = "Тихий режим включён." if enabled else "Тихий режим выключен."
+                self.publish("result", text=text, intent="reply", observer="quiet_mode")
+                if self.tts_enabled:
+                    self.tts.speak(text)
+                return
+            else:
+                executed, error = self.capability_broker.execute(data)
+                if not executed:
+                    self.publish("debug", capability="blocked", error=error, intent=data.get("intent"))
+                if self.tts_enabled and isinstance(data.get("text"), str):
+                    self.tts.speak(data["text"])
+                self.tts.play_signal("accepted")
+        if event == "error":
+            self.tts.play_signal("error")
+            self.publish("state", state="error")
+        self.publish(event, **data)
+
+    def _on_speaking_change(self, speaking: bool) -> None:
+        if speaking:
+            self.publish("state", state="speaking")
+        elif self.state == "speaking":
+            self.publish("state", state="idle")
+
+    def _on_observer_event(self, event: dict) -> None:
+        text = event.get("text")
+        self.publish("proactive", **event)
+        if self.tts_enabled and isinstance(text, str):
+            self.tts.speak(text)
+
+    def set_tts_enabled(self, enabled: bool, text: object = None) -> None:
+        self.tts_enabled = enabled
+        if not enabled:
+            self.tts.stop_speaking()
+        self.publish("debug", tts_enabled=enabled)
+        if enabled and isinstance(text, str):
+            self.tts.speak(text)
+
+    def report_error(self, request_id: str | None, message: str, **debug) -> None:
+        self.publish("error", request_id, error=message, debug=debug or None)
+
+    def start_recording(self, request_id: str | None) -> None:
+        with self.command_lock:
+            if self.state != "idle" or voice_worker.record_thread and voice_worker.record_thread.is_alive():
+                self.report_error(request_id, "Runtime is busy", current_state=self.state)
+                return
+            self.active_request_id = request_id
+            self.tts.play_signal("listening")
+            voice_worker.is_recording = True
+            voice_worker.record_thread = threading.Thread(
+                target=self._run_recording,
+                name="replica-voice",
+                daemon=True,
+            )
+            voice_worker.record_thread.start()
+
+    def _run_recording(self) -> None:
+        try:
+            voice_worker.listen_and_transcribe()
+        except Exception as error:
+            self.publish("error", error=str(error))
+            self.publish("state", state="idle")
+        finally:
+            self.active_request_id = None
+
+    def handle_command(self, command: dict) -> None:
+        request_id = command.get("id")
+        cmd = command.get("cmd")
+        if cmd in {"start", "cancel"}:
+            self.tts.stop_speaking()
+        if not isinstance(request_id, str) or not request_id:
+            self.report_error(None, "Command requires a non-empty string id")
+            return
+        if cmd not in {
+            "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
+            "status", "quiet_on", "quiet_off", "ping",
+        }:
+            self.report_error(request_id, "Unknown command", cmd=cmd)
+            return
+
+        if cmd == "start":
+            self.start_recording(request_id)
+        elif cmd in {"stop", "cancel"}:
+            voice_worker.is_recording = False
+            self.publish("debug", request_id, command=cmd, accepted=True)
+        elif cmd == "llm_on":
+            voice_worker.llm_enabled = True
+            voice_worker.start_fast_llm()
+            self.publish("debug", request_id, command=cmd, accepted=True)
+        elif cmd == "llm_off":
+            voice_worker.llm_enabled = False
+            voice_worker.stop_fast_llm()
+            self.publish("debug", request_id, command=cmd, accepted=True)
+        elif cmd in {"tts_on", "tts_off"}:
+            self.set_tts_enabled(cmd == "tts_on")
+            self.publish("debug", request_id, command=cmd, accepted=True)
+        elif cmd == "status":
+            text = self.observer.status_report()
+            self.publish("result", request_id, intent="reply", text=text, observer="status")
+            if self.tts_enabled:
+                self.tts.speak(text)
+        elif cmd in {"quiet_on", "quiet_off"}:
+            enabled = cmd == "quiet_on"
+            self.observer.set_quiet_mode(enabled)
+            text = "Тихий режим включён." if enabled else "Тихий режим выключен."
+            self.publish("result", request_id, intent="reply", text=text, observer="quiet_mode")
+            if self.tts_enabled:
+                self.tts.speak(text)
+        else:
+            self.publish("result", request_id, pong=True)
+
+    def handle_client(self, client: socket.socket) -> None:
+        with self.clients_lock:
+            self.clients.add(client)
+        self.send(client, self.payload("state", request_id=None))
+        try:
+            with client.makefile("r", encoding="utf-8", errors="replace", newline="\n") as stream:
+                for line in stream:
+                    if len(line) > 65_536:
+                        self.report_error(None, "Command exceeds 65536 bytes")
+                        continue
+                    try:
+                        command = json.loads(line)
+                    except json.JSONDecodeError:
+                        self.report_error(None, "Invalid JSON command")
+                        continue
+                    if not isinstance(command, dict):
+                        self.report_error(None, "Command must be a JSON object")
+                        continue
+                    self.handle_command(command)
+        except OSError:
+            pass
+        finally:
+            with self.clients_lock:
+                self.clients.discard(client)
+            client.close()
+
+    def prepare_socket(self) -> None:
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.socket_path.exists() or self.socket_path.is_symlink():
+            if not stat.S_ISSOCK(self.socket_path.stat().st_mode):
+                raise RuntimeError(f"Refusing to replace non-socket path: {self.socket_path}")
+            self.socket_path.unlink()
+
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(str(self.socket_path))
+        os.chmod(self.socket_path, 0o600)
+        self.listener.listen()
+        self.listener.settimeout(1)
+
+    def serve(self) -> None:
+        self.prepare_socket()
+        self.context_broker.start()
+        self.observer.start()
+        self.publish("state")
+        while self.running:
+            try:
+                client, _ = self.listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if self.running:
+                    raise
+                break
+            threading.Thread(target=self.handle_client, args=(client,), daemon=True).start()
+
+    def stop(self) -> None:
+        self.running = False
+        voice_worker.is_recording = False
+        self.observer.stop()
+        self.context_broker.stop()
+        if self.listener:
+            self.listener.close()
+        voice_worker.stop_fast_llm()
+        self.tts.close()
+        if self.socket_path.exists() and stat.S_ISSOCK(self.socket_path.stat().st_mode):
+            self.socket_path.unlink()
+
+
+def main() -> None:
+    runtime = ReplicaRuntime(default_socket_path())
+    voice_worker.send_event = runtime.voice_event
+    voice_worker.set_context_broker(runtime.context_broker)
+    atexit.register(runtime.stop)
+
+    def shutdown(_signal: int, _frame: object) -> None:
+        runtime.stop()
+
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+    runtime.serve()
+
+
+if __name__ == "__main__":
+    main()

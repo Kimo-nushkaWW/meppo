@@ -12,7 +12,12 @@ Item {
 
     // Принимаем из ScreenOverlay флаг, включён ли модуль часов
     property bool clockEnabled: false
+    property bool statusEnabled: true
+    property string statusIcon: "○"
+    property color statusColor: "#cbd5e1"
+    property color statusBorderColor: "#78689d"
     signal openClockRequested()
+    signal statusClicked()
 
     property real orbitAngle: 0
     property bool isHovered: false
@@ -23,8 +28,28 @@ Item {
     readonly property bool menuOpen: activeMenuHandle !== null
 
     // Общее число спутников на орбите (часы + приложения трея)
-    readonly property int totalCount: trayRepeater.count + (orbit.clockEnabled ? 1 : 0)
+    readonly property int totalCount: trayRepeater.count + (orbit.clockEnabled ? 1 : 0) + (orbit.statusEnabled ? 1 : 0)
     readonly property real orbitRadius: 72
+    readonly property real statusX: x + statusSatellite.x
+    readonly property real statusY: y + statusSatellite.y
+    readonly property bool menuPointerInside: menuMouse.containsMouse
+
+    function cancelMenuClose(): void {
+        menuCloseTimer.stop();
+    }
+
+    function scheduleMenuClose(): void {
+        if (orbit.menuOpen) menuCloseTimer.restart();
+    }
+
+    Timer {
+        id: menuCloseTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            if (!orbit.menuPointerInside) orbit.activeMenuHandle = null;
+        }
+    }
 
     SystemClock {
         id: clock
@@ -41,6 +66,51 @@ Item {
         paused: orbit.isHovered || orbit.menuOpen
     }
 
+    // Статус Реплики занимает полноценный слот общей орбиты.
+    Rectangle {
+        id: statusSatellite
+        visible: orbit.statusEnabled
+        z: 50
+
+        width: 30
+        height: 30
+        radius: 15
+        color: statusMouse.containsMouse ? "#252136" : "#11131a"
+        border.color: statusMouse.containsMouse ? "#a855f7" : orbit.statusBorderColor
+        border.width: 1.5
+
+        readonly property real slotIndex: 0
+        readonly property real stepAngle: (2 * Math.PI) / Math.max(1, orbit.totalCount)
+        readonly property real currentRad: (orbit.orbitAngle * Math.PI / 180) + (slotIndex * stepAngle)
+
+        x: (orbit.width / 2) + Math.cos(currentRad) * orbit.orbitRadius - (width / 2)
+        y: (orbit.height / 2) + Math.sin(currentRad) * orbit.orbitRadius - (height / 2)
+
+        scale: statusMouse.containsMouse ? 1.2 : 1.0
+        Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
+
+        Text {
+            anchors.centerIn: parent
+            text: orbit.statusIcon
+            color: orbit.statusColor
+            font.pixelSize: orbit.statusIcon === "⋯" ? 18 : 16
+            font.bold: true
+        }
+
+        MouseArea {
+            id: statusMouse
+            anchors.fill: parent
+            hoverEnabled: true
+
+            onExited: orbit.scheduleMenuClose()
+            onClicked: {
+                orbit.cancelMenuClose();
+                orbit.activeMenuHandle = null;
+                orbit.statusClicked();
+            }
+        }
+    }
+
     // 1. Главный спутник — КАПСУЛА ВРЕМЕНИ (индекс 0, если часы включены)
     Rectangle {
         id: clockSatellite
@@ -54,8 +124,11 @@ Item {
         border.width: 1.5
 
         readonly property real currentRad: orbit.orbitAngle * Math.PI / 180
-        x: (orbit.width / 2) + Math.cos(currentRad) * orbit.orbitRadius - (width / 2)
-        y: (orbit.height / 2) + Math.sin(currentRad) * orbit.orbitRadius - (height / 2)
+        readonly property int slotIndex: orbit.statusEnabled ? 1 : 0
+        readonly property real stepAngle: (2 * Math.PI) / Math.max(1, orbit.totalCount)
+        readonly property real slotRad: currentRad + (slotIndex * stepAngle)
+        x: (orbit.width / 2) + Math.cos(slotRad) * orbit.orbitRadius - (width / 2)
+        y: (orbit.height / 2) + Math.sin(slotRad) * orbit.orbitRadius - (height / 2)
 
         scale: clockMouse.containsMouse ? 1.15 : 1.0
         Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutBack } }
@@ -75,7 +148,10 @@ Item {
             hoverEnabled: true
 
             onEntered: orbit.isHovered = true
-            onExited: orbit.isHovered = false
+            onExited: {
+                orbit.isHovered = false;
+                orbit.scheduleMenuClose();
+            }
             onClicked: {
                 orbit.activeMenuHandle = null;
                 orbit.openClockRequested();
@@ -101,7 +177,7 @@ Item {
             border.width: 1.5
 
             // Сдвигаем индекс на +1, если 0-й слот занят капсулой времени
-            readonly property int slotIndex: index + (orbit.clockEnabled ? 1 : 0)
+            readonly property int slotIndex: index + (orbit.statusEnabled ? 1 : 0) + (orbit.clockEnabled ? 1 : 0)
             readonly property real stepAngle: (2 * Math.PI) / Math.max(1, orbit.totalCount)
             readonly property real currentRad: (orbit.orbitAngle * Math.PI / 180) + (slotIndex * stepAngle)
 
@@ -124,11 +200,17 @@ Item {
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-                onEntered: orbit.isHovered = true
-                onExited: orbit.isHovered = false
+                onEntered: {
+                    orbit.isHovered = true;
+                }
+                onExited: {
+                    orbit.isHovered = false;
+                    orbit.scheduleMenuClose();
+                }
 
                 onClicked: (mouse) => {
                     const openCustomMenu = () => {
+                        orbit.cancelMenuClose();
                         if (orbit.activeMenuHandle === satellite.modelData.menu) {
                             orbit.activeMenuHandle = null;
                         } else {
@@ -176,7 +258,12 @@ Item {
         border.width: 1.5
 
         MouseArea {
+            id: menuMouse
             anchors.fill: parent
+            hoverEnabled: true
+
+            onEntered: orbit.cancelMenuClose()
+            onExited: orbit.scheduleMenuClose()
         }
 
         ColumnLayout {

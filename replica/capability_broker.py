@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Policy-enforced execution boundary for Replica intents."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+
+
+MAX_MACRO_STEPS = 8
+MACRO_INTENTS = {"app", "volume", "media", "niri", "record", "ui", "reply"}
+NIRI_ACTIONS = {
+    "close-window": 0,
+    "fullscreen-window": 0,
+    "focus-workspace": 1,
+    "move-window-to-workspace": 1,
+}
+DANGEROUS_COMMAND_PATTERNS = (
+    r"(^|\s)rm\s+-[^\n]*r[^\n]*f",
+    r"\bmkfs(?:\.|\s)",
+    r"\bdd\s+if=",
+    r":\s*\(\s*\)\s*\{",
+    r">\s*/dev/(?:sd|nvme|vd)",
+    r"\b(?:shutdown|reboot|poweroff|halt)\b",
+)
+SHELL_SYNTAX = re.compile(r"(?:[|;&<>`]|\$\(|\n|\r)")
+
+
+@dataclass(frozen=True)
+class OpenApp:
+    argv: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NiriAction:
+    action: str
+    target: str | None = None
+
+
+@dataclass(frozen=True)
+class RunCommand:
+    command: str
+    confirmation_hash: str
+
+
+class CapabilityBroker:
+    """Converts narrowly defined intents into argv-based process launches."""
+
+    def __init__(self, confirmation_ttl: float = 60.0):
+        self.confirmation_ttl = confirmation_ttl
+        self._confirmations: dict[str, float] = {}
+
+    @staticmethod
+    def command_hash(command: str) -> str:
+        return hashlib.sha256(command.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _argv(value: object) -> tuple[str, ...] | None:
+        if isinstance(value, list) and all(isinstance(item, str) and item for item in value):
+            argv = tuple(value)
+        elif isinstance(value, str) and value.strip():
+            try:
+                argv = tuple(shlex.split(value, posix=True))
+            except ValueError:
+                return None
+        else:
+            return None
+        if not argv or any("\x00" in item or len(item) > 4096 for item in argv):
+            return None
+        return argv
+
+    @staticmethod
+    def _desktop_id(app_name: str) -> str | None:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", app_name):
+            return None
+        desktop_name = app_name if app_name.endswith(".desktop") else f"{app_name}.desktop"
+        data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+        data_home = os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))
+        for base in [data_home, *data_dirs]:
+            if (Path(base) / "applications" / desktop_name).is_file():
+                return desktop_name[:-8]
+        return None
+
+    def validate_open_app(self, value: object) -> tuple[bool, OpenApp | str]:
+        argv = self._argv(value)
+        if argv is None:
+            return False, "Приложение должно быть непустым массивом аргументов."
+        executable = argv[0]
+        if os.path.sep in executable:
+            if not (os.path.isfile(executable) and os.access(executable, os.X_OK)):
+                return False, "Исполняемый файл приложения не найден."
+        elif not shutil.which(executable) and not self._desktop_id(executable):
+            return False, f"Приложение '{executable}' не найдено."
+        return True, OpenApp(argv)
+
+    @staticmethod
+    def validate_niri_action(action: object, target: object = None) -> tuple[bool, NiriAction | str]:
+        if not isinstance(action, str) or action not in NIRI_ACTIONS:
+            return False, "Действие Niri не входит в белый список."
+        required_args = NIRI_ACTIONS[action]
+        if required_args == 0:
+            if target not in (None, ""):
+                return False, "Это действие Niri не принимает аргументы."
+            return True, NiriAction(action)
+        if not isinstance(target, (str, int)) or not str(target).isdigit() or not 1 <= int(target) <= 100:
+            return False, "Рабочее пространство Niri должно быть числом от 1 до 100."
+        return True, NiriAction(action, str(target))
+
+    @staticmethod
+    def validate_run_command(command: object) -> tuple[bool, str | tuple[str, ...]]:
+        if not isinstance(command, str) or not command.strip() or len(command) > 2048:
+            return False, "Команда пуста или превышает лимит."
+        if SHELL_SYNTAX.search(command):
+            return False, "Shell-синтаксис запрещён: команда выполняется только как массив аргументов."
+        if any(re.search(pattern, command, re.IGNORECASE) for pattern in DANGEROUS_COMMAND_PATTERNS):
+            return False, "Команда заблокирована политикой безопасности."
+        try:
+            argv = tuple(shlex.split(command, posix=True))
+        except ValueError:
+            return False, "Команда содержит некорректные кавычки."
+        if not argv or not shutil.which(argv[0]):
+            return False, "Исполняемый файл команды не найден."
+        return True, argv
+
+    def request_run_command_confirmation(self, command: object) -> tuple[bool, str]:
+        valid, detail = self.validate_run_command(command)
+        if not valid:
+            return False, str(detail)
+        command_hash = self.command_hash(str(command))
+        self._confirmations[command_hash] = time.monotonic() + self.confirmation_ttl
+        return True, command_hash
+
+    def _consume_confirmation(self, operation: RunCommand) -> tuple[bool, str]:
+        expected_hash = self.command_hash(operation.command)
+        expires_at = self._confirmations.pop(operation.confirmation_hash, None)
+        if operation.confirmation_hash != expected_hash or expires_at is None:
+            return False, "Подтверждение для этой команды не найдено."
+        if time.monotonic() > expires_at:
+            return False, "Срок подтверждения команды истёк."
+        return True, ""
+
+    @staticmethod
+    def validate_macro_actions(actions: object) -> tuple[bool, str]:
+        if not isinstance(actions, list) or not actions:
+            return False, "Макрос должен содержать хотя бы одно действие."
+        if len(actions) > MAX_MACRO_STEPS:
+            return False, f"Макрос ограничен {MAX_MACRO_STEPS} действиями."
+        for index, action in enumerate(actions, start=1):
+            if not isinstance(action, dict) or action.get("intent") not in MACRO_INTENTS:
+                return False, f"Недопустимый intent в действии макроса #{index}."
+        return True, ""
+
+    @staticmethod
+    def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:
+        try:
+            subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, ""
+        except OSError as error:
+            return False, str(error)
+
+    def execute(self, intent: object) -> tuple[bool, str]:
+        if not isinstance(intent, dict):
+            return False, "Intent должен быть объектом."
+        kind = intent.get("intent")
+        if kind == "app":
+            valid, operation = self.validate_open_app(intent.get("argv", intent.get("target")))
+            if not valid:
+                return False, str(operation)
+            assert isinstance(operation, OpenApp)
+            if self._desktop_id(operation.argv[0]) and not shutil.which(operation.argv[0]):
+                return self._spawn(("gtk-launch", self._desktop_id(operation.argv[0]) or ""))
+            return self._spawn(operation.argv)
+        if kind == "niri":
+            valid, operation = self.validate_niri_action(intent.get("action"), intent.get("target"))
+            if not valid:
+                return False, str(operation)
+            assert isinstance(operation, NiriAction)
+            argv = ("niri", "msg", "action", operation.action) + ((operation.target,) if operation.target else ())
+            return self._spawn(argv)
+        if kind == "run_command":
+            operation = RunCommand(str(intent.get("cmd", "")), str(intent.get("command_hash", "")))
+            valid, detail = self.validate_run_command(operation.command)
+            if not valid:
+                return False, str(detail)
+            confirmed, detail = self._consume_confirmation(operation)
+            if not confirmed:
+                return False, detail
+            assert isinstance(detail, str)
+            assert isinstance(self.validate_run_command(operation.command)[1], tuple)
+            _, argv = self.validate_run_command(operation.command)
+            assert isinstance(argv, tuple)
+            return self._spawn(argv)
+        if kind == "macro":
+            valid, detail = self.validate_macro_actions(intent.get("actions"))
+            if not valid:
+                return False, detail
+            for action in intent["actions"]:
+                executed, error = self.execute(action)
+                if not executed:
+                    return False, f"Макрос остановлен: {error}"
+            return True, ""
+        if kind == "volume":
+            action = intent.get("action")
+            volume_args = {"up": ("5%+",), "down": ("5%-",), "mute": ("1",), "unmute": ("0",)}
+            if action in volume_args:
+                return self._spawn(("wpctl", "set-volume" if action in {"up", "down"} else "set-mute", "@DEFAULT_AUDIO_SINK@", *volume_args[action]))
+            if action == "set" and isinstance(intent.get("value"), (int, float)):
+                value = max(0, min(100, float(intent["value"]))) / 100
+                return self._spawn(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value:.2f}"))
+            return False, "Недопустимое действие громкости."
+        if kind == "media":
+            action = intent.get("action", "play-pause")
+            if action not in {"play-pause", "next", "previous"}:
+                return False, "Недопустимое действие медиаплеера."
+            return self._spawn(("playerctl", action))
+        if kind == "record":
+            return self._spawn(("niri-record-mic" if intent.get("mode") == "mic" else "niri-record",))
+        if kind == "reply":
+            text = intent.get("text")
+            if not isinstance(text, str) or not text:
+                return True, ""
+            return self._spawn(("notify-send", "REPLICA", text[:1000]))
+        if kind in {"none", "ui", "search"}:
+            return True, ""
+        return False, f"Intent '{kind}' не имеет разрешённой возможности."
+
+
+def run_installed_plugins(text: str, plugins_dir: str, timeout: float = 2.0) -> dict | None:
+    """Run each plugin in a separate interpreter so it cannot block the runtime."""
+    plugins_path = Path(plugins_dir)
+    if not plugins_path.is_dir():
+        return None
+    runner_path = Path(__file__).with_name("plugin_runner.py")
+    for plugin in sorted(plugins_path.glob("*.py")):
+        if plugin.name.startswith("_") or plugin.parent.resolve() != plugins_path.resolve():
+            continue
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-I", str(runner_path), str(plugin.resolve())],
+                input=json.dumps({"text": text}),
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+                env={"PATH": os.defpath, "PYTHONIOENCODING": "utf-8"},
+            )
+            if completed.returncode != 0:
+                continue
+            payload = json.loads(completed.stdout)
+            result = payload.get("result")
+            if isinstance(result, dict) and result.get("intent") in MACRO_INTENTS:
+                return result
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            continue
+    return None

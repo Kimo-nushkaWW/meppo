@@ -3,3 +3,7 @@ replica/colors.json
 
 # Local analysis output
 flake-audit-out/
+
+# Python bytecode
+__pycache__/
+*.py[cod]

@@ -173,7 +173,8 @@ in {
     unzip
     nixd
     alejandra
-
+    kdePackages.qtdeclarative
+    
     # python
     uv
     (python3.withPackages (ps:

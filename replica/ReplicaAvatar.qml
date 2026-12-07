@@ -5,9 +5,11 @@ Item {
     property string mode: "idle"
     property string voiceState: "idle"
     property real micLevel: 0.0
+    property bool awaitingConfirmation: false
 
     property real posX: 0
     property real posY: 0
+    property real speakingPulse: 0.0
 
     // Текущее визуальное отклонение кончиков ушей и лапок
     property real bendX: 0
@@ -30,14 +32,24 @@ Item {
         ? "#f97316"
         : (recordingMode === "screen"
             ? "#ef4444"
-            : (voiceState === "listening"
+            : (awaitingConfirmation
+                ? "#f59e0b"
+                : (voiceState === "listening"
                 ? "#38bdf8"
-                : (voiceState === "processing" ? "#a855f7" : "#78689d")))
+                : (voiceState === "speaking" ? "#34d399" : ((voiceState === "processing" || voiceState === "thinking_hard") ? "#a855f7" : "#78689d")))))
 
 
     onAccentColorChanged: {
         earsCanvas.requestPaint();
         faceCanvas.requestPaint();
+    }
+
+    SequentialAnimation on speakingPulse {
+        running: avatar.voiceState === "speaking"
+        loops: Animation.Infinite
+        NumberAnimation { to: 1.0; duration: 520; easing.type: Easing.InOutSine }
+        NumberAnimation { to: 0.0; duration: 520; easing.type: Easing.InOutSine }
+        onRunningChanged: if (!running) avatar.speakingPulse = 0.0
     }
 
     // Физический цикл (60 кадров в секунду): моделирует реальную пружину с трением
@@ -106,7 +118,7 @@ Item {
         anchors.fill: parent
         z: -1
 
-        property real earSpread: (avatar.voiceState === "listening") ? (0.04 + avatar.micLevel * 0.08) : 0.0
+        property real earSpread: avatar.voiceState === "listening" ? (0.04 + avatar.micLevel * 0.08) : (avatar.voiceState === "speaking" ? 0.02 + avatar.speakingPulse * 0.04 : 0.0)
         Behavior on earSpread { NumberAnimation { duration: 250; easing.type: Easing.OutBack } }
         onEarSpreadChanged: requestPaint()
 
@@ -249,7 +261,7 @@ Item {
             Rectangle {
                 id: leftEye
                 width: 10
-                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : 4
+                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : (avatar.voiceState === "speaking" ? 5 + avatar.speakingPulse * 3 : 4)
                 radius: 2
                 color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }
@@ -258,7 +270,7 @@ Item {
             Rectangle {
                 id: rightEye
                 width: 10
-                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : 4
+                height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : (avatar.voiceState === "speaking" ? 5 + avatar.speakingPulse * 3 : 4)
                 radius: 2
                 color: avatar.isRecording ? avatar.accentColor : "#ffffff"
                 Behavior on height { NumberAnimation { duration: 150 } }

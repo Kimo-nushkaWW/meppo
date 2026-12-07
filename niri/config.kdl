@@ -121,7 +121,7 @@ binds {
     Mod+Escape { spawn "qylock-lock"; }
     Mod+V { spawn "sh" "-c" "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
     Mod+X { spawn "quickshell" "ipc" "call" "replica" "toggle" "modules"; }
-    Mod+D { spawn "quickshell" "ipc" "call" "replica" "toggle" "toggleVoice";}
+    Mod+D { spawn "quickshell" "ipc" "call" "replica" "toggleVoice";}
 
     Mod+S repeat=false { toggle-overview; }
     Mod+Q repeat=false { close-window; }

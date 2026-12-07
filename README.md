@@ -6,13 +6,13 @@ The project is intentionally local-first: speech recognition and language models
 
 ## What Replica Does
 
-Replica combines a Quickshell UI with a Python voice worker:
+Replica combines a Quickshell UI with a resident Python runtime:
 
-1. `replica/AssistantController.qml` starts `voice_worker.py`, sends microphone commands to it and turns JSON events into UI actions.
-2. `replica/voice_worker.py` records audio through PipeWire, transcribes it with Whisper and routes the recognized text.
-3. Common desktop commands are handled quickly by the small local model: volume, media, applications, Niri window actions, recording, panels and local file search.
-4. Unknown requests, feature ideas, complaints about Replica and development requests are escalated to the stronger architect model.
-5. Actions that change the system, repository or Replica itself require a spoken confirmation before they are applied.
+1. `replica/runtime_server.py` is a persistent systemd user daemon. It owns the Unix socket, turns worker output into JSON-lines events and coordinates TTS, context and observation.
+2. `replica/AssistantController.qml` connects to that socket, sends commands, presents state/context/confirmation feedback and persists the last 30 completed interactions in `~/.local/state/replica/history.json`.
+3. `replica/voice_worker.py` records audio through PipeWire, transcribes it with Whisper and routes recognized text through a fast 3B parser or the architect.
+4. Common desktop commands are handled quickly: volume, media, applications, Niri window actions, recording, panels and local file search.
+5. Unknown requests, feature ideas, complaints about Replica and development requests are escalated to the stronger architect model; actions that change the system, repository or Replica itself require a spoken confirmation before they are applied.
 
 The architect can also ask for repository files listed in this README or retrieve documentation from the web before producing a final action. This keeps the README useful as both human documentation and a compact map for the local model.
 
@@ -21,7 +21,7 @@ The architect can also ask for repository files listed in this README or retriev
 The fast and strong models use separate local `llama-server` instances:
 
 - Fast router: port `11435`.
-- Architect: port `11436`, using a matching `*coder-7b*.gguf` model with an 8192-token context.
+- Architect: port `11436`, using a matching `*coder-14b*.gguf` model with an 8192-token context, 18 GPU layers and 6 CPU threads.
 - Whisper model: `~/.local/share/replica/models/ggml-small.bin`.
 
 The architect supports these action types:
@@ -88,8 +88,10 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 
 ### Replica Quickshell
 
-- `replica/AssistantController.qml` - Runs the voice worker, receives JSON events and maps assistant intents to desktop actions.
-- `replica/shell.qml` - Replica root, module registry, global state, IPC and screen variants.
+- `replica/AssistantController.qml` - Socket client and UI state owner; handles runtime events, context labels, confirmation state and the persistent 30-item interaction history.
+- `replica/ReplicaAvatar.qml` - Draws and animates the avatar; its accent reflects listening, processing, speaking and pending confirmation.
+- `replica/shell.qml` - Replica root, module registry, global state, IPC and screen variants; forwards assistant state into each overlay.
+- `replica/ScreenOverlay.qml` - Hosts the avatar, active Context Chip and an on-demand history popover beside it.
 - `replica/RecordingController.qml` - Screen recording state and stop-process control.
 - `replica/NiriWatcher.qml` - Watches Niri events and moves Replica away from windows.
 - `replica/NotificationManager.qml` - Receives, stores and plays sounds for notifications.
@@ -105,12 +107,18 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 
 ### Replica AI Runtime
 
-- `replica/voice_worker.py` - Captures and transcribes voice input, handles common intents, runs installed plugins and delegates complex requests to the architect.
-- `replica/architect_engine.py` - Runs the stronger local model, reads repository context, searches documentation, validates proposed changes and saves approved plugins or custom QML widgets.
+- `replica/runtime_server.py` - Persistent `replica-runtime` systemd user daemon. It exposes a private Unix socket and publishes JSON-lines `state`, `context`, `confirmation_required`, `proactive`, `result` and `error` events.
+- `replica/voice_worker.py` - Voice loop: PipeWire capture, Whisper transcription, fast 3B parsing/routing, context capture and escalation to the architect.
+- `replica/architect_engine.py` - 14B architect: gathers bounded repository context, prepares batch edits, verifies source SHA-256 before applying them, writes `evolution_log.json` and selects relevant lessons from `lessons.json`.
+- `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
+- `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
+- `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.
+- `replica/system_observer.py` - Proactively monitors temperatures, failed services, resource pressure and Python syntax in the Replica repository.
 - `~/.local/state/replica/skills.json` - User-created voice skills and macros.
 - `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica.
 - `~/.local/state/replica/custom_modules.json` - Runtime registry for generated QML panels.
 - `~/.local/state/replica/backups/` - Backups created before applying repository changes.
+- `~/.local/state/replica/history.json` - Last 30 requests, captured context labels and outcomes, viewable from the Context Chip.
 
 ## Useful Commands
 

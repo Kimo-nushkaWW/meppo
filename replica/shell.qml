@@ -256,6 +256,9 @@ ShellRoot {
             recordingMode: root.recordingController.recordingMode
             voiceState: root.assistantController.state
             micLevel: root.assistantController.micLevel
+            activeContextLabel: root.assistantController.activeContextLabel
+            awaitingConfirmation: root.assistantController.awaiting_confirmation
+            interactionHistory: root.assistantController.interactionHistory
             activeModule: root.activeModule
             activeScreenName: root.activeScreenName
             replicaScreen: root.replicaScreen

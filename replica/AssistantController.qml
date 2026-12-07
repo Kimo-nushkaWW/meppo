@@ -6,94 +6,174 @@ QtObject {
     id: assistant
 
     property string state: "idle"
+    readonly property bool speaking: state === "speaking"
     property real micLevel: 0.0
     property string lastText: ""
+    property string activeContextLabel: ""
+    property bool awaiting_confirmation: false
+    property string lastUserUtterance: ""
+    property var interactionHistory: []
+    property string historyPath: Quickshell.env("HOME") + "/.local/state/replica/history.json"
+    property string socketPath: Quickshell.env("REPLICA_RUNTIME_SOCKET") || Quickshell.env("HOME") + "/.local/state/replica/runtime.sock"
+    property bool runtimeConnected: false
+    property int requestSequence: 0
+    property var pendingCommands: []
 
     signal openPanelRequested(string panelId)
 
-    property Process worker: Process {
-        command: ["python3", Quickshell.env("HOME") + "/.config/quickshell/voice_worker.py"]
-        running: true
+    property FileView historyFile: FileView {
+        path: assistant.historyPath
+        blockLoading: true
+        watchChanges: true
+
+        onLoaded: {
+            try {
+                const saved = JSON.parse(historyFile.text());
+                if (Array.isArray(saved)) {
+                    assistant.interactionHistory = saved.slice(-30).map((entry) => ({
+                        timestamp: assistant.historyText(entry?.timestamp, ""),
+                        request: assistant.historyText(entry?.request, "[Событие системы]"),
+                        context: assistant.historyText(entry?.context, ""),
+                        outcome: assistant.historyText(entry?.outcome, ""),
+                        kind: assistant.historyText(entry?.kind, "")
+                    }));
+                }
+            } catch (e) {}
+        }
+        onFileChanged: reload()
+    }
+
+    property Process runtime: Process {
+        command: ["socat", "-", "UNIX-CONNECT:" + assistant.socketPath]
+        running: false
         stdinEnabled: true
 
         stdout: SplitParser {
             onRead: (line) => {
                 try {
                     const msg = JSON.parse(line);
-                    if (msg.event === "state") {
+                    assistant.runtimeConnected = true;
+                    if (msg.event === "error") {
+                        assistant.runCmd(["notify-send", "REPLICA // ERROR", msg.error || msg.message || "Ошибка голосового движка"]);
+                        assistant.micLevel = 0.0;
+                        assistant.appendHistory("error", msg.error || msg.message || "Ошибка голосового движка");
+                    } else if (msg.event === "state") {
                         assistant.state = msg.state;
+                        if (msg.context_label !== undefined) assistant.activeContextLabel = msg.context_label || "";
+                        if (msg.awaiting_confirmation !== undefined && msg.awaiting_confirmation !== null) {
+                            assistant.awaiting_confirmation = Boolean(msg.awaiting_confirmation);
+                        }
+                        if (msg.state === "listening" && !assistant.awaiting_confirmation) assistant.activeContextLabel = "";
                         if (msg.state !== "listening") assistant.micLevel = 0.0;
+                    } else if (msg.event === "context") {
+                        assistant.activeContextLabel = msg.label || "";
+                    } else if (msg.event === "confirmation_required") {
+                        assistant.awaiting_confirmation = Boolean(msg.awaiting_confirmation);
                     } else if (msg.event === "level") {
-                        assistant.micLevel = msg.value;
+                        assistant.micLevel = msg.level !== null ? msg.level : msg.value;
                     } else if (msg.event === "debug") {
-                        console.log("[Replica DEBUG]:", JSON.stringify(msg)); 
+                        if (msg.stage === "whisper") {
+                            const utterance = msg.transcript || msg.user_text || msg.text;
+                            if (utterance) assistant.lastUserUtterance = String(utterance).trim();
+                        }
+                        console.log("[Replica DEBUG]:", JSON.stringify(msg));
+                    } else if (msg.event === "proactive") {
+                        assistant.lastText = msg.text || "";
+                        assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "Системное предупреждение"]);
+                        assistant.appendHistory("proactive", msg.text || "Системное предупреждение");
                     } else if (msg.event === "result") {
                         console.log("[Replica AI]:", JSON.stringify(msg));
-                        assistant.lastText = msg.raw_speech || msg.text || "";
-                        assistant.executeIntent(msg);
+                        const result = msg.result || msg;
+                        const utterance = result.transcript || result.user_text || msg.transcript || msg.user_text;
+                        if (utterance) assistant.lastUserUtterance = String(utterance).trim();
+                        assistant.lastText = result.raw_speech || result.text || "";
+                        if (result.observer && result.text) {
+                            assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
+                        }
+                        assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
+                        assistant.executeIntent(result);
                     }
+                    assistant.flushPendingCommands();
                 } catch (e) {}
             }
         }
+
+        onExited: (exitCode, exitStatus) => {
+            assistant.runtimeConnected = false;
+            reconnectTimer.restart();
+        }
+    }
+
+    property Timer reconnectTimer: Timer {
+        interval: 2000
+        repeat: false
+        onTriggered: assistant.startRuntimeClient()
+    }
+
+    Component.onCompleted: startRuntimeClient()
+
+    function historyText(value: var, fallback: string): string {
+        const text = value === undefined || value === null ? "" : String(value).trim();
+        return text && text !== "undefined" ? text : fallback;
+    }
+
+    function appendHistory(kind: string, outcome: string): void {
+        const entry = {
+            timestamp: new Date().toISOString(),
+            request: historyText(lastUserUtterance, "[Событие системы]"),
+            context: historyText(activeContextLabel, ""),
+            outcome: historyText(outcome, ""),
+            kind: historyText(kind, "")
+        };
+        interactionHistory = interactionHistory.concat([entry]).slice(-30);
+        historyFile.setText(JSON.stringify(interactionHistory, null, 2) + "\n");
+        lastUserUtterance = "";
+    }
+
+    function startRuntimeClient(): void {
+        if (!runtime.running) runtime.running = true;
+    }
+
+    function flushPendingCommands(): void {
+        if (!runtimeConnected || pendingCommands.length === 0) return;
+        const commands = pendingCommands;
+        pendingCommands = [];
+        for (let i = 0; i < commands.length; i++) runtime.write(commands[i]);
+    }
+
+    function sendCommand(cmd: string): void {
+        requestSequence += 1;
+        const message = JSON.stringify({
+            id: "quickshell-" + Date.now() + "-" + requestSequence,
+            cmd: cmd
+        }) + "\n";
+        if (!runtimeConnected) {
+            pendingCommands = pendingCommands.concat([message]);
+            startRuntimeClient();
+            return;
+        }
+        runtime.write(message);
     }
 
     function toggleListening(): void {
         if (assistant.state === "idle") {
-            worker.write("start\n");
+            sendCommand("start");
         } else if (assistant.state === "listening") {
-            worker.write("stop\n");
+            sendCommand("stop");
         }
     }
 
     function setLlmEnabled(enabled: bool): void {
-        worker.write(enabled ? "llm_on\n" : "llm_off\n");
+        sendCommand(enabled ? "llm_on" : "llm_off");
     }
 
-    property Process execProc: Process {}
-
     function runCmd(cmdList): void {
-        execProc.running = false;
-        execProc.command = cmdList;
-        execProc.running = true;
+        Quickshell.execDetached(cmdList);
     }
 
     function executeIntent(msg): void {
-        if (!msg || msg.intent === "none") return;
-
-        if (msg.intent === "app" && msg.target) {
-            runCmd(["sh", "-c", msg.target + " &"]);
-                } else if (msg.intent === "volume") {
-            if (msg.action === "up") {
-                runCmd(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%+"]);
-            } else if (msg.action === "down") {
-                runCmd(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
-            } else if (msg.action === "mute") {
-                runCmd(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"]);
-            } else if (msg.action === "unmute") {
-                runCmd(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"]);
-            } else if (msg.action === "set" && msg.value !== undefined) {
-                const vol = Math.max(0, Math.min(100, Number(msg.value))) / 100.0;
-                runCmd(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", vol.toFixed(2)]);
-            }
-        } else if (msg.intent === "media") {
-            const act = (msg.action === "next" || msg.action === "previous") ? msg.action : "play-pause";
-            runCmd(["playerctl", act]);
-        } else if (msg.intent === "niri") {
-            if (msg.action === "close-window" || msg.action === "fullscreen-window") {
-                runCmd(["niri", "msg", "action", msg.action]);
-            } else if ((msg.action === "focus-workspace" || msg.action === "move-window-to-workspace") && msg.target) {
-                runCmd(["niri", "msg", "action", msg.action, String(msg.target)]);
-            }
-        } else if (msg.intent === "record") {
-            if (msg.mode === "mic") runCmd(["niri-record-mic"]);
-            else runCmd(["niri-record"]);
-        } else if (msg.intent === "ui" && msg.target) {
+        if (msg && msg.intent === "ui" && msg.target) {
             assistant.openPanelRequested(msg.target);
-        } else if (msg.intent === "reply" && msg.text) {
-            runCmd(["notify-send", "REPLICA", msg.text]);
-        }  else if (msg.intent === "shell" && msg.cmd) {
-         if (msg.text) runCmd(["notify-send", "REPLICA // EXEC", msg.text]);
-         runCmd(["sh", "-c", msg.cmd]);
         }
     }
 }

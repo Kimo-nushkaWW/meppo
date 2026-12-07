@@ -22,6 +22,9 @@ PanelWindow {
     required property string recordingMode
     required property string voiceState
     required property real micLevel
+    required property string activeContextLabel
+    required property bool awaitingConfirmation
+    required property var interactionHistory
 
     signal updatePosition(real newX, real newY)
     signal modeRequested(string newMode)
@@ -44,7 +47,7 @@ PanelWindow {
     anchors { top: true; left: true; right: true; bottom: true }
     color: "transparent"
 
-    WlrLayershell.keyboardFocus: (win.isExpanded && win.isTargetScreen)
+    WlrLayershell.keyboardFocus: ((win.isExpanded && win.isTargetScreen) || orbitalTray.menuOpen)
         ? WlrKeyboardFocus.Exclusive
         : WlrKeyboardFocus.None
 
@@ -54,6 +57,7 @@ PanelWindow {
         id: idleMask
         regions: [
             Region { item: replicaBody },
+            Region { item: historyPopover },
             Region { item: toastBubble },
             Region { item: orbitalTray }
         ]
@@ -64,9 +68,12 @@ PanelWindow {
     // Закрытие по клику мимо окна
     MouseArea {
         anchors.fill: parent
-        enabled: win.isExpanded || orbitalTray.menuOpen
+        z: 44
+        enabled: win.isExpanded || orbitalTray.menuOpen || win.historyVisible
         onClicked: {
-            if (orbitalTray.menuOpen) {
+            if (win.historyVisible) {
+                win.historyVisible = false;
+            } else if (orbitalTray.menuOpen) {
                 orbitalTray.activeMenuHandle = null;
             } else {
                 win.modeRequested("idle");
@@ -74,16 +81,37 @@ PanelWindow {
         }
     }
 
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_Escape && orbitalTray.menuOpen) {
+            orbitalTray.activeMenuHandle = null;
+            event.accepted = true;
+        }
+    }
+    Keys.priority: Keys.BeforeItem
+
     OrbitalTray {
         id: orbitalTray
         z: 20
-        visible: (win.trayEnabled || win.clockEnabled) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        visible: (win.replicaScreen.name === win.screen.name) && !win.isExpanded
         clockEnabled: win.clockEnabled
+        statusIcon: win.awaitingConfirmation ? "?"
+            : (win.voiceState === "listening" ? "●"
+                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "⋯"
+                    : (win.voiceState === "speaking" ? "▶" : "○")))
+        statusColor: win.awaitingConfirmation ? "#fbbf24"
+            : (win.voiceState === "listening" ? "#38bdf8"
+                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "#c084fc"
+                    : (win.voiceState === "speaking" ? "#4ade80" : "#cbd5e1")))
+        statusBorderColor: win.awaitingConfirmation ? "#f59e0b"
+            : (win.voiceState === "listening" ? "#38bdf8"
+                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "#a855f7"
+                    : (win.voiceState === "speaking" ? "#4ade80" : "#78689d")))
 
         x: replicaBody.x + (replicaBody.width / 2) - (width / 2)
         y: replicaBody.y + (replicaBody.height / 2) - (height / 2)
 
         onOpenClockRequested: win.focusedModeRequested("clock")
+        onStatusClicked: win.historyVisible = !win.historyVisible
     }
 
 
@@ -100,6 +128,13 @@ PanelWindow {
         anchorHeight: replicaBody.height
         screenWidth: win.width
         screenHeight: win.height
+
+        onIsShowingChanged: {
+            if (isShowing) win.historyVisible = false;
+        }
+        onUpdateTriggerChanged: {
+            if (isShowing) win.historyVisible = false;
+        }
 
         onClicked: {
             if (win.notifManager) win.notifManager.popupVisible = false;
@@ -150,6 +185,7 @@ PanelWindow {
             anchors.fill: parent
             voiceState: win.voiceState
             micLevel: win.micLevel
+            awaitingConfirmation: win.awaitingConfirmation
             mode: win.mode
             recordingMode: win.recordingMode
             posX: win.globalX
@@ -243,6 +279,126 @@ PanelWindow {
                 }
                 if (item.clearAllRequested) {
                     item.clearAllRequested.connect(() => win.notifManager?.clearAll());
+                }
+            }
+        }
+    }
+
+    readonly property bool assistantActive: win.voiceState === "listening"
+        || win.voiceState === "processing" || win.voiceState === "thinking_hard"
+        || win.awaitingConfirmation
+
+    property bool historyVisible: false
+
+    Rectangle {
+        id: historyPopover
+        visible: win.historyVisible && !win.isExpanded && win.isTargetScreen
+        z: 46
+        x: Math.max(8, Math.min(win.width - width - 8, orbitalTray.statusX))
+        y: Math.max(8, orbitalTray.statusY - height - 8)
+        width: Math.min(420, Math.max(320, win.width - 16))
+        height: Math.min(360, Math.max(180, win.height - 16))
+        radius: 6
+        color: "#11131a"
+        border.color: "#3b4052"
+        border.width: 1
+
+        Text {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: 12
+            text: "Последние взаимодействия"
+            color: "#e6e8ef"
+            font.pixelSize: 12
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {}
+        }
+
+        ListView {
+            z: 1
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.margins: 10
+            anchors.topMargin: 34
+            clip: true
+            spacing: 6
+            model: win.interactionHistory.slice().reverse()
+
+            delegate: Item {
+                required property var modelData
+                width: ListView.view.width
+                property bool expanded: false
+                readonly property string requestText: {
+                    const value = modelData?.request;
+                    const text = value === undefined || value === null ? "" : String(value).trim();
+                    return text && text !== "undefined" ? text : "[Событие системы]";
+                }
+                readonly property string contextText: {
+                    const value = modelData?.context;
+                    const text = value === undefined || value === null ? "" : String(value).trim();
+                    return text === "undefined" ? "" : text;
+                }
+                readonly property string outcomeText: {
+                    const value = modelData?.outcome;
+                    const text = value === undefined || value === null ? "" : String(value).trim();
+                    return text === "undefined" ? "" : text;
+                }
+                height: historyEntry.implicitHeight + 12
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 4
+                    color: historyMouse.containsMouse ? "#1b1f2b" : "transparent"
+                }
+
+                Column {
+                    id: historyEntry
+                    width: parent.width - 12
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: 6
+                    spacing: 3
+
+                    Text {
+                        width: parent.width
+                        text: requestText
+                        color: "#e6e8ef"
+                        font.pixelSize: 11
+                        font.bold: true
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        visible: Boolean(contextText)
+                        width: parent.width
+                        text: contextText
+                        color: "#94a3b8"
+                        font.pixelSize: 10
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: outcomeText
+                        color: modelData.kind === "error" ? "#fca5a5" : "#cbd5e1"
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                        elide: expanded ? Text.ElideNone : Text.ElideRight
+                        maximumLineCount: expanded ? 0 : 3
+                    }
+                }
+
+                MouseArea {
+                    id: historyMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: expanded = !expanded
                 }
             }
         }
