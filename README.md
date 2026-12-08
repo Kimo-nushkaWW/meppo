@@ -21,7 +21,7 @@ The architect can also ask for repository files listed in this README or retriev
 The fast and strong models use separate local `llama-server` instances:
 
 - Fast router: port `11435`.
-- Architect: port `11436`, using a matching `*coder-14b*.gguf` model with an 8192-token context, 18 GPU layers and 6 CPU threads.
+- Architect: port `11436`, using a matching `*coder-14b*.gguf` model with a 12,288-token context, 18 GPU layers and 6 CPU threads.
 - Whisper model: `~/.local/share/replica/models/ggml-small.bin`.
 
 The architect supports these action types:
@@ -29,11 +29,11 @@ The architect supports these action types:
 - `propose_shell` - propose a one-time Linux command and wait for confirmation.
 - `interview` - ask for missing personal preferences before designing a feature.
 - `propose_plugin` - create a Python plugin with `handle(text: str) -> dict | None`.
-- `propose_config` - replace an exact text fragment in a repository file after syntax validation.
+- `propose_config` - replace exact text fragments in one or more repository files after validating the complete change set.
 - `propose_qml` - create a panel widget for the Replica module hub.
 - `read_file` and `web_search` - gather code or documentation context before making a proposal.
 
-Configuration and code edits are staged in memory, validated and only then applied. Niri KDL, Nix, Python and QML files have format-specific validation when the corresponding tools are available. Before applying a repository change, Replica saves a timestamped copy under `~/.local/state/replica/backups/`.
+Configuration and code edits are staged as one in-memory change set, validated and only then applied. Niri KDL, Nix, Python and QML files have format-specific validation when the corresponding tools are available. Before applying a repository change, Replica verifies each source SHA-256 and saves a timestamped copy under `~/.local/state/replica/backups/`.
 
 ## Custom Plugins And Widgets
 
@@ -91,34 +91,38 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 - `replica/AssistantController.qml` - Socket client and UI state owner; handles runtime events, context labels, confirmation state and the persistent 30-item interaction history.
 - `replica/ReplicaAvatar.qml` - Draws and animates the avatar; its accent reflects listening, processing, speaking and pending confirmation.
 - `replica/shell.qml` - Replica root, module registry, global state, IPC and screen variants; forwards assistant state into each overlay.
-- `replica/ScreenOverlay.qml` - Hosts the avatar, active Context Chip and an on-demand history popover beside it.
+- `replica/ScreenOverlay.qml` - Hosts the avatar, orbital tray container, expanded panels and on-demand history popover; manages overlay focus and Escape/click-outside closing.
 - `replica/RecordingController.qml` - Screen recording state and stop-process control.
 - `replica/NiriWatcher.qml` - Watches Niri events and moves Replica away from windows.
 - `replica/NotificationManager.qml` - Receives, stores and plays sounds for notifications.
 - `replica/NotificationToast.qml` - Renders the latest notification bubble.
-- `replica/ReplicaAvatar.qml` - Draws and animates the Replica avatar.
-- `replica/ScreenOverlay.qml` - Hosts Replica and expanded panels on each screen.
 - `replica/sounds/notify.wav` - Notification sound asset.
 - `replica/modules/ClockPanel.qml` - Clock, timer and stopwatch panel.
 - `replica/modules/LauncherMenu.qml` - Application search and launcher panel.
 - `replica/modules/ModuleHub.qml` - Module enable/pin management panel.
 - `replica/modules/NotificationPanel.qml` - Notification history panel.
-- `replica/modules/OrbitalTray.qml` - Animated system tray and clock orbit.
+- `replica/modules/OrbitalTray.qml` - Animated rotating orbit around the avatar; hosts the status/history chip, clock and system tray icons, and pauses rotation on hover.
 
 ### Replica AI Runtime
 
 - `replica/runtime_server.py` - Persistent `replica-runtime` systemd user daemon. It exposes a private Unix socket and publishes JSON-lines `state`, `context`, `confirmation_required`, `proactive`, `result` and `error` events.
 - `replica/voice_worker.py` - Voice loop: PipeWire capture, Whisper transcription, fast 3B parsing/routing, context capture and escalation to the architect.
 - `replica/architect_engine.py` - 14B architect: gathers bounded repository context, prepares batch edits, verifies source SHA-256 before applying them, writes `evolution_log.json` and selects relevant lessons from `lessons.json`.
+- `replica/STACK_KB.md` - Knowledge base for the architect's concise, project-specific notes about the technology stack; it is currently a heading-only placeholder.
 - `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
 - `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
 - `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.
 - `replica/system_observer.py` - Proactively monitors temperatures, failed services, resource pressure and Python syntax in the Replica repository.
+- `replica/capability_evolution_smoke_test.py` - Standalone smoke test for macro limits, plugin timeouts, staged-edit hash protection, backups and lesson selection.
+- `replica/test_system_observer.py` - Unit tests for observer metrics, duplicate/quiet-mode suppression and changed-file syntax-error reporting.
 - `~/.local/state/replica/skills.json` - User-created voice skills and macros.
 - `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica.
 - `~/.local/state/replica/custom_modules.json` - Runtime registry for generated QML panels.
 - `~/.local/state/replica/backups/` - Backups created before applying repository changes.
+- `~/.local/state/replica/evolution_log.json` - Audit trail for applied repository edits, including hashes, backups and rollback commands.
 - `~/.local/state/replica/history.json` - Last 30 requests, captured context labels and outcomes, viewable from the Context Chip.
+- `~/.local/state/replica/lessons.json` - Persisted lessons from rejected or failed architect proposals, selected by relevance for later tasks.
+- `~/.local/state/replica/observer_config.json` - Persistent thresholds, polling interval and quiet-mode settings for `SystemObserver`.
 
 ## Useful Commands
 

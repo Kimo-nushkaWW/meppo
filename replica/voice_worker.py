@@ -447,18 +447,23 @@ def process_with_ai(text: str) -> dict:
 
         elif len(words) <= 3 and any(w in words for w in no_words):
             if pending_item.get("intent") == "propose_config":
-                bad_old = pending_item.get("old_text", "").strip().splitlines()[0][:60]
+                first_ch = (pending_item.get("_changes") or [{}])[0]
+                rej_file = pending_item.get("file") or first_ch.get("file", "неизвестно")
+                raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
+                bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
-                    f"Пользователь отклонил правку в {pending_item.get('file')} (цель: {pending_item.get('desc')}, фрагмент: '{bad_old}'). Внимательнее сверяй целевой блок строк с задачей!"
+                    f"Пользователь отклонил правку в {rej_file} (цель: {pending_item.get('desc')}, фрагмент: '{bad_old}'). Внимательнее сверяй целевой блок строк с задачей!"
                 )
             pending_item = None
             chat_history = []
             send_event("confirmation_required", awaiting_confirmation=False)
             return {"intent": "reply", "text": "Действие отменено, ошибка учтена в опыте."}
         else:
-            rejected_file = pending_item.get("file", "")
+            first_ch = (pending_item.get("_changes") or [{}])[0]
+            rejected_file = pending_item.get("file") or first_ch.get("file", "")
             if pending_item.get("intent") == "propose_config" and any(w in t_clean for w in ["не то", "не ту", "ошибся", "другую", "неправильно", "не тот"]):
-                bad_old = pending_item.get("old_text", "").strip().splitlines()[0][:60]
+                raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
+                bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
                     f"При задаче '{pending_item.get('desc')}' пользователь отклонил вариант в '{rejected_file}' ('{bad_old}'). Перепроверяй альтернативные файлы по карте проекта."
                 )

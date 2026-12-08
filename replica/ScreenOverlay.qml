@@ -47,29 +47,42 @@ PanelWindow {
     anchors { top: true; left: true; right: true; bottom: true }
     color: "transparent"
 
-    WlrLayershell.keyboardFocus: ((win.isExpanded && win.isTargetScreen) || orbitalTray.menuOpen)
+    WlrLayershell.keyboardFocus: (win.isTargetScreen && (win.isExpanded || orbitalTray.menuOpen || win.historyVisible))
         ? WlrKeyboardFocus.Exclusive
         : WlrKeyboardFocus.None
 
-    mask: (win.isExpanded || orbitalTray.menuOpen) ? null : idleMask
+    mask: (win.isTargetScreen && (win.isExpanded || win.historyVisible || orbitalTray.menuOpen))
+        ? null
+        : (win.isTargetScreen ? activeScreenIdleMask : emptyMask)
 
     Region {
-        id: idleMask
+        id: emptyMask
+    }
+
+    Region {
+        id: activeScreenIdleMask
         regions: [
-            Region { item: replicaBody },
-            Region { item: historyPopover },
-            Region { item: toastBubble },
-            Region { item: orbitalTray }
+            Region {
+                // Компактный круг/квадрат вокруг аватара и иконок на орбите без лишних углов
+                x: replicaBody.x - 24
+                y: replicaBody.y - 24
+                width: replicaBody.width + 48
+                height: replicaBody.height + 48
+            },
+            Region {
+                item: toastBubble
+            }
         ]
     }
+
 
 
 
     // Закрытие по клику мимо окна
     MouseArea {
         anchors.fill: parent
-        z: 44
-        enabled: win.isExpanded || orbitalTray.menuOpen || win.historyVisible
+        z: 10
+        enabled: win.isExpanded || win.historyVisible || orbitalTray.menuOpen
         onClicked: {
             if (win.historyVisible) {
                 win.historyVisible = false;
@@ -81,17 +94,30 @@ PanelWindow {
         }
     }
 
-    Keys.onPressed: (event) => {
-        if (event.key === Qt.Key_Escape && orbitalTray.menuOpen) {
-            orbitalTray.activeMenuHandle = null;
+    FocusScope {
+        id: inputFocusScope
+        anchors.fill: parent
+        focus: orbitalTray.menuOpen || win.historyVisible || win.isExpanded
+
+        Keys.priority: Keys.BeforeItem
+        Keys.onPressed: (event) => {
+            if (event.key !== Qt.Key_Escape) return;
+            if (orbitalTray.menuOpen) {
+                orbitalTray.activeMenuHandle = null;
+            } else if (win.historyVisible) {
+                win.historyVisible = false;
+            } else if (win.isExpanded && win.isTargetScreen) {
+                win.modeRequested("idle");
+            } else {
+                return;
+            }
             event.accepted = true;
         }
     }
-    Keys.priority: Keys.BeforeItem
 
     OrbitalTray {
         id: orbitalTray
-        z: 20
+        z: 25
         visible: (win.replicaScreen.name === win.screen.name) && !win.isExpanded
         clockEnabled: win.clockEnabled
         statusIcon: win.awaitingConfirmation ? "?"
@@ -144,6 +170,7 @@ PanelWindow {
 
     Rectangle {
         id: replicaBody
+        z: 30
 
         visible: win.isTargetScreen || (!win.isExpanded && Math.abs(win.globalX - win.screen.x) < win.width)
 
@@ -293,7 +320,7 @@ PanelWindow {
     Rectangle {
         id: historyPopover
         visible: win.historyVisible && !win.isExpanded && win.isTargetScreen
-        z: 46
+        z: 45
         x: Math.max(8, Math.min(win.width - width - 8, orbitalTray.statusX))
         y: Math.max(8, orbitalTray.statusY - height - 8)
         width: Math.min(420, Math.max(320, win.width - 16))

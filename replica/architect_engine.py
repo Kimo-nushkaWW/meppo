@@ -290,7 +290,7 @@ def run_architect_session(
             "-m", strong_model,
             "-ngl", "18",
             "-t", "6",
-            "-c", "8192",
+            "-c", "12288",
             "-np", "1",
             "--port", str(STRONG_LLM_PORT),
             "--host", "127.0.0.1",
@@ -305,13 +305,13 @@ def run_architect_session(
         if os.path.isfile(readme_path):
             with open(readme_path, "r", encoding="utf-8", errors="replace") as f:
                 clean_lines = [" ".join(line.split()) for line in f.read().splitlines() if line.strip()]
-                repo_map = "\n--- КАРТА РЕПОЗИТОРИЯ (README.md) ---\n" + "\n".join(clean_lines)[:6500]
+                repo_map = "\n--- КАРТА РЕПОЗИТОРИЯ (README.md) ---\n" + "\n".join(clean_lines)[:4200]
 
         kb_path = os.path.join(REPO_DIR, "replica", "STACK_KB.md")
         stack_kb = ""
         if os.path.isfile(kb_path):
             with open(kb_path, "r", encoding="utf-8", errors="replace") as f:
-                stack_kb = "\n--- МОЯ БАЗА ЗНАНИЙ СТЕКА (STACK_KB.md) ---\n" + f.read()[:2500]
+                stack_kb = "\n--- МОЯ БАЗА ЗНАНИЙ СТЕКА (STACK_KB.md) ---\n" + f.read()[:1500]
 
         lessons = load_lessons(user_text)
         lessons_block = ""
@@ -376,7 +376,7 @@ def run_architect_session(
                 req_files = parsed["files"][:3]
                 start_line = max(1, int(parsed.get("start_line", 1)))
                 files_content = []
-                budget = 13500
+                budget = 9000
                 share = budget // max(1, len(req_files))
 
                 for rel in req_files:
