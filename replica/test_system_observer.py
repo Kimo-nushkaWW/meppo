@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -94,6 +95,23 @@ class SystemObserverTests(unittest.TestCase):
             state[0] = "idle"
             observer.check_once()
             self.assertEqual(len(events), 1)
+
+    def test_invalid_persisted_config_uses_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "observer_config.json"
+            config_path.write_text(json.dumps({
+                "interval_sec": "inf",
+                "quiet_start": {},
+                "quiet_end": "27:80",
+                "quiet_mode": "yes",
+            }))
+            observer = SystemObserver(config_path=config_path, repository=root / "replica")
+            self.assertEqual(observer.config.interval_sec, 20.0)
+            self.assertEqual(observer.config.quiet_start, "23:00")
+            self.assertEqual(observer.config.quiet_end, "07:00")
+            self.assertFalse(observer.config.quiet_mode)
+            self.assertFalse(observer._is_quiet())
 
 
 if __name__ == "__main__":

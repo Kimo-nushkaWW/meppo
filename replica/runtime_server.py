@@ -17,6 +17,8 @@ import voice_worker
 
 
 VALID_STATES = {"idle", "listening", "processing", "thinking_hard", "speaking", "error"}
+MAX_COMMAND_BYTES = 65_536
+CLIENT_SEND_TIMEOUT = 1.0
 
 
 def default_socket_path() -> Path:
@@ -32,6 +34,7 @@ class ReplicaRuntime:
         self.socket_path = socket_path
         self.clients: set[socket.socket] = set()
         self.clients_lock = threading.Lock()
+        self.send_lock = threading.Lock()
         self.command_lock = threading.Lock()
         self.cancel_event = threading.Event()
         voice_worker.set_cancel_event(self.cancel_event)
@@ -83,7 +86,12 @@ class ReplicaRuntime:
 
     def send(self, client: socket.socket, payload: dict) -> bool:
         try:
-            client.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+            with self.send_lock:
+                client.settimeout(CLIENT_SEND_TIMEOUT)
+                try:
+                    client.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
+                finally:
+                    client.settimeout(None)
             return True
         except OSError:
             return False
@@ -160,6 +168,9 @@ class ReplicaRuntime:
 
     def start_recording(self, request_id: str | None) -> None:
         with self.command_lock:
+            old_thread = voice_worker.record_thread
+            if self.cancel_event.is_set() and old_thread and old_thread.is_alive():
+                old_thread.join(timeout=2.0)
             if self.state != "idle" or voice_worker.record_thread and voice_worker.record_thread.is_alive():
                 self.report_error(request_id, "Runtime is busy", current_state=self.state)
                 return
@@ -169,19 +180,21 @@ class ReplicaRuntime:
             voice_worker.is_recording = True
             voice_worker.record_thread = threading.Thread(
                 target=self._run_recording,
+                args=(request_id,),
                 name="replica-voice",
                 daemon=True,
             )
             voice_worker.record_thread.start()
 
-    def _run_recording(self) -> None:
+    def _run_recording(self, my_request_id: str | None) -> None:
         try:
             voice_worker.listen_and_transcribe()
         except Exception as error:
             self.publish("error", error=str(error))
             self.publish("state", state="idle")
         finally:
-            self.active_request_id = None
+            if self.active_request_id == my_request_id:
+                self.active_request_id = None
 
     def handle_command(self, command: dict) -> None:
         request_id = command.get("id")
@@ -201,13 +214,15 @@ class ReplicaRuntime:
         if cmd == "start":
             self.start_recording(request_id)
         elif cmd == "stop":
-            voice_worker.is_recording = False
+            voice_worker.stop_current_recording()
             self.publish("debug", request_id, command=cmd, accepted=True)
         elif cmd == "cancel":
+            cancelled_request_id = self.active_request_id
             voice_worker.cancel_current_request()
             self.awaiting_confirmation = False
             self.context_label = ""
-            self.active_request_id = None
+            if self.active_request_id == cancelled_request_id:
+                self.active_request_id = None
             self.publish("confirmation_required", request_id, awaiting_confirmation=False)
             self.publish("result", request_id, intent="reply", text="Раздумья прерваны")
             self.publish("state", request_id, state="idle")
@@ -243,10 +258,13 @@ class ReplicaRuntime:
         self.send(client, self.payload("state", request_id=None))
         try:
             with client.makefile("r", encoding="utf-8", errors="replace", newline="\n") as stream:
-                for line in stream:
-                    if len(line) > 65_536:
-                        self.report_error(None, "Command exceeds 65536 bytes")
-                        continue
+                while True:
+                    line = stream.readline(MAX_COMMAND_BYTES + 1)
+                    if not line:
+                        break
+                    if len(line) > MAX_COMMAND_BYTES:
+                        self.report_error(None, f"Command exceeds {MAX_COMMAND_BYTES} bytes")
+                        break
                     try:
                         command = json.loads(line)
                     except json.JSONDecodeError:

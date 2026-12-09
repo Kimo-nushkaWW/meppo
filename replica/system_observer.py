@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import logging
+import math
 from pathlib import Path
 import py_compile
 import shutil
@@ -36,9 +37,20 @@ class ObserverConfig:
 
 def _number(value: object, default: float) -> float:
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
+    return number if math.isfinite(number) else default
+
+
+def _time_value(value: object, default: str) -> str:
+    if not isinstance(value, str):
+        return default
+    try:
+        hours, minutes = (int(part) for part in value.split(":", 1))
+    except ValueError:
+        return default
+    return value if 0 <= hours <= 23 and 0 <= minutes <= 59 else default
 
 
 def load_config(path: Path) -> ObserverConfig:
@@ -55,9 +67,12 @@ def load_config(path: Path) -> ObserverConfig:
     ):
         if name in data:
             setattr(config, name, max(0.0, _number(data[name], getattr(config, name))))
-    for name in ("quiet_mode", "quiet_start", "quiet_end"):
-        if name in data:
-            setattr(config, name, data[name])
+    if isinstance(data.get("quiet_mode"), bool):
+        config.quiet_mode = data["quiet_mode"]
+    if "quiet_start" in data:
+        config.quiet_start = _time_value(data["quiet_start"], config.quiet_start)
+    if "quiet_end" in data:
+        config.quiet_end = _time_value(data["quiet_end"], config.quiet_end)
     return config
 
 
@@ -210,7 +225,10 @@ class SystemObserver:
         return issues
 
     def _run(self) -> None:
-        self.check_once()
+        try:
+            self.check_once()
+        except Exception:
+            LOG.exception("Observer check failed")
         while not self._stop.wait(max(1.0, self.config.interval_sec)):
             try:
                 self.check_once()

@@ -2,16 +2,20 @@
 """Fast smoke tests for Replica's capability and evolution safeguards."""
 
 import json
+import io
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import architect_engine
 from capability_broker import CapabilityBroker, run_installed_plugins
+import runtime_server
+import voice_worker
 
 
 def test_macro_validation() -> None:
@@ -31,6 +35,154 @@ def test_plugin_timeout(temp_dir: Path) -> None:
     started = time.monotonic()
     assert run_installed_plugins("test", str(plugins), timeout=0.2) is None
     assert time.monotonic() - started < 1.5
+
+
+def test_confirmation_requires_an_unambiguous_reply() -> None:
+    old_pending = voice_worker.pending_item
+    old_save_plugin = architect_engine.save_validated_plugin
+    old_delegate = voice_worker.delegate_to_architect
+    old_send_event = voice_worker.send_event
+    old_save_lesson = architect_engine.save_lesson
+    installed = []
+    lessons = []
+    delegated = []
+    try:
+        architect_engine.save_validated_plugin = lambda name, code: (installed.append(name) is not None, "installed")
+        architect_engine.save_lesson = lessons.append
+        voice_worker.delegate_to_architect = lambda text, request_context=None: delegated.append(text) or {"intent": "reply", "text": "clarify"}
+        voice_worker.send_event = lambda *args, **kwargs: None
+        voice_worker.pending_item = {"intent": "propose_plugin", "name": "demo", "code": "pass"}
+        assert "Действие отменено" in voice_worker.process_with_ai("давай не будем")["text"]
+        assert installed == []
+        assert lessons and delegated == []
+        voice_worker.pending_item = {"intent": "propose_plugin", "name": "demo", "code": "pass"}
+        assert voice_worker.process_with_ai("да")["text"] == "installed"
+        assert installed == ["demo"]
+    finally:
+        voice_worker.pending_item = old_pending
+        architect_engine.save_validated_plugin = old_save_plugin
+        voice_worker.delegate_to_architect = old_delegate
+        voice_worker.send_event = old_send_event
+        architect_engine.save_lesson = old_save_lesson
+
+
+def test_recording_completion_keeps_a_new_request_id() -> None:
+    runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+    old_listen = voice_worker.listen_and_transcribe
+    try:
+        voice_worker.listen_and_transcribe = lambda: None
+        runtime.active_request_id = "new-request"
+        runtime._run_recording("cancelled-request")
+        assert runtime.active_request_id == "new-request"
+    finally:
+        voice_worker.listen_and_transcribe = old_listen
+
+
+def test_cancel_does_not_clear_a_restarted_request_id() -> None:
+    runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+    old_cancel = voice_worker.cancel_current_request
+    runtime.active_request_id = "cancelled-request"
+    runtime.awaiting_confirmation = True
+    runtime.context_label = "context"
+    runtime.tts = type("Tts", (), {"stop_speaking": lambda self: None})()
+    runtime.publish = lambda *args, **kwargs: None
+    try:
+        voice_worker.cancel_current_request = lambda: setattr(runtime, "active_request_id", "new-request")
+        runtime.handle_command({"id": "cancel-command", "cmd": "cancel"})
+        assert runtime.active_request_id == "new-request"
+    finally:
+        voice_worker.cancel_current_request = old_cancel
+
+
+def test_cancel_stops_blocked_recording_and_runtime_limits_clients() -> None:
+    class BlockingOutput:
+        def __init__(self):
+            self.started = threading.Event()
+            self.stopped = threading.Event()
+
+        def read(self, _size):
+            self.started.set()
+            self.stopped.wait()
+            return b""
+
+    class RecordingProcess:
+        def __init__(self):
+            self.stdout = BlockingOutput()
+            self._done = False
+
+        def poll(self):
+            return 0 if self._done else None
+
+        def terminate(self):
+            self._done = True
+            self.stdout.stopped.set()
+
+        def wait(self, timeout=None):
+            self._done = True
+            return 0
+
+        def kill(self):
+            self.terminate()
+
+    old_popen = voice_worker.subprocess.Popen
+    old_send_event = voice_worker.send_event
+    old_recording = voice_worker.is_recording
+    old_process = voice_worker.record_process
+    old_cancel = voice_worker.cancel_event
+    process = RecordingProcess()
+    try:
+        voice_worker.subprocess.Popen = lambda *args, **kwargs: process
+        voice_worker.send_event = lambda *args, **kwargs: None
+        voice_worker.cancel_event = threading.Event()
+        voice_worker.is_recording = True
+        worker = threading.Thread(target=voice_worker.listen_and_transcribe)
+        worker.start()
+        assert process.stdout.started.wait(1)
+        voice_worker.cancel_current_request()
+        worker.join(1)
+        assert not worker.is_alive()
+    finally:
+        voice_worker.subprocess.Popen = old_popen
+        voice_worker.send_event = old_send_event
+        voice_worker.is_recording = old_recording
+        voice_worker.record_process = old_process
+        voice_worker.cancel_event = old_cancel
+
+    class Client:
+        def __init__(self, source=""):
+            self.source = source
+            self.closed = False
+
+        def makefile(self, *args, **kwargs):
+            return io.StringIO(self.source)
+
+        def close(self):
+            self.closed = True
+
+        def settimeout(self, timeout):
+            self.timeout = timeout
+
+        def sendall(self, _data):
+            raise TimeoutError("stalled")
+
+    runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+    runtime.clients = set()
+    runtime.clients_lock = threading.Lock()
+    runtime.send_lock = threading.Lock()
+    runtime.payload = lambda *args, **kwargs: {}
+    runtime.send = lambda *args: True
+    errors = []
+    commands = []
+    runtime.report_error = lambda *args: errors.append(args)
+    runtime.handle_command = commands.append
+    runtime.handle_client(Client("{" + "x" * (runtime_server.MAX_COMMAND_BYTES + 1)))
+    assert errors and commands == []
+
+    stalled = Client()
+    runtime.clients = {stalled}
+    runtime.send = runtime_server.ReplicaRuntime.send.__get__(runtime)
+    runtime.publish("debug", message="test")
+    assert stalled.closed
 
 
 def test_staging_hash_and_lessons(temp_dir: Path) -> None:
@@ -157,6 +309,10 @@ def test_code_navigation_and_range_editing(temp_dir: Path) -> None:
 
 def main() -> None:
     test_macro_validation()
+    test_confirmation_requires_an_unambiguous_reply()
+    test_recording_completion_keeps_a_new_request_id()
+    test_cancel_does_not_clear_a_restarted_request_id()
+    test_cancel_stops_blocked_recording_and_runtime_limits_clients()
     with tempfile.TemporaryDirectory() as temp:
         temp_dir = Path(temp)
         test_plugin_timeout(temp_dir)

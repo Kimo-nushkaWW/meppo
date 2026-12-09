@@ -62,6 +62,8 @@ FAST_SYSTEM_PROMPT = (
 
 is_recording = False
 record_thread = None
+record_process = None
+record_process_lock = threading.Lock()
 fast_llm_proc = None
 llm_enabled = True
 
@@ -83,12 +85,26 @@ def set_cancel_event(event: threading.Event) -> None:
 def cancel_current_request() -> None:
     global in_interview, pending_item, chat_history, is_recording
     cancel_event.set()
-    is_recording = False
+    stop_current_recording()
     pending_item = None
     in_interview = False
     chat_history = []
     architect_engine.cancel_active_request()
     send_event("confirmation_required", awaiting_confirmation=False)
+
+
+def stop_current_recording() -> None:
+    global is_recording
+    is_recording = False
+    with record_process_lock:
+        process = record_process
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        process.kill()
 
 
 def context_for_request(text: str) -> str:
@@ -412,11 +428,14 @@ def process_with_ai(text: str) -> dict:
 
     # 1. Проверяем, не ждёт ли Реплика прямого подтверждения от тебя!
     if pending_item is not None:
-        yes_words = ["да", "ага", "подтверждаю", "сохраняй", "запомни", "верно", "ок", "yes", "давай", "выполняй"]
-        no_words = ["нет", "отмена", "не надо", "отбой", "no"]
+        yes_words = {"да", "ага", "подтверждаю", "сохраняй", "запомни", "верно", "ок", "yes", "выполняй"}
+        no_words = {"нет", "отмена", "не надо", "отбой", "no"}
         words = t_clean.split()
+        rejected = len(words) <= 3 and (
+            t_clean in no_words or any(word in {"не", "нет"} for word in words)
+        )
 
-        if len(words) <= 3 and any(w in words for w in yes_words):
+        if t_clean in yes_words and not any(word in {"не", "нет"} for word in words):
             item = pending_item
             pending_item = None
             chat_history = []
@@ -469,7 +488,7 @@ def process_with_ai(text: str) -> dict:
                 )
                 return {"intent": "reply", "text": msg}
 
-        elif len(words) <= 3 and any(w in words for w in no_words):
+        elif rejected:
             if pending_item.get("intent") == "propose_config":
                 first_ch = (pending_item.get("_changes") or [{}])[0]
                 rej_file = pending_item.get("file") or first_ch.get("file", "неизвестно")
@@ -477,6 +496,10 @@ def process_with_ai(text: str) -> dict:
                 bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
                     f"Пользователь отклонил правку в {rej_file} (цель: {pending_item.get('desc')}, фрагмент: '{bad_old}'). Внимательнее сверяй целевой блок строк с задачей!"
+                )
+            else:
+                architect_engine.save_lesson(
+                    f"Пользователь отменил действие '{pending_item.get('intent', 'неизвестно')}'."
                 )
             pending_item = None
             chat_history = []
@@ -569,7 +592,7 @@ def process_with_ai(text: str) -> dict:
 
 
 def listen_and_transcribe():
-    global is_recording
+    global is_recording, record_process
     send_event("state", state="listening")
 
     proc = subprocess.Popen(
@@ -577,6 +600,8 @@ def listen_and_transcribe():
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
+    with record_process_lock:
+        record_process = proc
 
     frames = []
     speech_started = False
@@ -604,8 +629,16 @@ def listen_and_transcribe():
                     break
     finally:
         is_recording = False
-        proc.terminate()
-        proc.wait()
+        if proc.poll() is None:
+            proc.terminate()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        with record_process_lock:
+            if record_process is proc:
+                record_process = None
 
     if cancel_event.is_set() or not frames or not speech_started:
         send_event("state", state="idle")
