@@ -54,9 +54,12 @@ QtObject {
                     const msg = JSON.parse(line);
                     assistant.runtimeConnected = true;
                     if (msg.event === "error") {
-                        assistant.runCmd(["notify-send", "REPLICA // ERROR", msg.error || msg.message || "Ошибка голосового движка"]);
+                        const errText = msg.error || msg.message || "Ошибка голосового движка";
+                        assistant.runCmd(["notify-send", "REPLICA // ERROR", errText]);
                         assistant.micLevel = 0.0;
-                        assistant.appendHistory("error", msg.error || msg.message || "Ошибка голосового движка");
+                        if (errText !== "Runtime is busy") {
+                            assistant.appendHistory("error", errText);
+                        }
                     } else if (msg.event === "state") {
                         assistant.state = msg.state;
                         if (msg.context_label !== undefined) assistant.activeContextLabel = msg.context_label || "";
