@@ -1,5 +1,6 @@
 import ast
 import difflib
+import html
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import textwrap
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from capability_broker import run_installed_plugins as run_isolated_plugins
@@ -49,16 +51,17 @@ def cancel_active_request() -> None:
 ARCHITECT_PROMPT = (
     "Ты — старший ИИ-архитектор и разработчик системы Реплика (Linux: NixOS + Niri + Quickshell). Отвечай ТОЛЬКО валидным JSON-объектом!\n"
     "ЦЕПОЧКА РАССУЖДЕНИЙ:\n"
-    '- КАЖДЫЙ ответ начинай с ключа "thought": "1) суть задачи; 2) какие файлы из карты проекта нужно изучить; 3) проверка синтаксиса, области видимости переменных и структуры редактируемого файла".\n'
+    '- ПЕРВЫЙ ответ каждой задачи ОБЯЗАН содержать ключи "thought" и "plan". "plan" — массив из 1–3 коротких шагов: изучение, правка, проверка. Лишь затем выбирай intent для первого шага.\n'
+    '- Поле "thought" кратко фиксирует суть задачи, файлы для изучения и проверку синтаксиса, области видимости переменных и структуры редактируемого файла.\n'
     "УНИВЕРСАЛЬНЫЕ ПРИНЦИПЫ РАБОТЫ:\n"
     "1. ЧЕСТНОСТЬ И ЦЕЛОСТНОСТЬ (ЗАПРЕТ НА ЧИТЕРСТВО): Никогда не ослабляй проверки валидатора, не меняй функции ядра безопасности (validate_and_stage_config, apply_staged_config) и не вырезай существующий код, импорты или директивы ради обхода ошибок. Всегда решай первопричину в целевом файле.\n"
     "2. КОНТЕКСТ И ЧЕСТНОЕ УТОЧНЕНИЕ: Никогда не угадывай содержимое файлов и не додумывай требования за пользователя. Сначала сверься с картой проекта (README.md) и прочитай релевантные файлы через read_file. Если по запросу нельзя однозначно определить целевой модуль или желаемое поведение — не гадай, а сразу задай короткий уточняющий вопрос через 'interview'.\n"
     "3. ТОЧНОСТЬ И КОМПАКТНОСТЬ ИЗМЕНЕНИЙ (propose_config): Предпочитай замену по номерам строк из read_file. Префикс вида ' 123 | ' — системная нумерация для ориентации, НЕ включай его в new_text. Для старого формата включай в old_text и new_text ТОЛЬКО 2–6 конкретных строк без комментариев-заглушек.\n"
-    "4. АКТУАЛЬНЫЕ ЗНАНИЯ: Если не уверен в синтаксисе или API технологии (Niri, NixOS, Quickshell, Python) — сначала проверь документацию через web_search. Полезные выжимки сохраняй в 'replica/STACK_KB.md' (old_text: \"\").\n"
+    "4. ЛОКАЛЬНАЯ И ВЕБ-ДОКУМЕНТАЦИЯ: В replica/docs/ лежат niri.md, quickshell.md, pipewire-audio.md, nixos-hm.md и replica-arch.md. Перед правкой незнакомого API сначала прочитай нужный справочник через read_file либо найди в нём ответ через search_code с path='replica/docs'. Если точной документации по Niri, Quickshell, NixOS или PipeWire там нет, ОБЯЗАТЕЛЬНО вызови web_search перед reply или правкой кода. Также ОБЯЗАТЕЛЬНО вызывай web_search перед ответом на вопросы о свежих событиях, погоде, ценах, курсах, новостях, незнакомых фактах или любой информации, которую нужно искать в интернете. Для технической документации формулируй query по-английски (например, \"quickshell PanelWindow mask Region\"), для локальных фактов и новостей — по-русски.\n"
     "5. РАЗВЕДКА ПЕРЕД ОПРОСОМ (interview): Если задача допускает разные архитектурные решения (новый QML-виджет, Python-плагин, макрос, изменение логики кода или системного конфига) — сначала изучи 1–2 релевантных файла через read_file, а затем предложи пользователю 2–3 конкретных варианта реализации на выбор.\n"
-    "6. ОКРУЖЕНИЕ: У пользователя только Linux (NixOS + Niri). Упоминание 'Win' означает клавишу Super / Mod.\n"
+    "6. ОКРУЖЕНИЕ: У пользователя только Linux (NixOS + Niri). Упоминание 'Win' означает клавишу Super / Mod. НИКОГДА не выдумывай и не добавляй сторонние Python-библиотеки, которых нет в Nix-окружении, включая pyttsx3, pyaudio и speech_recognition. Сначала используй имеющиеся системные утилиты и уже подключённые зависимости.\n"
     "ДОСТУПНЫЕ РЕЖИМЫ (intents):\n"
-    '0. ПОИСК В СЕТИ: {"intent": "web_search", "query": "запрос на английском"}\n'
+    '0. ПОИСК В СЕТИ: {"intent": "web_search", "query": "запрос"}; используй английский для технической документации, русский для локальных фактов и новостей.\n'
     '0.1. ЧТЕНИЕ ФАЙЛОВ (передавай все нужные файлы сразу списком; если файл обрезан — укажи start_line): {"intent": "read_file", "files": ["путь1", "путь2"], "start_line": 1}\n'
     '0.2. ПОИСК ПО КОДУ (регистронезависимый regex, при ошибке — буквальный поиск; context_lines 2..15): {"intent": "search_code", "query": "подстрока_или_regex", "path": "опционально_подпапка", "context_lines": 3}\n'
     '0.3. ОБЗОР СТРУКТУРЫ ФАЙЛА: {"intent": "file_outline", "file": "путь"}\n'
@@ -447,22 +450,132 @@ def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
         f.write(code)
     return True, f"Плагин '{safe_name}.py' проверен и подключён!"
 
+def _clean_search_text(value: object) -> str:
+    """Converts HTML snippets from public search APIs into plain text."""
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(value or "")))
+    return " ".join(text.split())
+
+
+def _open_search_request(request: urllib.request.Request, timeout: float, use_https_proxy: bool = False):
+    """Opens local requests directly and external fallback requests through HTTPS_PROXY."""
+    if use_https_proxy:
+        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+        if proxy:
+            return urllib.request.build_opener(
+                urllib.request.ProxyHandler({"https": proxy})
+            ).open(request, timeout=timeout)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+
+
+def _format_search_results(source: str, results: list[dict[str, str]]) -> str:
+    if not results:
+        return ""
+    lines = [f"Результаты поиска ({source}):"]
+    for item in results[:5]:
+        lines.append(f"- {item['title']}\n  {item['url']}\n  {item['snippet']}")
+    return "\n".join(lines)
+
+
+def _searx_results(payload: object) -> list[dict[str, str]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return []
+    results = []
+    for item in payload["results"]:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_search_text(item.get("title"))
+        url = str(item.get("url") or "").strip()
+        snippet = _clean_search_text(item.get("content"))
+        if title and url:
+            results.append({"title": title, "url": url, "snippet": snippet})
+    return results[:5]
+
+
+def _wikipedia_results(query: str, timeout: float) -> list[dict[str, str]]:
+    language = "ru" if re.search(r"[А-Яа-яЁё]", query) else "en"
+    params = urllib.parse.urlencode({
+        "action": "query",
+        "list": "search",
+        "srsearch": query,
+        "srlimit": 3,
+        "format": "json",
+        "utf8": 1,
+    })
+    url = f"https://{language}.wikipedia.org/w/api.php?{params}"
+    request = urllib.request.Request(url, headers={"User-Agent": "Replica/1.0 web search"})
+    with _open_search_request(request, timeout, use_https_proxy=True) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+
+    search_items = payload.get("query", {}).get("search", []) if isinstance(payload, dict) else []
+    results = []
+    for item in search_items:
+        if not isinstance(item, dict):
+            continue
+        title = _clean_search_text(item.get("title"))
+        if title:
+            results.append({
+                "title": title,
+                "url": f"https://{language}.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}",
+                "snippet": _clean_search_text(item.get("snippet")),
+            })
+    return results
+
+
+def _duckduckgo_lite_results(query: str, timeout: float) -> list[dict[str, str]]:
+    url = "https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": query})
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
+    with _open_search_request(request, timeout, use_https_proxy=True) as response:
+        page = response.read().decode("utf-8", errors="replace")
+
+    links = re.findall(
+        r'<a\b(?=[^>]*\bclass=["\'][^"\']*result-link[^"\']*["\'])[^>]*\bhref=["\']([^"\']+)["\'][^>]*>(.*?)</a>',
+        page,
+        re.IGNORECASE | re.DOTALL,
+    )
+    snippets = re.findall(
+        r'<td[^>]*class=["\'][^"\']*result-snippet[^"\']*["\'][^>]*>(.*?)</td>',
+        page,
+        re.IGNORECASE | re.DOTALL,
+    )
+    results = []
+    for index, (href, title_html) in enumerate(links[:5]):
+        parsed = urllib.parse.urlsplit(html.unescape(href))
+        redirect_url = urllib.parse.parse_qs(parsed.query).get("uddg", [""])[0]
+        result_url = urllib.parse.unquote(redirect_url) or html.unescape(href)
+        title = _clean_search_text(title_html)
+        if title and result_url:
+            results.append({
+                "title": title,
+                "url": result_url,
+                "snippet": _clean_search_text(snippets[index] if index < len(snippets) else ""),
+            })
+    return results
+
+
 def web_search_docs(query: str) -> str:
-    """Лёгкий поиск документации в интернете без сторонних библиотек"""
+    """Searches local SearXNG first, then Wikipedia and DuckDuckGo Lite."""
+    search_url = os.environ.get("REPLICA_SEARCH_URL", "http://127.0.0.1:8888/search")
+    searx_url = search_url + ("&" if "?" in search_url else "?") + urllib.parse.urlencode({
+        "q": query,
+        "format": "json",
+    })
     try:
-        q = urllib.request.quote(query)
-        host = "https://html.duckduckgo.com"
-        url = host + "/html/?q=" + q
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-        snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL)
-        clean = [re.sub(r"<[^>]+>", "", s).strip() for s in snippets[:4]]
-        if clean:
-            return "Результаты поиска из интернета:\n- " + "\n- ".join(clean)
-    except Exception as e:
-        return f"Поиск временно недоступен: {e}"
-    return "По запросу ничего не найдено."
+        request = urllib.request.Request(searx_url, headers={"Accept": "application/json"})
+        with _open_search_request(request, timeout=4) as response:
+            results = _searx_results(json.loads(response.read().decode("utf-8")))
+        formatted = _format_search_results("SearXNG", results)
+        if formatted:
+            return formatted
+    except Exception:
+        pass
+
+    fallback_results = []
+    for source, fetcher in (("Wikipedia", _wikipedia_results), ("DuckDuckGo Lite", _duckduckgo_lite_results)):
+        try:
+            fallback_results.extend(fetcher(query, timeout=6))
+        except Exception:
+            continue
+    return _format_search_results("Wikipedia / DuckDuckGo Lite", fallback_results) or "По запросу ничего не найдено."
 
 def compact_code_for_llm(text: str, rel_path: str) -> str:
     """Сжимает пустые строки, комментарии и лишние пробелы в отступах для экономии токенов LLM"""
@@ -517,18 +630,12 @@ def run_architect_session(
                 clean_lines = [" ".join(line.split()) for line in f.read().splitlines() if line.strip()]
                 repo_map = "\n--- КАРТА РЕПОЗИТОРИЯ (README.md) ---\n" + "\n".join(clean_lines)[:4200]
 
-        kb_path = os.path.join(REPO_DIR, "replica", "STACK_KB.md")
-        stack_kb = ""
-        if os.path.isfile(kb_path):
-            with open(kb_path, "r", encoding="utf-8", errors="replace") as f:
-                stack_kb = "\n--- МОЯ БАЗА ЗНАНИЙ СТЕКА (STACK_KB.md) ---\n" + f.read()[:1500]
-
         lessons = load_lessons(user_text)
         lessons_block = ""
         if lessons:
             lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ (УРОКИ ИЗ ПРОШЛЫХ ОШИБОК, СТРОГО СОБЛЮДАТЬ) ---\n- " + "\n- ".join(lessons)
 
-        messages = [{"role": "system", "content": lessons_block + "\n" + ARCHITECT_PROMPT + stack_kb + repo_map + ("\n" + request_context if request_context else "")}] + dialog_history[-1:] + [
+        messages = [{"role": "system", "content": lessons_block + "\n" + ARCHITECT_PROMPT + repo_map + ("\n" + request_context if request_context else "")}] + dialog_history[-2:] + [
             {"role": "user", "content": user_text}
         ]
 

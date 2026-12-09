@@ -20,6 +20,18 @@
     group = "jellyfin";
   };
 
+  # Local-only backend for Replica's web search.
+  services.searx = {
+    enable = true;
+    settings = {
+      server.bind_address = "127.0.0.1";
+      server.port = 8888;
+      server.secret_key = "replica-local-searx-secret-key-sicily-9842";
+      search.formats = ["html" "json"];
+      limiter = false;
+    };
+  };
+
   services.pipewire = {
     enable = true;
     alsa.enable = true;

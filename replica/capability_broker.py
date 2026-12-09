@@ -3,18 +3,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
 import time
-
+from dataclasses import dataclass
+from pathlib import Path
 
 MAX_MACRO_STEPS = 8
 MACRO_INTENTS = {"app", "volume", "media", "niri", "record", "ui", "reply"}
@@ -148,8 +147,7 @@ class CapabilityBroker:
             return False, "Срок подтверждения команды истёк."
         return True, ""
 
-    @staticmethod
-    def validate_macro_actions(actions: object) -> tuple[bool, str]:
+    def validate_macro_actions(self, actions: object) -> tuple[bool, str]:
         if not isinstance(actions, list) or not actions:
             return False, "Макрос должен содержать хотя бы одно действие."
         if len(actions) > MAX_MACRO_STEPS:
@@ -157,6 +155,10 @@ class CapabilityBroker:
         for index, action in enumerate(actions, start=1):
             if not isinstance(action, dict) or action.get("intent") not in MACRO_INTENTS:
                 return False, f"Недопустимый intent в действии макроса #{index}."
+            if action.get("intent") == "app":
+                ok, err = self.validate_open_app(action.get("argv", action.get("target")))
+                if not ok:
+                    return False, f"Ошибка в действии #{index}: {err}"
         return True, ""
 
     @staticmethod

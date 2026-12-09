@@ -108,7 +108,7 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 - `replica/runtime_server.py` - Persistent `replica-runtime` systemd user daemon. It exposes a private Unix socket and publishes JSON-lines `state`, `context`, `confirmation_required`, `proactive`, `result` and `error` events.
 - `replica/voice_worker.py` - Voice loop: PipeWire capture, Whisper transcription, fast 3B parsing/routing, context capture and escalation to the architect.
 - `replica/architect_engine.py` - 14B architect: gathers bounded repository context, prepares batch edits, verifies source SHA-256 before applying them, writes `evolution_log.json` and selects relevant lessons from `lessons.json`.
-- `replica/STACK_KB.md` - Knowledge base for the architect's concise, project-specific notes about the technology stack; it is currently a heading-only placeholder.
+- `replica/docs/` - Local architect references: `niri.md`, `quickshell.md`, `pipewire-audio.md`, `nixos-hm.md`, `replica-arch.md`.
 - `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
 - `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
 - `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.

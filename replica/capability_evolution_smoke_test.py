@@ -3,6 +3,7 @@
 
 import json
 import io
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -307,6 +308,62 @@ def test_code_navigation_and_range_editing(temp_dir: Path) -> None:
             setattr(architect_engine, name, value)
 
 
+def test_web_search_uses_searxng_and_falls_back() -> None:
+    class Response:
+        def __init__(self, payload: str):
+            self.payload = payload.encode("utf-8")
+
+        def read(self):
+            return self.payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    old_open = architect_engine._open_search_request
+    old_search_url = os.environ.pop("REPLICA_SEARCH_URL", None)
+    requested_urls = []
+    try:
+        architect_engine._open_search_request = lambda request, timeout, use_https_proxy=False: Response(json.dumps({
+            "results": [{
+                "title": "<b>SearXNG</b> guide",
+                "url": "https://example.test/guide",
+                "content": "Use <em>JSON</em> output.",
+            }],
+        }))
+        result = architect_engine.web_search_docs("searxng json")
+        assert "SearXNG guide" in result and "https://example.test/guide" in result
+        assert "<b>" not in result and "Use JSON output." in result
+
+        def fallback_open(request, timeout, use_https_proxy=False):
+            requested_urls.append(request.full_url)
+            if request.full_url.startswith("http://127.0.0.1:8888/"):
+                raise OSError("SearXNG is unavailable")
+            if "wikipedia.org" in request.full_url:
+                return Response(json.dumps({"query": {"search": [{
+                    "title": "Тестовая статья",
+                    "snippet": "<span>Свежий факт</span>",
+                }]}}))
+            return Response(
+                "<a href='//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.test%2Ffresh' "
+                "class='result-link'>Duck <b>result</b></a>"
+                "<td class='result-snippet'>Fresh <em>source</em></td>"
+            )
+
+        architect_engine._open_search_request = fallback_open
+        result = architect_engine.web_search_docs("тестовый факт")
+        assert "Тестовая статья" in result and "Свежий факт" in result
+        assert "Duck result" in result and "https://example.test/fresh" in result
+        assert any("wikipedia.org/w/api.php" in url for url in requested_urls)
+        assert any("lite.duckduckgo.com/lite/" in url for url in requested_urls)
+    finally:
+        architect_engine._open_search_request = old_open
+        if old_search_url is not None:
+            os.environ["REPLICA_SEARCH_URL"] = old_search_url
+
+
 def main() -> None:
     test_macro_validation()
     test_confirmation_requires_an_unambiguous_reply()
@@ -318,6 +375,7 @@ def main() -> None:
         test_plugin_timeout(temp_dir)
         test_staging_hash_and_lessons(temp_dir)
         test_code_navigation_and_range_editing(temp_dir)
+    test_web_search_uses_searxng_and_falls_back()
     print("capability/evolution smoke test: OK")
 
 
