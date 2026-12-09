@@ -388,7 +388,11 @@ def delegate_to_architect(text: str, request_context: str | None = None) -> dict
         base_confirm = parsed.get("confirm_text", "Применить предложенные правки? Скажи 'да'.")
         previews = []
         for ch in parsed.get("_changes", [])[:3]:
-            previews.append(f"[{ch.get('file')}]\nБыло: {ch.get('old_text', '').strip()[:55]}\nСтало: {ch.get('new_text', '').strip()[:55]}")
+            diff = ch.get("_diff_preview")
+            if diff:
+                previews.append(f"[{ch.get('file')}]\n{diff}")
+            else:
+                previews.append(f"[{ch.get('file')}]\nБыло: {ch.get('old_text', '').strip()[:55]}\nСтало: {ch.get('new_text', '').strip()[:55]}")
         return request_confirmation(parsed, base_confirm + "\n" + "\n".join(previews))
 
 

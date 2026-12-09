@@ -1,4 +1,5 @@
 import ast
+import difflib
 import hashlib
 import json
 import os
@@ -59,7 +60,8 @@ ARCHITECT_PROMPT = (
     "ДОСТУПНЫЕ РЕЖИМЫ (intents):\n"
     '0. ПОИСК В СЕТИ: {"intent": "web_search", "query": "запрос на английском"}\n'
     '0.1. ЧТЕНИЕ ФАЙЛОВ (передавай все нужные файлы сразу списком; если файл обрезан — укажи start_line): {"intent": "read_file", "files": ["путь1", "путь2"], "start_line": 1}\n'
-    '0.2. ПОИСК ПО КОДУ (сначала найди, затем прочитай нужный файл): {"intent": "search_code", "query": "подстрока_или_имя", "path": "опционально_подпапка"}\n'
+    '0.2. ПОИСК ПО КОДУ (регистронезависимый regex, при ошибке — буквальный поиск; context_lines 2..15): {"intent": "search_code", "query": "подстрока_или_regex", "path": "опционально_подпапка", "context_lines": 3}\n'
+    '0.3. ОБЗОР СТРУКТУРЫ ФАЙЛА: {"intent": "file_outline", "file": "путь"}\n'
     '1. РАЗОВАЯ КОМАНДА С ПОДТВЕРЖДЕНИЕМ: {"intent": "propose_shell", "cmd": "команда", "confirm_text": "Выполнить <описание>? Скажи да."}\n'
     '2. ОПРОС / ПРЕДЛОЖЕНИЕ ВАРИАНТОВ: {"intent": "interview", "text": "Краткий анализ и 2–3 варианта на выбор"}\n'
     '3. PYTHON-ПЛАГИН (функция handle(text) -> dict | None): {"intent": "propose_plugin", "name": "имя", "desc": "описание", "code": "код", "confirm_text": "Создать плагин <desc>? Скажи да."}\n'
@@ -134,10 +136,23 @@ def _range_text(path: str, start_line: int, end_line: int) -> str:
         return "".join(f.readlines()[start_line - 1:end_line])
 
 
-def search_code(query: str, path: str = "") -> str:
-    """Finds up to 20 text matches under REPO_DIR for the architect tool."""
+def search_code(
+    query: str,
+    path: str = "",
+    context_lines: int = 3,
+    _read_in_session: set[str] | None = None,
+) -> str:
+    """Finds up to 20 regex matches under REPO_DIR, case-insensitively."""
     if not isinstance(query, str) or not query:
         return "Поисковый запрос пуст."
+    try:
+        context_lines = max(2, min(15, int(context_lines)))
+    except (TypeError, ValueError):
+        context_lines = 3
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error:
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
 
     repo_root = os.path.abspath(REPO_DIR)
     search_root = os.path.abspath(os.path.join(repo_root, path or "."))
@@ -162,7 +177,7 @@ def search_code(query: str, path: str = "") -> str:
                 continue
             rel_path = os.path.relpath(full_path, repo_root)
             for line_num, line in enumerate(lines, start=1):
-                if query in line:
+                if pattern.search(line):
                     matches.append((rel_path, line_num, line.rstrip("\r\n"), lines))
                     if len(matches) == 20:
                         break
@@ -174,17 +189,87 @@ def search_code(query: str, path: str = "") -> str:
     if not matches:
         return f"Совпадений по '{query}' не найдено."
 
+    if len(matches) <= 3 and context_lines > 3:
+        result = []
+        marked = set()
+        for rel_path, line_num, _line, lines in matches:
+            full_path = os.path.realpath(os.path.join(repo_root, rel_path))
+            marked.add(full_path)
+            start = max(1, line_num - context_lines)
+            end = min(len(lines), line_num + context_lines)
+            chunk, _ = _format_numbered_lines(lines, start, 10000)
+            result.append(f"=== {rel_path}:{line_num} ===\n{chunk.rstrip()}")
+        if _read_in_session is not None:
+            _read_in_session.update(marked)
+        return "\n\n".join(result)
+
     result = []
     for index, (rel_path, line_num, line, lines) in enumerate(matches):
         result.append(f"{rel_path}:{line_num} | {line}")
         if index < 5:
-            context_start = max(1, line_num - 2)
-            context_end = min(len(lines), line_num + 2)
+            context_start = max(1, line_num - context_lines)
+            context_end = min(len(lines), line_num + context_lines)
             for context_num in range(context_start, context_end + 1):
                 if context_num != line_num:
                     context = lines[context_num - 1].rstrip("\r\n")
                     result.append(f"  {rel_path}:{context_num} | {context}")
     return "\n".join(result)
+
+
+def file_outline(rel_path: str) -> str:
+    """Returns declarations and top-level sections with exact line numbers."""
+    full_path = _resolve_repo_file(rel_path)
+    if not full_path:
+        return f"Файл '{rel_path}' не найден в репозитории."
+    if _is_binary_file(full_path):
+        return f"Файл '{rel_path}' бинарный и не может быть прочитан."
+
+    suffix = os.path.splitext(full_path)[1].lower()
+    patterns = {
+        ".py": re.compile(r"^\s*(?:(async)\s+)?(def|class)\s+([A-Za-z_]\w*)"),
+        ".qml": re.compile(
+            r"^\s*(property\b|signal\b|function\b|(?:Item|Rectangle|MouseArea|Timer|Process)\b|id\s*:)",
+            re.IGNORECASE,
+        ),
+        ".kdl": re.compile(r"^(?:binds|window-rule|layer-rule|input|layout|outputs|environment)\b|^[A-Za-z_][\w.-]*\s*(?:\{|=)"),
+        ".nix": re.compile(r"^(?:systemd\.user\.services|environment|services|programs|home\.file|binds|window-rule)\b|^[A-Za-z_][\w.-]*\s*=\s*"),
+    }
+    pattern = patterns.get(suffix)
+    if pattern is None:
+        return f"Обзор для '{suffix or 'этого типа'}' не поддерживается."
+
+    entries = []
+    try:
+        with open(full_path, "r", encoding="utf-8", errors="replace") as source:
+            for line_num, line in enumerate(source, start=1):
+                clean = line.rstrip("\r\n").strip()
+                if not clean or clean.startswith(("#", "//")):
+                    continue
+                match = pattern.search(line)
+                if match:
+                    entries.append(f"{line_num:4d} | {clean}")
+    except OSError:
+        return f"Файл '{rel_path}' не удалось прочитать."
+    return f"=== {rel_path} ===\n" + ("\n".join(entries) if entries else "Объявления не найдены.")
+
+
+def _diff_preview(rel_path: str, old_text: str, new_text: str) -> str:
+    """Builds a bounded unified diff without unchanged context lines."""
+    diff = difflib.unified_diff(
+        old_text.splitlines(),
+        new_text.splitlines(),
+        fromfile=f"a/{rel_path}",
+        tofile=f"b/{rel_path}",
+        n=0,
+        lineterm="",
+    )
+    changed = [
+        line for line in diff
+        if (line.startswith("-") and not line.startswith("---"))
+        or (line.startswith("+") and not line.startswith("+++"))
+    ]
+    rendered = "\n".join(changed)
+    return rendered[:350] if rendered else "(без изменений)"
 
 
 def validate_and_stage_config(
@@ -543,11 +628,31 @@ def run_architect_session(
                 continue
 
             if parsed.get("intent") == "search_code":
-                search_res = search_code(str(parsed.get("query", "")), str(parsed.get("path", "")))
+                try:
+                    requested_context = int(parsed.get("context_lines", 3))
+                except (TypeError, ValueError):
+                    requested_context = 3
+                search_res = search_code(
+                    str(parsed.get("query", "")),
+                    str(parsed.get("path", "")),
+                    requested_context,
+                    read_in_session,
+                )
                 messages.append({"role": "assistant", "content": raw})
                 messages.append({
                     "role": "user",
-                    "content": f"Результаты поиска по коду:\n{search_res}\nТеперь прочитай нужный файл через read_file и дай финальный точный JSON-ответ."
+                    "content": f"Результаты поиска по коду:\n{search_res}\n"
+                    + ("Файл с малым числом совпадений уже помечен прочитанным; можно предлагать правку по номерам строк. " if "=== " in search_res and requested_context > 3 else "Теперь прочитай нужный файл через read_file и ")
+                    + "дай финальный точный JSON-ответ."
+                })
+                continue
+
+            if parsed.get("intent") == "file_outline":
+                outline = file_outline(str(parsed.get("file", "")))
+                messages.append({"role": "assistant", "content": raw})
+                messages.append({
+                    "role": "user",
+                    "content": f"Быстрый обзор структуры файла:\n{outline}\nТеперь дай финальный точный JSON-ответ.",
                 })
                 continue
 
@@ -610,6 +715,7 @@ def run_architect_session(
                             break
                         if "start_line" in ch or "end_line" in ch:
                             ch["old_text"] = _range_text(info_or_path, ch["start_line"], ch["end_line"])
+                        ch["_diff_preview"] = _diff_preview(ch.get("file", ""), ch.get("old_text", ""), ch.get("new_text", ""))
                         staged_list.append((ch.get("file", ""), info_or_path, staged_content, source_sha256))
 
                     if not all_ok:
@@ -670,6 +776,14 @@ def run_architect_session(
                             r_parsed["_full_path"] = info_or_path
                             r_parsed["_staged_content"] = staged_content
                             r_parsed["_source_sha256"] = source_sha256
+                            r_parsed["_changes"] = [{
+                                "file": r_parsed["file"],
+                                "old_text": r_parsed["old_text"],
+                                "new_text": r_parsed.get("new_text", ""),
+                                "_diff_preview": _diff_preview(
+                                    r_parsed["file"], r_parsed["old_text"], r_parsed.get("new_text", "")
+                                ),
+                            }]
                             return r_parsed, []
                         break
 

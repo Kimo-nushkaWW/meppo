@@ -92,6 +92,9 @@ def test_code_navigation_and_range_editing(temp_dir: Path) -> None:
     (project / ".git").mkdir()
     target = source_dir / "sample.py"
     target.write_text("first = 1\nneedle = 2\nthird = 3\n", encoding="utf-8")
+    (source_dir / "fallback.txt").write_text("Literal [ token\n", encoding="utf-8")
+    outline_target = source_dir / "outline.py"
+    outline_target.write_text("class Demo:\n    async def run(self):\n        return 1\n", encoding="utf-8")
     (project / ".git" / "ignored.py").write_text("needle = 0\n", encoding="utf-8")
     (source_dir / "ignored.bin").write_bytes(b"needle\x00")
 
@@ -108,9 +111,22 @@ def test_code_navigation_and_range_editing(temp_dir: Path) -> None:
         architect_engine.BACKUPS_DIR = str(state_dir / "backups")
         architect_engine.EVOLUTION_LOG_FILE = str(state_dir / "evolution_log.json")
 
-        search_result = architect_engine.search_code("needle")
-        assert "src/sample.py:2 | needle = 2" in search_result
+        read_paths = set()
+        search_result = architect_engine.search_code("NEE(?:DLE|D)", context_lines=12, _read_in_session=read_paths)
+        assert "=== src/sample.py:2 ===" in search_result
+        assert "   2 | needle = 2" in search_result
         assert ".git" not in search_result and "ignored.bin" not in search_result
+        assert "   1 | first = 1" in search_result and "   3 | third = 3" in search_result
+        assert str(target.resolve()) in read_paths
+        assert "Literal [ token" in architect_engine.search_code("[", path="src")
+
+        outline = architect_engine.file_outline("src/sample.py")
+        assert "Объявления не найдены." in outline
+        py_outline = architect_engine.file_outline("src/outline.py")
+        assert "class Demo" in py_outline and "async def run" in py_outline
+
+        diff_preview = architect_engine._diff_preview("src/sample.py", "needle = 2", "needle = 20")
+        assert diff_preview == "-needle = 2\n+needle = 20"
 
         numbered, end_line = architect_engine._format_numbered_lines(
             ["one\n", "two\n"], 1, 100
