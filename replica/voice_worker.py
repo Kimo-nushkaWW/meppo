@@ -66,11 +66,29 @@ fast_llm_proc = None
 llm_enabled = True
 
 chat_history = []
+cancel_event = threading.Event()
 
 
 def set_context_broker(broker) -> None:
     global context_broker
     context_broker = broker
+
+
+def set_cancel_event(event: threading.Event) -> None:
+    global cancel_event
+    cancel_event = event
+    architect_engine.set_cancel_event(event)
+
+
+def cancel_current_request() -> None:
+    global in_interview, pending_item, chat_history, is_recording
+    cancel_event.set()
+    is_recording = False
+    pending_item = None
+    in_interview = False
+    chat_history = []
+    architect_engine.cancel_active_request()
+    send_event("confirmation_required", awaiting_confirmation=False)
 
 
 def context_for_request(text: str) -> str:
@@ -339,8 +357,10 @@ def delegate_to_architect(text: str, request_context: str | None = None) -> dict
     global pending_item, chat_history, in_interview
     send_event("state", state="thinking_hard")
     parsed, new_hist = architect_engine.run_architect_session(
-        text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text)
+        text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text), cancel_event
     )
+    if cancel_event.is_set():
+        return {"intent": "cancelled"}
     chat_history = new_hist
     intent = parsed.get("intent", "")
 
@@ -583,7 +603,7 @@ def listen_and_transcribe():
         proc.terminate()
         proc.wait()
 
-    if not frames or not speech_started:
+    if cancel_event.is_set() or not frames or not speech_started:
         send_event("state", state="idle")
         return
 
@@ -620,12 +640,15 @@ def listen_and_transcribe():
         send_event("debug", stage="whisper", text=recognized_text)
 
 
+        if cancel_event.is_set():
+            return
         fast = parse_fast_intent(recognized_text)
         if fast is not None:
             send_event("result", **fast)
         else:
             ai_result = process_with_ai(recognized_text)
-            send_event("result", **ai_result)
+            if not cancel_event.is_set() and ai_result.get("intent") != "cancelled":
+                send_event("result", **ai_result)
 
     except Exception as e:
         send_event("error", message=str(e))

@@ -33,6 +33,8 @@ class ReplicaRuntime:
         self.clients: set[socket.socket] = set()
         self.clients_lock = threading.Lock()
         self.command_lock = threading.Lock()
+        self.cancel_event = threading.Event()
+        voice_worker.set_cancel_event(self.cancel_event)
         self.state = "idle"
         self.awaiting_confirmation = False
         self.context_label = ""
@@ -124,7 +126,7 @@ class ReplicaRuntime:
             else:
                 executed, error = self.capability_broker.execute(data)
                 if not executed:
-                    self.publish("debug", capability="blocked", error=error, intent=data.get("intent"))
+                    self.publish("error", error=f"Не удалось выполнить действие: {error}")
                 if self.tts_enabled and isinstance(data.get("text"), str):
                     self.tts.speak(data["text"])
                 self.tts.play_signal("accepted")
@@ -161,6 +163,7 @@ class ReplicaRuntime:
             if self.state != "idle" or voice_worker.record_thread and voice_worker.record_thread.is_alive():
                 self.report_error(request_id, "Runtime is busy", current_state=self.state)
                 return
+            self.cancel_event.clear()
             self.active_request_id = request_id
             self.tts.play_signal("listening")
             voice_worker.is_recording = True
@@ -197,9 +200,17 @@ class ReplicaRuntime:
 
         if cmd == "start":
             self.start_recording(request_id)
-        elif cmd in {"stop", "cancel"}:
+        elif cmd == "stop":
             voice_worker.is_recording = False
             self.publish("debug", request_id, command=cmd, accepted=True)
+        elif cmd == "cancel":
+            voice_worker.cancel_current_request()
+            self.awaiting_confirmation = False
+            self.context_label = ""
+            self.active_request_id = None
+            self.publish("confirmation_required", request_id, awaiting_confirmation=False)
+            self.publish("result", request_id, intent="reply", text="Раздумья прерваны")
+            self.publish("state", request_id, state="idle")
         elif cmd == "llm_on":
             voice_worker.llm_enabled = True
             voice_worker.start_fast_llm()

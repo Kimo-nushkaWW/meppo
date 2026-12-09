@@ -206,7 +206,7 @@ class CapabilityBroker:
             for action in intent["actions"]:
                 executed, error = self.execute(action)
                 if not executed:
-                    return False, f"Макрос остановлен: {error}"
+                    return False, f"Макрос остановлен: {error or 'действие заблокировано.'}"
             return True, ""
         if kind == "volume":
             action = intent.get("action")

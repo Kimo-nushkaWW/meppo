@@ -242,6 +242,10 @@ ShellRoot {
         function toggleVoice(): void {
             root.assistantController.toggleListening();
         }
+
+        function cancel(): void {
+            root.assistantController.sendCommand("cancel");
+        }
     }
 
     Variants {

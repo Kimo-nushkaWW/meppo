@@ -102,7 +102,11 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
 
-            onExited: orbit.scheduleMenuClose()
+            onEntered: orbit.isHovered = true
+            onExited: {
+                orbit.isHovered = false;
+                orbit.scheduleMenuClose();
+            }
             onClicked: {
                 orbit.cancelMenuClose();
                 orbit.activeMenuHandle = null;

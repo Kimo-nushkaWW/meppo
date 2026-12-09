@@ -47,7 +47,7 @@
           pkgs.procps
           pkgs.piper-tts
           pkgs.sox
-        ]}:/run/current-system/sw/bin:/home/kimo/.nix-profile/bin"
+        ]}:/etc/profiles/per-user/kimo/bin:/run/current-system/sw/bin:/home/kimo/.nix-profile/bin"
       ];
     };
     Install.WantedBy = [ "default.target" ];

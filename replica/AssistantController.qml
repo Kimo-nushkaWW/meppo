@@ -163,6 +163,8 @@ QtObject {
             sendCommand("start");
         } else if (assistant.state === "listening") {
             sendCommand("stop");
+        } else if (assistant.state === "processing" || assistant.state === "thinking_hard") {
+            sendCommand("cancel");
         }
     }
 
