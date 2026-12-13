@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import threading
+import time
 from typing import Callable
 
 
@@ -32,8 +33,12 @@ MODEL_DIRS = (
     Path("/usr/share/piper-voices"),
     Path("/usr/share/piper"),
 )
+try:
+    from replica import audio_manager
+except ImportError:
+    import audio_manager
 
-
+toggle_loopback_sink = audio_manager.toggle_virtual_mic
 def normalize_russian_tts(text: str) -> str:
     """Convert common technical notation into text a Russian voice reads naturally."""
     text = re.sub(
@@ -96,13 +101,22 @@ def split_sentences(text: str) -> list[str]:
 
 
 def speech_text(text: str) -> str:
-    """Drop markup, code and paths that are unhelpful when read aloud."""
+    """Drop markup, code, diffs and paths that are unhelpful when read aloud."""
+    text = chr(10).join(
+        line for line in text.splitlines()
+        if not line.lstrip().startswith(("+", "-", "@@", "---", "+++", "["))
+    )
     text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
     text = re.sub(r"!?(\[[^\]]*\])\([^)]*\)", r"\1", text)
     text = re.sub(r"`[^`]*`", "", text)
     text = re.sub(r"(?:https?://|file://)\S+|(?<!\w)/(?:[\w.-]+/)+[\w.-]*", "", text)
     text = re.sub(r"^[#>*\-+]+\s*", "", text, flags=re.MULTILINE)
-    return normalize_russian_tts(" ".join(re.sub(r"[{}\[\]<>|\\]", " ", text).split()))
+    cleaned = normalize_russian_tts(" ".join(re.sub(r"[{}\[\]<>|\\]", " ", text).split()))
+    parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+    if len(parts) > 2 or len(cleaned) > 240:
+        short = " ".join(parts[:2])[:240].rstrip(" ,;:-")
+        return short if short.endswith((".", "!", "?")) else short + "."
+    return cleaned
 
 
 def env_float(name: str, default: float, minimum: float, maximum: float) -> float:
@@ -133,6 +147,7 @@ class TTSEngine:
         self._running = True
         self._model: Path | None = None
         self._model_checked = False
+        self.use_loopback: bool = False
         self.piper_length_scale = env_float("REPLICA_TTS_SPEED", float(PIPER_LENGTH_SCALE), 0.5, 2.0)
         self.pitch_cents = env_float("REPLICA_TTS_PITCH", DEFAULT_PITCH_CENTS, -1_200, 1_200)
         self.voice_effect_enabled = (
@@ -143,6 +158,13 @@ class TTSEngine:
         )
         self._worker = threading.Thread(target=self._run, name="replica-tts", daemon=True)
         self._worker.start()
+
+    def set_loopback_enabled(self, enabled: bool) -> bool:
+        target_state = bool(enabled)
+        if toggle_loopback_sink(target_state):
+            self.use_loopback = target_state
+            return True
+        return False
 
     def set_voice_effect_enabled(self, enabled: bool) -> None:
         """Enable or disable the optional synthetic speaker filter for new phrases."""
@@ -198,6 +220,7 @@ class TTSEngine:
 
     def close(self) -> None:
         self.stop_speaking()
+        toggle_loopback_sink(False)
         with self._condition:
             self._running = False
             self._condition.notify_all()
@@ -289,8 +312,12 @@ class TTSEngine:
                 piper.stdout.close()
                 assert filter_process.stdout is not None
                 playback_input = filter_process.stdout
+            pw_cmd = ["pw-cat", "--playback", "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16"]
+            if self.use_loopback:
+                pw_cmd.extend(["--target", "replica_sink"])
+            pw_cmd.append("-")
             player = subprocess.Popen(
-                ["pw-cat", "--playback", "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16", "-"],
+                pw_cmd,
                 stdin=playback_input,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

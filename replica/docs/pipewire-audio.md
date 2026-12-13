@@ -1,118 +1,158 @@
 # PipeWire audio in Replica
-This project runs audio through PipeWire/WirePlumber compatibility tools, not Python
-audio packages. Read this before changing recording, TTS, routing, or audio scripts.
+
+This project uses `pactl` (PulseAudio compatibility) for virtual routing and native 
+PipeWire tools for playback and recording. Read this before changing recording, 
+TTS, routing, or audio scripts.
+
 ## Command ownership
-- `wpctl` controls PipeWire default devices and volume.
-- `pactl` manages PulseAudio-compatible virtual sinks/sources.
+
+- `pactl` manages virtual sinks, sources, and loopbacks (via `pipewire-pulse`).
+- `wpctl` controls PipeWire default devices, volume, mute, and node selection.
 - `pw-cat` records or plays raw/encoded streams against PipeWire.
 - `playerctl` controls MPRIS media players.
 - `piper` synthesizes speech; `sox` converts/plays audio where required.
-- Nix provides executables through the Home Manager service `PATH`.
-Never add `pyttsx3`, `pyaudio`, or `speech_recognition` as an improvised replacement.
-They are not declared project dependencies and will not be present in the Nix runtime.
+
+Nix provides executables through the Home Manager service `PATH`. Never add
+`pyttsx3`, `pyaudio`, or `speech_recognition` as an improvised replacement.
+
 ## Discover devices
+
 ```sh
 wpctl status
-wpctl get-volume @DEFAULT_AUDIO_SINK@
-pactl get-default-sink
-pactl get-default-source
-pactl list short sinks
 pactl list short sources
+pactl list short sinks
 ```
-Use `wpctl status` to find ids and default routing. Names may differ between boots.
-Do not hard-code a card id when `@DEFAULT_AUDIO_SINK@` is the intended target.
+
+Use `wpctl status` to find node ids and defaults. Use `pactl` names (e.g., `replica_sink`) 
+for routing logic in `audio_manager.py`.
+
 ## Volume and media
+
 ```sh
 wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50
 wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
 playerctl play-pause
-playerctl next
-playerctl previous
 ```
-`0.50` is 50 percent in `wpctl` form. The runtime's capability broker has an allowlist
-for its voice `volume` and `media` intents; extend that broker deliberately for new
-actions rather than running unvalidated shell text.
-## Record with pw-cat
+
+`0.50` is 50 percent in `wpctl` form. The runtime capability broker has an allowlist
+for voice `volume` and `media` intents.
+
+## Record and playback with pw-cat
+
 ```sh
-pw-cat --record /tmp/replica-input.wav
-pw-cat --record --target @DEFAULT_AUDIO_SOURCE@ /tmp/replica-input.wav
 pw-cat --record --rate 16000 --channels 1 --format s16 /tmp/replica-input.wav
-```
-`--record` makes `pw-cat` a capture client. Confirm the installed command supports a
-symbolic target before relying on it; otherwise pass a node name/id found via status.
-Record format must match the later STT consumer. A Whisper pipeline commonly needs
-mono PCM at 16 kHz.
-Stop a foreground recording with its owned process signal. Do not launch a detached
-recording process and then guess which PID to stop.
-## Playback and target sinks
-```sh
-pw-cat --playback /tmp/replica-response.wav
-pw-cat --playback --target @DEFAULT_AUDIO_SINK@ /tmp/replica-response.wav
 pw-cat --playback --target replica_sink /tmp/replica-response.wav
 ```
-`--target` routes the client to a sink name or id. Verify target existence with
-`pactl list short sinks` before treating a playback failure as a synthesis issue.
-## Virtual sinks and microphones
-Create a null sink with a monitor/source class only when a feature actually needs a
-virtual microphone. The PulseAudio server returns a module id; retain it for cleanup.
+
+`--target` accepts a node name or id. Verify it with `wpctl status` before treating 
+a playback failure as a synthesis issue.
+
+## Virtual sinks and microphones (pactl)
+
+Replica creates a virtual pipeline so TTS can be routed to apps like Discord.
+
 ```sh
-pactl load-module module-null-sink \
+# 1. Create null sink (the 'cable' input)
+sink_mod=$(pactl load-module module-null-sink \
   sink_name=replica_sink \
-  sink_properties=device.description=Replica_Sink \
-  media.class=Audio/Source/Virtual
-pactl list short sinks
-pactl list short sources
-pactl set-default-sink replica_sink
+  sink_properties=device.description=Replica_Sink)
+
+# 2. Create virtual source (the 'cable' output for apps)
+mic_mod=$(pactl load-module module-remap-source \
+  master=replica_sink.monitor \
+  source_name=replica_mic \
+  source_properties=device.description=Replica_Virtual_Mic)
 ```
-Some WirePlumber/Pulse compatibility versions require properties in `sink_properties`:
+
+Select `Replica_Virtual_Mic` in your application settings. To stop, use `pactl unload-module <id>`. 
+`audio_manager.py` автоматизирует это, находя ID модулей по именам `replica_sink` и `replica_mic` в выводе `pactl list short modules`.
+
+## Mix a physical microphone
+
+To hear your own voice along with Replica in the virtual mic, loop your physical 
+source into the `replica_sink`. `audio_manager.py` также принудительно возвращает 
+статус дефолтного источника физическому устройству после создания петли, чтобы 
+избежать рекурсии:
+
 ```sh
-pactl load-module module-null-sink \
-  sink_name=replica_sink \
-  sink_properties='media.class=Audio/Source/Virtual device.description=Replica_Sink'
+phys_src=$(pactl get-default-source)
+loop_mod=$(pactl load-module module-loopback \
+  source=$phys_src \
+  sink=replica_sink \
+  latency_msec=20)
+pactl set-default-source $phys_src
 ```
-The null sink normally exposes `replica_sink.monitor` as a source. Check actual names
-with `pactl list short sources`; do not assume a virtual source was created merely
-because the module command returned an id.
+## Split pw-cat playback
+
+One `pw-cat` client has one target. For a WAV file, start two owned clients:
+
 ```sh
-pactl unload-module 42
-pactl set-default-source replica_sink.monitor
+pw-cat --playback --target @DEFAULT_AUDIO_SINK@ /tmp/reply.wav &
+out_pid=$!
+pw-cat --playback --target replica_sink /tmp/reply.wav &
+mic_pid=$!
+wait "$out_pid" "$mic_pid"
 ```
-Unload only the exact module id created by this feature. A virtual sink changes the
-session graph; creating it at every invocation leaks nodes and confuses user routing.
+
+For a raw mono s16 stream, `tee` can branch bytes; both branches must use the same
+format. `tts_engine.py` already routes Piper raw audio to `replica_sink` only when
+loopback is enabled; preserve that ownership and cancellation model.
+
+## Defaults, per-device volume, and checks
+
+```sh
+wpctl status                              # ids, defaults, and node names
+wpctl set-default <sink-id>
+wpctl set-default <source-id>
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.50
+wpctl set-volume <node-id> 5%+
+wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+wpctl set-default <virtual-source-id>    # only when an app needs it globally
+wpctl set-volume <virtual-source-id> 70%
+```
+
+`CapabilityBroker` only controls `@DEFAULT_AUDIO_SINK@` for voice `volume` intents;
+direct device/source operations are administrative and require explicit validation.
+
 ## Piper to Sox pipeline
-Piper emits WAV audio. A simple local synthesis/playback path is:
+
 ```sh
 piper --model /path/to/voice.onnx --output_file /tmp/replica-tts.wav <<'EOF'
 Привет, это локальная речь.
 EOF
 sox /tmp/replica-tts.wav -d
 ```
-For stream-oriented workflows, use an explicit intermediate WAV unless both commands'
-formats and stdin/stdout options were verified. The project runtime owns TTS in
-`replica/tts_engine.py`; keep its process lifecycle and cancellation behavior intact.
+
+For stream workflows, use an intermediate WAV unless stdin/stdout formats are known.
+The runtime owns TTS in `replica/tts_engine.py`; keep its process lifecycle intact.
+
 ## Diagnose routing
+
 ```sh
 wpctl status
-pactl info
-pactl list short sink-inputs
-pactl list short source-outputs
-pw-cli ls Node
+pw-cli info all
+pw-dump > /tmp/pipewire-routing.json
 ```
-The usual sequence is: confirm server, confirm target node, run `pw-cat` manually,
-then inspect client routing. A command exit status alone does not prove audible output.
-Check mute, volume, selected sink, and physical device independently.
+
+Confirm the server, target node, mute, volume, selected sink, and physical device
+independently. An exit status alone does not prove audible output.
+
 ## Common failures
+
 - `pw-cat --record` captures the wrong default source after Bluetooth changes.
 - A monitor source is mistaken for a physical microphone.
 - The service cannot find `piper` or `sox` because its systemd `PATH` lacks them.
-- A `pactl` module id is discarded, preventing safe removal.
-- `playerctl` succeeds but controls a different active player.
-- An STT model receives stereo/48 kHz audio instead of expected mono/16 kHz PCM.
+- A virtual node id or `pw-loopback` PID is discarded, preventing safe removal.
+- `playerctl` controls a different active player.
+- STT receives stereo/48 kHz audio instead of mono/16 kHz PCM.
+- `wpctl set-default` fails with `is not a valid number` when passed a `node.name` instead of a numeric node id; resolve the id first via `pw-cli ls Node` or `wpctl status`.
+
 ## Change checklist
+
 1. Read `nixos-hm.md` for runtime `PATH` before adding an executable.
-2. Verify nodes with `wpctl`/`pactl`, not assumptions.
+2. Verify nodes with `wpctl`/`pw-cli`, not assumptions.
 3. Keep record/play processes owned and cancellable.
 4. Test one short capture and playback on the real target.
 5. Keep temporary WAV paths private and remove them after a completed workflow.
-6. Never send microphone audio to a remote service unless the feature explicitly requires it.
+6. Never send microphone audio to a remote service unless explicitly required.

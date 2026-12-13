@@ -127,9 +127,52 @@ niri msg -j event-stream
 `-j` emits JSON. `event-stream` is long-running: own and terminate its process in
 the caller. Parse each event as JSON rather than matching human-oriented output.
 Use `focused-output` in Quickshell before showing a focused panel on a screen.
+
+## Actual local bindings and rules
+The active file currently declares outputs `DP-1` and `DP-2`, named workspaces
+`main` and `chats`, and startup argv for `awww-daemon`, Quickshell, Telegram,
+Zen, Discord, Throne, `wl-clip-persist`, and both text/image `cliphist` watchers.
+Its application rules target `org.telegram.desktop`, `zen-beta`, and `discord`.
+There is a global `window-rule` for rounded/clip geometry. There is **no**
+`layer-rule` in `niri/config.kdl` today; add one only after checking the actual
+Quickshell namespace and installed Niri syntax.
+
+```kdl
+// New normal-window rule: matching fields and effects share one block.
+window-rule {
+    match app-id="example.app"
+    open-on-workspace "main"
+    default-column-width { proportion 0.5; }
+}
+
+// A layer-shell rule is separate; this is a version-dependent example.
+layer-rule {
+    match namespace="quickshell"
+    block-out-from "screen-capture"
+}
+```
+
+`Mod+V` is the one intentional shell pipeline in the current configuration:
+`cliphist list | fuzzel --dmenu | cliphist decode | wl-copy`. New bindings should use
+plain `spawn` argv arrays unless an equivalent trusted composition is impossible.
+
+## Wayland clipboard recipes
+
+```sh
+printf '%s' 'text' | wl-copy
+wl-paste --no-newline
+printf '%s' 'primary text' | wl-copy --primary
+wl-paste --primary --no-newline
+wl-paste --type text --watch cliphist store
+wl-paste --type image --watch cliphist store
+```
+
+The normal clipboard and primary selection are different buffers. `ContextBroker`
+reads the former with `wl-paste --no-newline` and the latter with
+`wl-paste --primary --no-newline`, only for requests that need a selection.
 ## Validation workflow
 ```sh
-niri validate --config /home/kimo/meppo/niri/config.kdl
+niri validate -c /home/kimo/meppo/niri/config.kdl
 niri validate
 ```
 Run the first form for a staged project edit. A successful parser check does not

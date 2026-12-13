@@ -3,6 +3,7 @@
 
 import atexit
 import json
+import logging
 import os
 from pathlib import Path
 import signal
@@ -117,6 +118,14 @@ class ReplicaRuntime:
         if event == "result":
             if data.get("intent") == "tts":
                 self.set_tts_enabled(bool(data.get("enabled")), data.get("text"))
+            elif data.get("intent") == "loopback_mic":
+                enabled = bool(data.get("enabled"))
+                ok = self.tts.set_loopback_enabled(enabled)
+                text = data.get("text") if ok else "Не удалось переключить виртуальный микрофон."
+                self.publish("result", text=text, intent="reply")
+                if self.tts_enabled and isinstance(text, str):
+                    self.tts.speak(text)
+                return
             elif data.get("intent") == "observer_status":
                 text = self.observer.status_report()
                 self.publish("result", text=text, intent="reply", observer="status")
@@ -199,19 +208,22 @@ class ReplicaRuntime:
     def handle_command(self, command: dict) -> None:
         request_id = command.get("id")
         cmd = command.get("cmd")
-        if cmd in {"start", "cancel"}:
+        if cmd == "cancel":
             self.tts.stop_speaking()
         if not isinstance(request_id, str) or not request_id:
             self.report_error(None, "Command requires a non-empty string id")
             return
         if cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
-            "status", "quiet_on", "quiet_off", "ping",
+            "status", "quiet_on", "quiet_off", "ping", "text_input",
         }:
             self.report_error(request_id, "Unknown command", cmd=cmd)
             return
 
         if cmd == "start":
+            if self.state == "speaking":
+                self.tts.stop_speaking()
+                self.state = "idle"
             self.start_recording(request_id)
         elif cmd == "stop":
             voice_worker.stop_current_recording()
@@ -249,6 +261,25 @@ class ReplicaRuntime:
             self.publish("result", request_id, intent="reply", text=text, observer="quiet_mode")
             if self.tts_enabled:
                 self.tts.speak(text)
+        elif cmd == "text_input":
+            text = str(command.get("text") or "").strip()
+            if not text:
+                self.report_error(request_id, "text_input requires non-empty text")
+                return
+            with self.command_lock:
+                if self.state != "idle":
+                    self.report_error(request_id, "Runtime is busy", current_state=self.state)
+                    return
+                self.cancel_event.clear()
+                self.active_request_id = request_id
+                self.publish("state", request_id, state="processing")
+                def _run_text(rid: str, msg: str) -> None:
+                    try:
+                        voice_worker.handle_user_text(msg)
+                    finally:
+                        if self.active_request_id == rid:
+                            self.active_request_id = None
+                threading.Thread(target=_run_text, args=(request_id, text), name="replica-text", daemon=True).start()
         else:
             self.publish("result", request_id, pong=True)
 
@@ -324,6 +355,7 @@ class ReplicaRuntime:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     runtime = ReplicaRuntime(default_socket_path())
     voice_worker.send_event = runtime.voice_event
     voice_worker.set_context_broker(runtime.context_broker)

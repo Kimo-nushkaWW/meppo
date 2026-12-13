@@ -1,0 +1,296 @@
+"""Validation, staging, and installation of architect changes."""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+
+from capability_broker import run_installed_plugins as _run_installed_plugins
+try:
+    from .architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
+except ImportError:
+    from architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
+
+
+BACKUPS_DIR = os.path.join(STATE_DIR, "backups")
+EVOLUTION_LOG_FILE = os.path.join(STATE_DIR, "evolution_log.json")
+PLUGINS_DIR = os.path.join(STATE_DIR, "plugins")
+CUSTOM_MODULES_FILE = os.path.join(STATE_DIR, "custom_modules.json")
+
+
+def _engine_module():
+    package = __package__
+    return sys.modules.get(f"{package}.architect_engine" if package else "architect_engine")
+
+
+def _cfg(name: str, default):
+    engine = _engine_module()
+    value = getattr(engine, name, default) if engine is not None else default
+    return default if value is globals().get(name) else value
+
+
+def _diff_preview(rel_path: str, old_text: str, new_text: str) -> str:
+    diff = difflib.unified_diff(old_text.splitlines(), new_text.splitlines(), fromfile=f"a/{rel_path}", tofile=f"b/{rel_path}", n=0, lineterm="")
+    changed = [line for line in diff if (line.startswith("-") and not line.startswith("---")) or (line.startswith("+") and not line.startswith("+++"))]
+    return ("\n".join(changed) or "(без изменений)")[:350]
+
+
+def _first_nonempty(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+def _format_python_syntax_error(source_code: str, error: SyntaxError) -> str:
+    line_no = error.lineno or 1
+    lines = source_code.splitlines()
+    lo = max(0, line_no - 3)
+    hi = min(len(lines), line_no + 5)
+    snippet = "\n".join(f"{index + 1}: {lines[index]}" for index in range(lo, hi))
+    return f"Ошибка синтаксиса Python на строке {line_no}: {error.msg}\nФрагмент с ошибкой:\n{snippet}"
+
+
+def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str = "",
+                              start_line: int | None = None, end_line: int | None = None,
+                              insert_after_line: int | None = None,
+                              create_file: bool = False) -> tuple[bool, str, str, str]:
+    if "..." in old_text or "existing code" in old_text:
+        return False, "Запрещено использовать заглушки '...' в old_text! Укажи реальную строку или ключевое слово (например 'Mod+D').", "", ""
+    destructive = "Запрещено удалять существующие импорты и писать заглушки; вставь новый код рядом с опорной строкой"
+    if any(marker in new_text for marker in ("# Ваш код", "# TODO", "# Здесь", "pass  #")):
+        return False, destructive, "", ""
+    if os.path.basename(rel_path) in {"architect_engine.py", "architect_staging.py"} and any(
+        name in old_text for name in ("def validate_and_stage_config", "def apply_staged_config")
+    ):
+        return False, "Запрещено изменять функции ядра безопасности (валидатор и бэкапы)!", "", ""
+    repo_root = os.path.abspath(_cfg("REPO_DIR", REPO_DIR))
+    if any(p in new_text.lower() for p in ("continues as previously", "rest of the code", "existing code", "остальной код")):
+        return False, "Нельзя оставлять комментарии-заглушки вместо реального кода! Пиши полный рабочий код.", "", ""
+    if os.path.basename(rel_path) in {"voice_worker.py", "runtime_server.py"} and any(cli in new_text for cli in ("pactl", "wpctl", "nmcli", "bluetoothctl", "pw-cat", "pw-cli", "pw-loopback")):
+        return False, f"Архитектурная ошибка: не размещай вызовы системных утилит (pactl/nmcli/bluetoothctl/pw-cli/pw-loopback и др.) в маршрутизаторе {rel_path}. Найди профильный модуль в README.md (например tts_engine.py для аудио) и реализуй логику там!", "", ""
+    if create_file:
+        candidate = os.path.abspath(os.path.join(repo_root, rel_path))
+        if not isinstance(rel_path, str) or os.path.isabs(rel_path) or os.path.commonpath([repo_root, candidate]) != repo_root:
+            return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
+        if os.path.exists(candidate):
+            return False, f"Файл '{rel_path}' уже существует; create_file допускается только для нового файла.", "", ""
+        if os.path.splitext(candidate)[1] not in {".py", ".qml", ".nix", ".kdl", ".md", ".txt", ".json"}:
+            return False, f"Файл '{rel_path}' не является поддерживаемым текстовым файлом.", "", ""
+        try:
+            if candidate.endswith(".py"):
+                ast.parse(new_text)
+        except SyntaxError as error:
+            return False, _format_python_syntax_error(new_text, error), "", ""
+        if candidate.endswith(".qml") and new_text.count("{") != new_text.count("}"):
+            return False, "Ошибка синтаксиса QML: нарушена парность скобок.", "", ""
+        return True, candidate, new_text, ""
+    full_path = _resolve_repo_file(rel_path)
+    if not full_path:
+        return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
+    if _is_binary_file(full_path):
+        return False, f"Файл '{rel_path}' бинарный и не может быть отредактирован как текст.", "", ""
+    with open(full_path, "r", encoding="utf-8", errors="replace") as source:
+        content = source.read()
+    source_hash, replaced = _file_sha256(full_path), old_text
+    lines = content.splitlines(keepends=True)
+    line_mode = start_line is not None or end_line is not None
+    if insert_after_line is not None and line_mode:
+        return False, "Укажи либо insert_after_line, либо start_line/end_line, но не оба режима сразу.", "", ""
+    if insert_after_line is not None:
+        if isinstance(insert_after_line, bool) or not isinstance(insert_after_line, int) or not 0 <= insert_after_line <= len(lines):
+            return False, f"Некорректная строка вставки {insert_after_line} в {rel_path}; допустимо 0..{len(lines)}.", "", ""
+        if insert_after_line and lines[insert_after_line - 1].rstrip("\r\n").rstrip().endswith(":") and re.match(r"^(elif\s|else\s*:|except(?:\s|:)|finally\s*:)", _first_nonempty(new_text)):
+            return False, f"Строка {insert_after_line} — заголовок блока с ':'. Нельзя вставлять ветку elif/else сразу после заголовка; вставь код после последней строки предыдущей ветки или используй start_line..end_line", "", ""
+        reference = next((line for line in reversed(lines[:insert_after_line]) if line.strip()), "")
+        indent = reference[:len(reference) - len(reference.lstrip())]
+        if reference.rstrip("\r\n").rstrip().endswith(":"):
+            indent += "    "
+        elif reference.lstrip().startswith((")", "]", "}")):
+            next_ref = next((line for line in lines[insert_after_line:] if line.strip()), "")
+            if next_ref and len(next_ref) - len(next_ref.lstrip()) < len(indent):
+                indent = next_ref[:len(next_ref) - len(next_ref.lstrip())]
+        insertion = textwrap.indent(textwrap.dedent(new_text).strip("\n"), indent)
+        if insertion and not insertion.endswith(("\n", "\r")):
+            insertion += "\n"
+        if insert_after_line and lines[insert_after_line - 1] and not lines[insert_after_line - 1].endswith(("\n", "\r")):
+            lines[insert_after_line - 1] += "\n"
+        lines[insert_after_line:insert_after_line] = [insertion]
+        updated = "".join(lines)
+    elif line_mode:
+        if isinstance(start_line, bool) or isinstance(end_line, bool) or not isinstance(start_line, int) or not isinstance(end_line, int) or not 1 <= start_line <= end_line <= len(lines):
+            return False, f"Некорректный диапазон строк {start_line}..{end_line} в {rel_path}; допустимо 1..{len(lines)}.", "", ""
+        replaced = "".join(lines[start_line - 1:end_line])
+        source_line = replaced.rstrip("\r\n")
+        if start_line == end_line and any(marker in source_line for marker in ("def ", "class ", "if ", "elif ", "self.")) and len(new_text.splitlines()) > 1 and source_line not in new_text.splitlines():
+            return False, f"Строка {start_line} будет удалена! Для вставки нового кода после неё используй insert_after_line: {start_line}", "", ""
+        reference = next((line for line in lines[start_line - 1:end_line] if line.strip()), next((line for line in lines[end_line:end_line + 5] if line.strip()), ""))
+        base_indent = reference[:len(reference) - len(reference.lstrip(" "))]
+        nonempty_lines = [line for line in new_text.splitlines() if line.strip()]
+        min_indent = min((len(line) - len(line.lstrip(" ")) for line in nonempty_lines), default=0)
+        replacement = new_text.strip("\n")
+        if replacement and min_indent != len(base_indent):
+            replacement = textwrap.indent(textwrap.dedent(replacement), base_indent)
+        if replaced.endswith(("\n", "\r")) and replacement and not replacement.endswith(("\n", "\r")):
+            replacement += "\n"
+        lines[start_line - 1:end_line] = [replacement]
+        updated = "".join(lines)
+    elif rel_path.endswith(".md") and not old_text:
+        return True, full_path, content.rstrip() + "\n\n" + new_text.strip() + "\n", source_hash
+    elif len(old_text.strip()) < 6:
+        return False, f"Ошибка в {rel_path}: поле old_text пустое! В коде запрещено вставлять через пустой old_text. Скопируй в old_text 1–2 реальные существующие строки из прочитанного файла (например, соседний блок 'if' или начало функции), а в new_text верни эти же строки вместе с твоим новым кодом!", "", ""
+    elif old_text in content:
+        updated = content.replace(old_text, new_text, 1)
+    else:
+        normalize = lambda value: " ".join(value.strip().replace('"', "'").split())
+        old_lines = [normalize(line) for line in old_text.strip().splitlines() if line.strip() and not line.strip().startswith(("//", "#"))]
+        updated = content
+        for index in range(len(lines) - len(old_lines) + 1):
+            if old_lines and [normalize(lines[index + offset]) for offset in range(len(old_lines))] == old_lines:
+                indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+                lines[index:index + len(old_lines)] = [textwrap.indent(textwrap.dedent(new_text).strip("\n"), indent) + "\n"]
+                updated = "".join(lines)
+                break
+        else:
+            return False, f"Не найден исходный фрагмент '{' '.join(old_text.split())[:60]}' в {rel_path}. ВНИМАНИЕ: Текст пользователя мог содержать опечатку голосового ввода (STT)! Копируй old_text БУКВА В БУКВУ из прочитанного файла, а не из слов пользователя.", "", ""
+    import_pattern = r"^\s*(?:import\s+|from\s+.+\s+import\s+)"
+    if len(re.findall(import_pattern, replaced, re.MULTILINE)) > len(re.findall(import_pattern, new_text, re.MULTILINE)):
+        return False, destructive, "", ""
+    temp_path = os.path.join(os.path.dirname(full_path), "replica_test_" + os.path.basename(full_path))
+    with open(temp_path, "w", encoding="utf-8") as target:
+        target.write(updated)
+    try:
+        if full_path.endswith(".kdl"):
+            result = subprocess.run(["niri", "validate", "-c", temp_path], capture_output=True, text=True)
+            if result.returncode:
+                clean_error = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr).strip()
+                return False, f"Ошибка синтаксиса Niri:\n{clean_error}", "", ""
+        elif full_path.endswith(".nix"):
+            result = subprocess.run(["nix-instantiate", "--parse", temp_path], capture_output=True, text=True)
+            if result.returncode:
+                return False, f"Ошибка синтаксиса Nix:\n{result.stderr.strip()}", "", ""
+        elif full_path.endswith(".py"):
+            ast.parse(updated)
+        elif full_path.endswith(".qml"):
+            if updated.count("{") != updated.count("}"):
+                return False, f"Ошибка синтаксиса QML: открывающих скобок '{{' ({updated.count('{')}) != закрывающих '}}' ({updated.count('}')}). Проверь парность скобок в new_text!", "", ""
+            if shutil.which("qmllint"):
+                result = subprocess.run(["qmllint", temp_path], capture_output=True, text=True)
+                if result.returncode:
+                    error = (result.stderr or result.stdout).strip().splitlines()[0][:180]
+                    return False, f"Ошибка синтаксиса QML (qmllint): {error}", "", ""
+    except SyntaxError as error:
+        return False, _format_python_syntax_error(updated, error), "", ""
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+    return True, full_path, updated, source_hash
+
+
+def _append_evolution_log(full_path: str, backup_path: str, source_sha256: str) -> None:
+    state_dir, log_file = _cfg("STATE_DIR", STATE_DIR), _cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE)
+    os.makedirs(state_dir, exist_ok=True)
+    try:
+        with open(log_file, "r", encoding="utf-8", errors="replace") as source:
+            entries = json.load(source)
+    except (OSError, json.JSONDecodeError):
+        entries = []
+    entries = entries if isinstance(entries, list) else []
+    entries.append({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "file": full_path, "backup_path": backup_path, "source_sha256": source_sha256, "rollback_command": f"cp -- {shlex.quote(backup_path)} {shlex.quote(full_path)}"})
+    temp_path = log_file + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as target:
+        json.dump(entries[-100:], target, ensure_ascii=False, indent=2)
+    os.replace(temp_path, log_file)
+
+
+def apply_staged_config(full_path: str, updated_content: str, source_sha256: str) -> str:
+    if not os.path.exists(full_path) and source_sha256 == "":
+        os.makedirs(os.path.dirname(full_path), exist_ok=True)
+        with open(full_path, "w", encoding="utf-8") as target:
+            target.write(updated_content)
+        return f"Файл {os.path.basename(full_path)} создан."
+    if not isinstance(source_sha256, str) or _file_sha256(full_path) != source_sha256:
+        return f"Файл {os.path.basename(full_path)} изменился после проверки; применение отменено."
+    backups_dir = _cfg("BACKUPS_DIR", BACKUPS_DIR)
+    os.makedirs(backups_dir, exist_ok=True)
+    backup_path = os.path.join(backups_dir, f"{os.path.basename(full_path)}.{time.strftime('%Y%m%d_%H%M%S')}.bak")
+    shutil.copy2(full_path, backup_path)
+    with open(full_path, "w", encoding="utf-8") as target:
+        target.write(updated_content)
+    _append_evolution_log(full_path, backup_path, source_sha256)
+    return f"Файл {os.path.basename(full_path)} обновлён! Бэкап сохранён в {backup_path}"
+
+
+def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
+    safe_name = re.sub(r"[^a-zA-Z0-9_]", "", name.lower()) or "custom_plugin"
+    try:
+        ast.parse(code)
+    except SyntaxError as error:
+        return False, f"Синтаксическая ошибка в сгенерированном коде: {error}"
+    plugins_dir = _cfg("PLUGINS_DIR", PLUGINS_DIR)
+    os.makedirs(plugins_dir, exist_ok=True)
+    with open(os.path.join(plugins_dir, f"{safe_name}.py"), "w", encoding="utf-8") as target:
+        target.write(code)
+    return True, f"Плагин '{safe_name}.py' проверен и подключён!"
+
+
+def run_installed_plugins(text: str) -> dict | None:
+    return _run_installed_plugins(text, _cfg("PLUGINS_DIR", PLUGINS_DIR), timeout=2.0)
+
+
+def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code: str) -> tuple[bool, str]:
+    safe_name = re.sub(r"[^a-zA-Z0-9]", "", name) or "Widget"
+    class_name = "Custom" + safe_name[0].upper() + safe_name[1:]
+    filename = f"{class_name}.qml"
+    temp_path = f"/dev/shm/{filename}"
+    with open(temp_path, "w", encoding="utf-8") as target:
+        target.write(code)
+    try:
+        if shutil.which("qmllint"):
+            result = subprocess.run(["qmllint", temp_path], capture_output=True, text=True)
+            if result.returncode:
+                return False, f"Ошибка qmllint: {(result.stderr or result.stdout).strip().splitlines()[0][:160]}"
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+    modules_dir = os.path.join(_cfg("REPO_DIR", REPO_DIR), "replica", "modules")
+    os.makedirs(modules_dir, exist_ok=True)
+    with open(os.path.join(modules_dir, filename), "w", encoding="utf-8") as target:
+        target.write(code)
+    modules_file = _cfg("CUSTOM_MODULES_FILE", CUSTOM_MODULES_FILE)
+    os.makedirs(_cfg("STATE_DIR", STATE_DIR), exist_ok=True)
+    try:
+        with open(modules_file, "r", encoding="utf-8", errors="replace") as source:
+            modules = json.load(source)
+    except (OSError, json.JSONDecodeError):
+        modules = []
+    module_id = "custom_" + safe_name.lower()
+    modules = [module for module in modules if module.get("id") != module_id]
+    modules.append({"id": module_id, "name": title.upper()[:20], "desc": desc[:50], "type": "panel", "file": f"modules/{filename}", "w": max(280, min(700, int(w))), "h": max(240, min(650, int(h))), "enabled": True, "pinned": False})
+    with open(modules_file, "w", encoding="utf-8") as target:
+        json.dump(modules, target, ensure_ascii=False, indent=2)
+    return True, f"Виджет '{title}' проверен через qmllint и добавлен в хаб модулей!"
+
+
+def rollback_last_change() -> tuple[bool, str]:
+    log_file = _cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE)
+    try:
+        entries = json.loads(open(log_file, encoding="utf-8").read())
+    except Exception:
+        return False, "Журнал изменений пуст."
+    if not isinstance(entries, list) or not entries:
+        return False, "Нет изменений для отката."
+    last = entries.pop()
+    target, backup = last.get("file", ""), last.get("backup_path", "")
+    if not target or not backup or not os.path.isfile(backup):
+        return False, "Файл бэкапа не найден."
+    shutil.copy2(backup, target)
+    with open(log_file, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=2)
+    return True, f"Откатил последнее изменение в {os.path.basename(target)}."

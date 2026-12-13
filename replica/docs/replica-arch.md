@@ -37,6 +37,32 @@ When adding examples:
 ```
 Keep the JSON shape consistent with the code that consumes it. An LLM prompt change
 without parsing/validation support causes a user-facing failed action.
+
+### Intent contracts actually accepted
+
+The fast model can emit these schemas. `search` and `open_file` are resolved in
+`voice_worker.py`; the rest either receive special runtime handling or pass through
+the broker. `escalate` is deliberately not an OS action.
+
+```text
+volume(action=up|down|mute|unmute|set, value=number for set)
+media(action=play-pause|next|previous)
+app(target or argv)
+open_file(app=codium, query=string)
+niri(action=close-window|fullscreen-window|focus-workspace|move-window-to-workspace,
+     target=1..100 for workspace actions)
+ui(target=notifications|launcher|clock|modules)
+tts(enabled=bool, text=string)
+loopback_mic(enabled=bool, text=string)
+observer_status(text=string) | observer_quiet(enabled=bool, text=string)
+record(mode=screen|mic) | search(query=string) | reply(text=string) | escalate
+```
+
+`CapabilityBroker.execute()` permits `app`, `niri`, confirmed `run_command`,
+`macro`, `volume`, `media`, `record`, `reply`, plus no-op `none`/`ui`/`search`.
+Its macro actions are limited to at most eight items whose intents are only `app`,
+`volume`, `media`, `niri`, `record`, `ui`, or `reply`. `run_command` rejects shell
+syntax and consumes a matching confirmation SHA-256 within its TTL.
 ## Runtime dispatch
 `ReplicaRuntime.voice_event(event, **data)` receives worker events. For `result`
 events it handles special runtime concerns, then invokes:
@@ -66,6 +92,34 @@ stages edits, checks source hashes, then applies them with backups after confirm
 The architect must inspect `replica/docs/` for unfamiliar stack APIs. It uses plans
 before inspection and never assumes a third-party Python package exists in the Nix
 runtime.
+
+### Architect-only intents and exact staging rule
+
+`ARCHITECT_PROMPT` additionally permits `web_search`, `read_file`, `search_code`,
+`file_outline`, `propose_shell`, `interview`, `propose_plugin`, `propose_config`,
+`propose_qml`, `propose_skill`, and `handoff_to_14b` (or ordinary `reply`). It must
+start by returning a short `thought` and a 1–3 step `plan` before its first intent.
+
+For complex changes, make one atomic `propose_config` per file. A change uses exactly
+one of: `start_line`/`end_line` replacement, `insert_after_line`, a literal
+`old_text` replacement, or `create_file: true`. The file must have been read in the
+same session. `validate_and_stage_config()` checks containment below `~/meppo`, text
+type, format syntax (`niri validate -c`, `nix-instantiate --parse`, Python AST,
+`qmllint` when present), and source SHA-256. `apply_staged_config()` rechecks that
+hash, makes a timestamped backup, atomically records `evolution_log.json`, then
+writes. Never bypass either function or combine a multi-file change in one proposal.
+
+Key interfaces (do not invent alternate names):
+
+```python
+run_architect_session(user_text, dialog_history, stop_fast_cb, start_fast_cb, ...)
+validate_and_stage_config(rel_path, old_text="", new_text="", start_line=None,
+                          end_line=None, insert_after_line=None, create_file=False)
+apply_staged_config(full_path, updated_content, source_sha256)
+search_code(query, path="", context_lines=3, _read_in_session=None)
+file_outline(rel_path)
+web_search_docs(query)
+```
 ## Plugins
 Approved plugin files live outside the repository:
 ```text
@@ -82,6 +136,12 @@ def handle(text: str) -> dict | None:
 runs each plugin through `plugin_runner.py` in a separate isolated interpreter with a
 timeout. Plugins return an intent; they do not execute arbitrary commands themselves.
 Keep plugin code dependency-free unless that dependency is explicitly added to Nix.
+
+The runner invokes every eligible `plugins/*.py` once as
+`python -I plugin_runner.py <absolute-plugin>` with JSON `{"text": "..."}` on
+stdin, an 8 KiB request cap, a two-second timeout and a minimal environment. It only
+accepts a returned dict whose `intent` is in the macro allowlist. Plugin filenames
+starting with `_` are skipped.
 ## Voice macros
 Voice macros are stored at:
 ```text
@@ -90,6 +150,27 @@ Voice macros are stored at:
 They are for a small sequence of existing GUI app actions. A macro is not a mechanism
 for modifying Replica internals, adding loops, or hiding shell scripts. Changes to
 runtime behavior belong in the source chain described above.
+
+`skills.json` is a JSON array. Existing triggers are lowercased and replace an older
+entry with the same trigger. The required minimal shape is:
+
+```json
+[{"trigger":"открой терминал","desc":"Open Kitty",
+  "actions":[{"intent":"app","target":"kitty"}]}]
+```
+
+## Core map and methods
+
+| Module | Owner / public methods |
+| --- | --- |
+| `runtime_server.py` | Unix JSON-lines server; `ReplicaRuntime.handle_command`, `voice_event`, `publish`, `start_recording`, `serve`, `stop`. Socket defaults to `$XDG_STATE_HOME/replica/runtime.sock`; commands are `start`, `stop`, `cancel`, `llm_on`, `llm_off`, `tts_on`, `tts_off`, `status`, `quiet_on`, `quiet_off`, `ping`. |
+| `voice_worker.py` | PipeWire capture, `listen_and_transcribe`, `parse_fast_intent`, `process_with_ai`, fast model lifecycle and architect delegation. |
+| `architect_engine.py` / `architect_prompt.py` | Model session, 7B-to-14B handoff, optional Groq review, the JSON-only architect policy. |
+| `architect_staging.py` / `architect_tools.py` | Validated staging/apply/plugin-QML writes; bounded repository read/search, SearXNG search and lessons. |
+| `capability_broker.py` | Intent validation and argv-only process launch; one-shot isolated plugin dispatch. |
+| `context_broker.py` | Cached Niri focused window and on-demand normal/primary selections via `get_context_snapshot`. |
+| `tts_engine.py` | `TTSEngine.speak`, `stop_speaking`, `set_loopback_enabled`, Piper/PipeWire queue and optional Sox filter. |
+| `system_observer.py` | `SystemObserver.start`, `stop`, `collect_metrics`, `status_report`, `set_quiet_mode`; checks temperatures, RAM, disks, failed user units and changed Python/QML syntax. |
 ## Quickshell widget hub
 Built-in modules live in `replica/modules/`; `shell.qml` owns `modulesRegistry`.
 `ModuleHub.qml` enables/pins entries, and `ScreenOverlay.qml` selects a panel for the

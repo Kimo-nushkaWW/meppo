@@ -78,6 +78,7 @@ in {
   home.packages = with pkgs; [
     discord
     telegram-desktop
+    pulseaudio
     playerctl
     wireplumber
     recordApp

@@ -52,7 +52,7 @@ class ContextBroker:
                     ["niri", "msg", "-j", "event-stream"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    text=True,
+                    text=True, errors="replace",
                     bufsize=1,
                 )
                 with self._lock:
@@ -82,7 +82,7 @@ class ContextBroker:
             result = subprocess.run(
                 ["niri", "msg", "-j", "windows"],
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=1,
                 check=True,
             )
@@ -117,7 +117,7 @@ class ContextBroker:
                     command,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    text=True,
+                    text=True, errors="replace",
                 )
             except OSError:
                 continue

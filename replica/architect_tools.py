@@ -1,0 +1,354 @@
+"""Repository, web-search, and lesson helpers for the architect engine."""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import sys
+import subprocess
+import urllib.parse
+import urllib.request
+
+
+REPO_DIR = os.path.expanduser("~/meppo")
+STATE_DIR = os.path.expanduser("~/.local/state/replica")
+LESSONS_FILE = os.path.join(STATE_DIR, "lessons.json")
+BINARY_FILE_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".xz",
+    ".tar", ".7z", ".onnx", ".gguf", ".wav", ".mp3", ".mp4", ".pyc", ".so", ".bin",
+})
+
+_INSPECT_DEFAULT_BINARIES = (
+    "pactl", "wpctl", "pw-cli", "pw-loopback", "pw-cat", "pw-dump", "nmcli",
+    "bluetoothctl", "qmllint", "niri", "piper", "whisper-cli",
+)
+_INSPECT_TARGETS = {"logs", "which", "audio", "network", "windows", "test_import"}
+
+
+def _inspect_command(args: list[str]) -> str:
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"Команда {' '.join(args)} не выполнена: {error}"
+    output = (result.stdout or result.stderr or "").strip()
+    if not output:
+        output = f"Команда завершилась с кодом {result.returncode}."
+    elif result.returncode:
+        output = f"Код {result.returncode}: {output}"
+    return output
+
+
+def inspect_system(target: str = "logs", query: str = "") -> str:
+    """Run one of the fixed, read-only system diagnostics."""
+    target = str(target or "logs").strip().lower()
+    if target not in _INSPECT_TARGETS:
+        return f"Неизвестная диагностика '{target}'. Допустимы: {', '.join(sorted(_INSPECT_TARGETS))}."
+
+    if target == "logs":
+        return _inspect_command(
+            ["journalctl", "--user", "-u", "replica-runtime.service", "-n", "40", "--no-pager"]
+        )[:3500]
+    if target == "which":
+        values = [item for item in re.split(r"[\s,]+", str(query or "")) if item]
+        binaries = list(dict.fromkeys(values or _INSPECT_DEFAULT_BINARIES))
+        return "\n".join(f"{binary}: {shutil.which(binary) or 'не найден'}" for binary in binaries)[:3500]
+    if target == "audio":
+        if not shutil.which("wpctl"):
+            return "wpctl: не найден в PATH"
+        return _inspect_command(["wpctl", "status"])[:3500]
+    if target == "network":
+        outputs = []
+        if shutil.which("nmcli"):
+            outputs.append("$ nmcli\n" + _inspect_command(
+                ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"]
+            ))
+        else:
+            outputs.append("nmcli: не найден в PATH")
+        if shutil.which("bluetoothctl"):
+            outputs.append("$ bluetoothctl show\n" + _inspect_command(["bluetoothctl", "show"]))
+        else:
+            outputs.append("bluetoothctl: не найден в PATH")
+        return "\n\n".join(outputs)[:3500]
+    if target == "windows":
+        if not shutil.which("niri"):
+            return "niri: не найден в PATH"
+        return ("$ niri msg -j windows\n" + _inspect_command(["niri", "msg", "-j", "windows"]) +
+                "\n\n$ niri msg -j workspaces\n" +
+                _inspect_command(["niri", "msg", "-j", "workspaces"]))[:3500]
+
+    clean_query = str(query or "").strip()
+    if not clean_query:
+        return "Для test_import укажи путь к одному .py или .qml файлу внутри ~/meppo."
+    candidate = os.path.realpath(clean_query if os.path.isabs(clean_query) else os.path.join(REPO_DIR, clean_query))
+    repo_real = os.path.realpath(REPO_DIR)
+    if not candidate.startswith(repo_real + os.sep) or not os.path.isfile(candidate):
+        return "Путь должен указывать на существующий файл внутри ~/meppo."
+    if candidate.endswith(".qml"):
+        if not shutil.which("qmllint"):
+            return "qmllint: не найден в PATH"
+        return _inspect_command(["qmllint", candidate])[:3500]
+    if candidate.endswith(".py"):
+        return _inspect_command(["python3", "-m", "py_compile", candidate])[:3500]
+    return "test_import разрешён только для файлов .qml и .py."
+
+
+def _engine_module():
+    package = __package__
+    return sys.modules.get(f"{package}.architect_engine" if package else "architect_engine")
+
+
+def _cfg(name: str, default):
+    """Reads compatibility overrides installed on architect_engine by callers/tests."""
+    engine = _engine_module()
+    value = getattr(engine, name, default) if engine is not None else default
+    return default if value is globals().get(name) else value
+
+
+def _is_binary_file(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in _cfg("BINARY_FILE_EXTENSIONS", BINARY_FILE_EXTENSIONS)
+
+
+def _file_sha256(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for chunk in iter(lambda: source.read(65_536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _resolve_repo_file(rel_path: str) -> str | None:
+    clean = rel_path.strip().lstrip("/")
+    if not clean:
+        return None
+    full_path = os.path.realpath(os.path.join(REPO_DIR, clean))
+    repo_real = os.path.realpath(REPO_DIR)
+    if not (full_path == repo_real or full_path.startswith(repo_real + os.sep)):
+        return None
+    if os.path.isfile(full_path):
+        return full_path
+    base = os.path.basename(clean)
+    if base == clean and base:
+        matches = []
+        for root, dirs, files in os.walk(REPO_DIR):
+            dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "graphify-out"}]
+            if base in files:
+                matches.append(os.path.join(root, base))
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
+def _format_numbered_lines(lines: list[str], start_line: int, char_limit: int) -> tuple[str, int]:
+    chunk, end_line = "", start_line - 1
+    for line_number, line in enumerate(lines[start_line - 1:], start=start_line):
+        formatted = f"{line_number:4d} | {line.rstrip(chr(13) + chr(10))}\n"
+        if len(chunk) + len(formatted) > char_limit:
+            break
+        chunk, end_line = chunk + formatted, line_number
+    return chunk, end_line
+
+
+def _range_text(path: str, start_line: int, end_line: int) -> str:
+    with open(path, "r", encoding="utf-8", errors="replace") as source:
+        return "".join(source.readlines()[start_line - 1:end_line])
+
+
+def search_code(query: str, path: str = "", context_lines: int = 3,
+                _read_in_session: set[str] | None = None) -> str:
+    if not isinstance(query, str) or not query:
+        return "Поисковый запрос пуст."
+    try:
+        context_lines = max(2, min(15, int(context_lines)))
+    except (TypeError, ValueError):
+        context_lines = 3
+    try:
+        pattern = re.compile(query, re.IGNORECASE)
+    except re.error:
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+    repo_root = os.path.abspath(_cfg("REPO_DIR", REPO_DIR))
+    search_root = os.path.abspath(os.path.join(repo_root, path or "."))
+    try:
+        inside_repo = os.path.commonpath([repo_root, search_root]) == repo_root
+    except ValueError:
+        inside_repo = False
+    if not inside_repo or not os.path.isdir(search_root):
+        return f"Папка поиска '{path}' не найдена в репозитории."
+    matches = []
+    for root_dir, dirs, filenames in os.walk(search_root):
+        dirs[:] = [directory for directory in dirs if directory != ".git"]
+        for filename in filenames:
+            full_path = os.path.join(root_dir, filename)
+            if _is_binary_file(full_path):
+                continue
+            try:
+                with open(full_path, "r", encoding="utf-8", errors="replace") as source:
+                    lines = source.readlines()
+            except OSError:
+                continue
+            for line_number, line in enumerate(lines, start=1):
+                if pattern.search(line):
+                    matches.append((os.path.relpath(full_path, repo_root), line_number, line.rstrip("\r\n"), lines))
+                    if len(matches) == 20:
+                        break
+            if len(matches) == 20:
+                break
+        if len(matches) == 20:
+            break
+    if not matches:
+        return f"Совпадений по '{query}' не найдено."
+    if len(matches) <= 3 and context_lines > 3:
+        rendered, marked = [], set()
+        for rel_path, line_number, _line, lines in matches:
+            marked.add(os.path.realpath(os.path.join(repo_root, rel_path)))
+            chunk, _ = _format_numbered_lines(lines, max(1, line_number - context_lines), 10_000)
+            rendered.append(f"=== {rel_path}:{line_number} ===\n{chunk.rstrip()}")
+        if _read_in_session is not None:
+            _read_in_session.update(marked)
+        return "\n\n".join(rendered)
+    rendered = []
+    for index, (rel_path, line_number, line, lines) in enumerate(matches):
+        rendered.append(f"{rel_path}:{line_number} | {line}")
+        if index < 5:
+            for number in range(max(1, line_number - context_lines), min(len(lines), line_number + context_lines) + 1):
+                if number != line_number:
+                    rendered.append(f"  {rel_path}:{number} | {lines[number - 1].rstrip(chr(13) + chr(10))}")
+    return "\n".join(rendered)
+
+
+def file_outline(rel_path: str) -> str:
+    dir_candidate = os.path.realpath(os.path.join(REPO_DIR, rel_path.strip().lstrip("/")))
+    if os.path.isdir(dir_candidate) and dir_candidate.startswith(os.path.realpath(REPO_DIR)):
+        items = sorted(f for f in os.listdir(dir_candidate) if not f.startswith(".") and f != "__pycache__")
+        return f"Содержимое папки {rel_path}: " + ", ".join(items)
+    full_path = _resolve_repo_file(rel_path)
+    if not full_path:
+        return f"Файл '{rel_path}' не найден в репозитории."
+    if _is_binary_file(full_path):
+        return f"Файл '{rel_path}' бинарный и не может быть прочитан."
+    suffix = os.path.splitext(full_path)[1].lower()
+    patterns = {
+        ".py": re.compile(r"^\s*(?:(async)\s+)?(def|class)\s+([A-Za-z_]\w*)"),
+        ".qml": re.compile(r"^\s*(property\b|signal\b|function\b|(?:Item|Rectangle|MouseArea|Timer|Process)\b|id\s*:)", re.IGNORECASE),
+        ".kdl": re.compile(r"^(?:binds|window-rule|layer-rule|input|layout|outputs|environment)\b|^[A-Za-z_][\w.-]*\s*(?:\{|=)"),
+        ".nix": re.compile(r"^(?:systemd\.user\.services|environment|services|programs|home\.file|binds|window-rule)\b|^[A-Za-z_][\w.-]*\s*="),
+    }
+    pattern = patterns.get(suffix)
+    if pattern is None:
+        return f"Обзор для '{suffix or 'этого типа'}' не поддерживается."
+    try:
+        with open(full_path, "r", encoding="utf-8", errors="replace") as source:
+            entries = [f"{number:4d} | {clean}" for number, line in enumerate(source, start=1)
+                       if (clean := line.rstrip("\r\n").strip()) and not clean.startswith(("#", "//")) and pattern.search(line)]
+    except OSError:
+        return f"Файл '{rel_path}' не удалось прочитать."
+    return f"=== {rel_path} ===\n" + ("\n".join(entries) if entries else "Объявления не найдены.")
+
+
+def _clean_search_text(value: object) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", str(value or ""))).split())
+
+
+def _open_search_request(request: urllib.request.Request, timeout: float, use_https_proxy: bool = False):
+    if use_https_proxy and (proxy := os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")):
+        return urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy})).open(request, timeout=timeout)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
+
+
+def _format_search_results(source: str, results: list[dict[str, str]]) -> str:
+    if not results:
+        return ""
+    return "\n".join([f"Результаты поиска ({source}):"] + [f"- {item['title']}\n  {item['url']}\n  {item['snippet']}" for item in results[:5]])
+
+
+def _searx_results(payload: object) -> list[dict[str, str]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        return []
+    results = []
+    for item in payload["results"]:
+        if not isinstance(item, dict):
+            continue
+        title, url = _clean_search_text(item.get("title")), str(item.get("url") or "").strip()
+        if title and url:
+            results.append({"title": title, "url": url, "snippet": _clean_search_text(item.get("content"))})
+    return results[:5]
+
+
+def _wikipedia_results(query: str, timeout: float) -> list[dict[str, str]]:
+    language = "ru" if re.search(r"[А-Яа-яЁё]", query) else "en"
+    params = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": query, "srlimit": 3, "format": "json", "utf8": 1})
+    request = urllib.request.Request(f"https://{language}.wikipedia.org/w/api.php?{params}", headers={"User-Agent": "Replica/1.0 web search"})
+    with _cfg("_open_search_request", _open_search_request)(request, timeout, use_https_proxy=True) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    results = []
+    for item in payload.get("query", {}).get("search", []) if isinstance(payload, dict) else []:
+        if isinstance(item, dict) and (title := _clean_search_text(item.get("title"))):
+            results.append({"title": title, "url": f"https://{language}.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}", "snippet": _clean_search_text(item.get("snippet"))})
+    return results
+
+
+def _duckduckgo_lite_results(query: str, timeout: float) -> list[dict[str, str]]:
+    request = urllib.request.Request("https://lite.duckduckgo.com/lite/?" + urllib.parse.urlencode({"q": query}), headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"})
+    with _cfg("_open_search_request", _open_search_request)(request, timeout, use_https_proxy=True) as response:
+        page = response.read().decode("utf-8", errors="replace")
+    links = re.findall(r'<a\b(?=[^>]*\bclass=["\'][^"\']*result-link[^"\']*["\'])[^>]*\bhref=["\']([^"\']+)["\'][^>]*>(.*?)</a>', page, re.IGNORECASE | re.DOTALL)
+    snippets = re.findall(r'<td[^>]*class=["\'][^"\']*result-snippet[^"\']*["\'].*?>(.*?)</td>', page, re.IGNORECASE | re.DOTALL)
+    results = []
+    for index, (href, title_html) in enumerate(links[:5]):
+        redirect = urllib.parse.parse_qs(urllib.parse.urlsplit(html.unescape(href)).query).get("uddg", [""])[0]
+        title, url = _clean_search_text(title_html), urllib.parse.unquote(redirect) or html.unescape(href)
+        if title and url:
+            results.append({"title": title, "url": url, "snippet": _clean_search_text(snippets[index] if index < len(snippets) else "")})
+    return results
+
+
+def web_search_docs(query: str) -> str:
+    base_url = os.environ.get("REPLICA_SEARCH_URL", "http://127.0.0.1:8888/search")
+    url = base_url + ("&" if "?" in base_url else "?") + urllib.parse.urlencode({"q": query, "format": "json"})
+    try:
+        request = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with _cfg("_open_search_request", _open_search_request)(request, timeout=4) as response:
+            result = _format_search_results("SearXNG", _searx_results(json.loads(response.read().decode("utf-8"))))
+        if result:
+            return result
+    except Exception:
+        pass
+    results = []
+    for fetcher in (_wikipedia_results, _duckduckgo_lite_results):
+        try:
+            results.extend(fetcher(query, timeout=6))
+        except Exception:
+            continue
+    return _format_search_results("Wikipedia / DuckDuckGo Lite", results) or "По запросу ничего не найдено."
+
+
+def _read_lessons() -> list:
+    try:
+        with open(_cfg("LESSONS_FILE", LESSONS_FILE), "r", encoding="utf-8", errors="replace") as source:
+            data = json.load(source)
+        return [item for item in data if isinstance(item, str)] if isinstance(data, list) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def load_lessons(task: str = "", max_lessons: int = 6) -> list:
+    lessons = _read_lessons()
+    keywords = set(re.findall(r"[\w.-]+", task.lower()))
+    extensions = {word for word in keywords if word in {".py", ".qml", ".kdl", ".nix"}}
+    return sorted(lessons, key=lambda item: (sum(3 for extension in extensions if extension in item.lower()) + sum(1 for word in keywords if len(word) >= 4 and word in item.lower()), lessons.index(item)), reverse=True)[:max_lessons]
+
+
+def save_lesson(lesson_text: str) -> None:
+    if not isinstance(lesson_text, str):
+        return
+    clean = re.sub(r"(?:строка|line)\s+\d+", "строка", re.sub(r"\s+", " ", lesson_text).strip(), flags=re.IGNORECASE)[:500]
+    if len(clean) < 5:
+        return
+    os.makedirs(_cfg("STATE_DIR", STATE_DIR), exist_ok=True)
+    lessons = _read_lessons()
+    if clean not in lessons:
+        with open(_cfg("LESSONS_FILE", LESSONS_FILE), "w", encoding="utf-8") as target:
+            json.dump((lessons + [clean])[-25:], target, ensure_ascii=False, indent=2)

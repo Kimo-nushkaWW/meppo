@@ -55,6 +55,10 @@ FAST_SYSTEM_PROMPT = (
     '- {"intent": "open_file", "app": "codium", "query": "имя_файла"}\n'
     '- {"intent": "niri", "action": "close-window" | "fullscreen-window" | "focus-workspace" | "move-window-to-workspace", "target": "2"}\n'
     '- {"intent": "ui", "target": "notifications" | "launcher" | "clock" | "modules"}\n'
+    '- {"intent": "tts", "enabled": True | False, "text": "Голос переключен."}\n'
+    '- {"intent": "loopback_mic", "enabled": True | False, "text": "Переключаю вывод голоса."} (ТОЛЬКО если просят прямо сейчас включить/выключить вывод голоса в микрофон; если просят разработать или изменить поведение — верни escalate!)\n'
+    '- {"intent": "observer_status", "text": "Проверяю статус системы."}\n'
+    '- {"intent": "observer_quiet", "enabled": True | False, "text": "Переключаю тихий режим."}\n'
     '- {"intent": "record", "mode": "screen" | "mic"}\n'
     '- {"intent": "search", "query": "имя_файла_или_программы"}\n'
     '- {"intent": "reply", "text": "короткий ответ ТОЛЬКО на приветствие или простой разговор"}\n'
@@ -84,11 +88,11 @@ def set_cancel_event(event: threading.Event) -> None:
 
 
 def cancel_current_request() -> None:
-    global in_interview, pending_item, chat_history, is_recording
+    global pending_item, chat_history, is_recording
     cancel_event.set()
     stop_current_recording()
     pending_item = None
-    in_interview = False
+    reset_interview()
     chat_history = []
     architect_engine.cancel_active_request()
     send_event("confirmation_required", awaiting_confirmation=False)
@@ -270,40 +274,16 @@ def parse_fast_intent(text: str) -> dict | None:
     custom = check_custom_skills(text)
     if custom is not None:
         return custom
-
-    if any(phrase in t for phrase in ["выключи голос", "отключи голос"]):
-        return {"intent": "tts", "enabled": False, "text": "Голос выключен."}
-    if any(phrase in t for phrase in ["включи голос", "включи озвучку"]):
-        return {"intent": "tts", "enabled": True, "text": "Голос включен."}
-
-    if t in {"статус системы", "диагностика", "проверь систему", "системный статус"}:
-        return {"intent": "observer_status", "text": text}
-    if t in {"не беспокой", "тихий режим", "не беспокоить", "включи тихий режим"}:
-        return {"intent": "observer_quiet", "enabled": True, "text": "Включаю тихий режим."}
-    if t in {"сними тихий режим", "выключи тихий режим", "можно беспокоить"}:
-        return {"intent": "observer_quiet", "enabled": False, "text": "Тихий режим выключен."}
-
-    if t in ['громче', 'погромче', 'прибавь звук']:
-        return {'intent': 'volume', 'action': 'up', 'text': text}
-    if any(keyword in t for keyword in ['стоп ввода', 'отмена ввода', 'забей']):
-        return {'intent': 'reply', 'text': 'Отмена голосового ввода'}
-    if t in ["сброс", "сбрось диалог", "забудь", "отмена"]:
-        global in_interview, pending_item, chat_history
-        in_interview = False
+    if t in {"сброс", "сбрось диалог", "забудь", "отмена"}:
+        global pending_item, chat_history
+        reset_interview()
         pending_item = None
         chat_history = []
         return {"intent": "reply", "text": "Контекст диалога очищен."}
-    if t in ["тише", "потише", "убавь звук"]:
-        return {"intent": "volume", "action": "down", "text": text}
-    if any(w in t for w in ["выключи звук", "отключи звук", "без звука", "мут", "mute"]):
-        return {"intent": "volume", "action": "mute", "text": text}
-    if any(w in t for w in ["включи звук", "верни звук", "размуть", "unmute"]):
-        return {"intent": "volume", "action": "unmute", "text": text}
-    if t in ["пауза", "паузу", "стоп", "продолжи", "плей", "play", "pause"]:
+    if t in {"стоп ввода", "отмена ввода", "забей"}:
+        return {"intent": "reply", "text": "Отмена голосового ввода"}
+    if t in {"пауза", "паузу", "стоп", "продолжи", "плей", "play", "pause"}:
         return {"intent": "media", "action": "play-pause", "text": text}
-    if t in ["следующий", "дальше", "скип", "next"]:
-        return {"intent": "media", "action": "next", "text": text}
-
     return None
 
 def search_local_system(query: str) -> str:
@@ -359,7 +339,14 @@ def query_llm_server(port: int, sys_prompt: str, messages_list: list, timeout_se
     return ""
 
 pending_item = None  # Хранит ожидающий подтверждения skill / plugin / config / shell
-in_interview = False
+interview_turns: int = 0
+last_interview_question: str = ""
+
+
+def reset_interview() -> None:
+    global interview_turns, last_interview_question
+    interview_turns = 0
+    last_interview_question = ""
 
 
 def request_confirmation(item: dict, text: str) -> dict:
@@ -370,11 +357,16 @@ def request_confirmation(item: dict, text: str) -> dict:
     send_event("confirmation_required", awaiting_confirmation=True, action=item.get("intent", "action"))
     return {"intent": "reply", "text": text}
 
-def delegate_to_architect(text: str, request_context: str | None = None) -> dict:
-    global pending_item, chat_history, in_interview
+def delegate_to_architect(text: str, request_context: str | None = None,
+                          _continuation_task: str = "", _continuation_plan: list | None = None,
+                          _applied_steps: list | None = None, _continuation_depth: int = 0) -> dict:
+    global pending_item, chat_history, interview_turns, last_interview_question
     send_event("state", state="thinking_hard")
     parsed, new_hist = architect_engine.run_architect_session(
-        text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text), cancel_event
+        text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text), cancel_event,
+        interview_turns=interview_turns, last_interview_question=last_interview_question,
+        _continuation_task=_continuation_task, _continuation_plan=_continuation_plan,
+        _applied_steps=_applied_steps, _continuation_depth=_continuation_depth,
     )
     if cancel_event.is_set():
         return {"intent": "cancelled"}
@@ -382,9 +374,14 @@ def delegate_to_architect(text: str, request_context: str | None = None) -> dict
     intent = parsed.get("intent", "")
 
     if intent == "interview":
-        in_interview = True
-        return {"intent": "reply", "text": parsed.get("text", "Уточните детали.")}
-    in_interview = False
+        interview_turns += 1
+        last_interview_question = str(parsed.get("text", "")).strip()
+        return {
+            "intent": "reply",
+            "text": parsed.get("text", "Уточните детали."),
+            "user_text": text,
+        }
+    reset_interview()
 
     if intent == "propose_qml" and parsed.get("name") and parsed.get("code"):
         return request_confirmation(parsed, parsed.get("confirm_text", f"Создать виджет '{parsed.get('title', parsed['name'])}'? Скажи 'да'."))
@@ -440,6 +437,7 @@ def process_with_ai(text: str) -> dict:
             item = pending_item
             pending_item = None
             chat_history = []
+            reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             p_intent = item.get("intent")
 
@@ -455,8 +453,12 @@ def process_with_ai(text: str) -> dict:
                 msgs = []
                 reload_arch = False
                 restart_voice = False
+                applied_successfully = True
                 for _, full_p, staged_c, source_sha256 in item.get("_staged_list", []):
-                    msgs.append(architect_engine.apply_staged_config(full_p, staged_c, source_sha256))
+                    message = architect_engine.apply_staged_config(full_p, staged_c, source_sha256)
+                    msgs.append(message)
+                    if "применение отменено" in message:
+                        applied_successfully = False
                     if full_p.endswith("architect_engine.py"):
                         reload_arch = True
                     if full_p.endswith("voice_worker.py"):
@@ -467,6 +469,26 @@ def process_with_ai(text: str) -> dict:
                     import importlib
                     importlib.reload(architect_engine)
                     summary += " Модуль архитектора перезагружен!"
+                task = item.get("_continuation_task")
+                depth = item.get("_continuation_depth", 0)
+                if applied_successfully and task and isinstance(depth, int) and depth < 3:
+                    applied_steps = list(item.get("_applied_steps") or [])
+                    if item.get("desc"):
+                        applied_steps.append(item["desc"])
+                    plan = item.get("_continuation_plan") or []
+                    continuation_request = (
+                        f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\n"
+                        "Проверь, полностью ли задача интегрирована в код (включая вызов новых функций и обработку команд). "
+                        "Если остались следующие файлы — прочитай их через read_file и предложи следующий propose_config. "
+                        "Если вся задача полностью завершена — ответь обычным reply, что всё готово."
+                    )
+                    return delegate_to_architect(
+                        continuation_request,
+                        _continuation_task=task,
+                        _continuation_plan=plan,
+                        _applied_steps=applied_steps,
+                        _continuation_depth=depth + 1,
+                    )
                 if restart_voice:
                     stop_fast_llm()
                     send_event("result", intent="reply", text=summary + " Перезапускаю голосовой движок на лету...")
@@ -496,7 +518,7 @@ def process_with_ai(text: str) -> dict:
                 raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
                 bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
-                    f"Пользователь отклонил правку в {rej_file} (цель: {pending_item.get('desc')}, фрагмент: '{bad_old}'). Внимательнее сверяй целевой блок строк с задачей!"
+                    f"Пользователь отклонил конкретный вариант в {rej_file} (цель: '{pending_item.get('desc')}', фрагмент: '{bad_old}'). Перечитай этот участок и предложи более точное решение!"
                 )
             else:
                 architect_engine.save_lesson(
@@ -504,6 +526,7 @@ def process_with_ai(text: str) -> dict:
                 )
             pending_item = None
             chat_history = []
+            reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             return {"intent": "reply", "text": "Действие отменено, ошибка учтена в опыте."}
         else:
@@ -518,6 +541,7 @@ def process_with_ai(text: str) -> dict:
             details = json.dumps({k: v for k, v in pending_item.items() if not k.startswith("_")}, ensure_ascii=False)[:500]
             pending_item = None
             chat_history = []
+            reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             return delegate_to_architect(
                 f"Пользователь отклонил или оспорил предложенное действие ({details}) со словами: '{text}'. "
@@ -526,18 +550,7 @@ def process_with_ai(text: str) -> dict:
 
 
 
-    if in_interview:
-        return delegate_to_architect(text)
-
-    # 2. Если идёт опрос (в chat_history есть незавершённый диалог с архитектором) или запрос на разработку/правку конфига
-    dev_keywords = [
-        "запомни", "научи", "создай навык", "напиши плагин", "сделай плагин",
-        "создай виджет", "сделай виджет", "напиши виджет",
-        "поменяй конфиг", "измени конфиг", "добавь бинд",
-        "допиши себя", "измени свой код", "обнови свой код", "доработай себя",
-        "самоанализ", "подумай над улучшениями", "проанализируй себя"
-    ]
-    if any(w in t_clean for w in dev_keywords):
+    if interview_turns:
         return delegate_to_architect(text)
 
     if not llm_enabled:
@@ -590,6 +603,28 @@ def process_with_ai(text: str) -> dict:
         return parsed
     except Exception:
         return delegate_to_architect(text, locals().get("request_context", ""))
+
+
+def handle_user_text(text: str) -> None:
+    clean = " ".join(str(text or "").strip().split())
+    if not clean:
+        send_event("state", state="idle")
+        return
+    try:
+        send_event("debug", stage="whisper", text=clean)
+        if cancel_event.is_set():
+            return
+        fast = parse_fast_intent(clean)
+        if fast is not None:
+            send_event("result", **fast)
+        else:
+            ai_result = process_with_ai(clean)
+            if not cancel_event.is_set() and ai_result.get("intent") != "cancelled":
+                send_event("result", **ai_result)
+    except Exception as e:
+        send_event("error", message=str(e))
+    finally:
+        send_event("state", state="idle")
 
 
 def listen_and_transcribe():

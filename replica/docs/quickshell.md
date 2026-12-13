@@ -115,6 +115,28 @@ Process {
 ```
 JSON parsing must be protected when an external command can fail or emit no data.
 Set `running = true` only after any state needed by the callback is prepared.
+
+`NiriWatcher.qml` uses `StdioCollector` when it must receive the complete output of
+two JSON commands before parsing them. Use `SplitParser` for JSON-lines event streams
+and `StdioCollector` for finite output; do not parse a partial collector buffer.
+
+```qml
+import Quickshell
+import Quickshell.Io
+import Quickshell.Wayland
+import QtQuick
+import QtQuick.Layouts
+
+Process {
+    command: ["niri", "msg", "-j", "windows"]
+    stdout: StdioCollector {
+        onStreamFinished: {
+            try { console.log(JSON.parse(this.text).length); }
+            catch (error) { console.warn("niri JSON failed", error); }
+        }
+    }
+}
+```
 ## Files and state
 `FileView` reads and watches a file; this project uses it for widget state.
 ```qml
@@ -141,8 +163,17 @@ Generated modules use this contract:
 import QtQuick
 import QtQuick.Layouts
 ColumnLayout {
+    id: panel
     signal closeRequested()
     Keys.onEscapePressed: closeRequested()
+
+    Rectangle {
+        Layout.fillWidth: true
+        color: "#1e2230"
+        border.color: "#78689d"
+        radius: 10
+        Text { anchors.centerIn: parent; color: "#ffffff"; font.family: "Monocraft" }
+    }
 }
 ```
 The hub expects dimensions and metadata from `custom_modules.json`; a module must not
@@ -159,3 +190,28 @@ assume it owns the full screen or changes `root.mode` directly.
 2. Keep screen-specific state in `Variants`/`PanelWindow` properties.
 3. Use `FocusScope` and `WlrLayershell.keyboardFocus` together.
 4. Run `qmllint` when available and exercise the relevant IPC call.
+
+## Hub registration contract
+`validate_and_save_qml()` writes `replica/modules/Custom<Name>.qml` and appends this
+shape to `~/.local/state/replica/custom_modules.json`; `shell.qml` watches that exact
+file. Do not register in `modules.json`, which stores enabled/pinned state for the
+built-in registry.
+
+```json
+{
+  "id": "custom_cpu",
+  "name": "CPU",
+  "desc": "Short description",
+  "type": "panel",
+  "file": "modules/CustomCpu.qml",
+  "w": 360,
+  "h": 320,
+  "enabled": true,
+  "pinned": false
+}
+```
+
+The writer clamps width to 280–700 and height to 240–650. Keep the module root a
+`ColumnLayout`, expose `signal closeRequested()`, use Monocraft and the existing dark
+palette (`#11131a`, `#1e2230`, `#78689d`, `#ffffff`), and leave screen/focus/layer
+ownership to `ScreenOverlay.qml`.

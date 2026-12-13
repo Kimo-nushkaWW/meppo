@@ -35,6 +35,7 @@
       ExecStart = "${lib.getExe pkgs.python3} ${config.xdg.configHome}/quickshell/runtime_server.py";
       Restart = "always";
       RestartSec = 2;
+      EnvironmentFile = [ "-%h/.config/replica/coder_api.env" ];
       Environment = [
         "REPLICA_TTS_VOICE_EFFECT=1"
         "PATH=${lib.makeBinPath [

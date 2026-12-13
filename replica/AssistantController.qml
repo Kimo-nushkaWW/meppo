@@ -95,6 +95,11 @@ QtObject {
                         }
                         assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
                         assistant.executeIntent(result);
+                    } else if (msg.event === "interview") {
+                        const utterance = msg.user_text || msg.transcript || msg.text;
+                        if (utterance) assistant.lastUserUtterance = String(utterance).trim();
+                        assistant.lastText = msg.text || "";
+                        assistant.appendHistory("interview", msg.text || "Уточнение");
                     }
                     assistant.flushPendingCommands();
                 } catch (e) {}
