@@ -41,6 +41,40 @@ PanelWindow {
     signal toggleVoiceRequested()
     signal stopRecordingRequested()
 
+    function overlayInputRect(index) {
+        const overlay = win.screenOverlays.slice(-10)[index];
+        if (!overlay) return { x: 0, y: 0, width: 0, height: 0 };
+
+        const inline = overlay.kind === "translate" && Array.isArray(overlay.lines) && overlay.lines.length > 0;
+        const cardWidth = inline ? (overlay.w || 240) : Math.max(280, Math.min(420, overlay.w || 360));
+        const cardHeight = inline ? (overlay.h || 64) : 180;
+        const localX = (overlay.x || 0) - win.targetScreen.x;
+        const localY = (overlay.y || 0) - win.targetScreen.y;
+        const centerX = (overlay.x || 0) + (overlay.w || 210) * 0.5;
+        const centerY = (overlay.y || 0) + (overlay.h || 64) * 0.5;
+        const onThisScreen = centerX >= win.targetScreen.x && centerX < win.targetScreen.x + win.targetScreen.width
+            && centerY >= win.targetScreen.y && centerY < win.targetScreen.y + win.targetScreen.height;
+        if (!onThisScreen) return { x: 0, y: 0, width: 0, height: 0 };
+
+        return {
+            x: inline ? localX : Math.max(12, Math.min(win.width - cardWidth - 12, localX)),
+            y: inline ? localY - 30 : Math.max(12, Math.min(win.height - cardHeight - 12, localY)),
+            width: cardWidth,
+            height: cardHeight + (inline ? 30 : 0)
+        };
+    }
+
+    readonly property var overlayMask0: overlayInputRect(0)
+    readonly property var overlayMask1: overlayInputRect(1)
+    readonly property var overlayMask2: overlayInputRect(2)
+    readonly property var overlayMask3: overlayInputRect(3)
+    readonly property var overlayMask4: overlayInputRect(4)
+    readonly property var overlayMask5: overlayInputRect(5)
+    readonly property var overlayMask6: overlayInputRect(6)
+    readonly property var overlayMask7: overlayInputRect(7)
+    readonly property var overlayMask8: overlayInputRect(8)
+    readonly property var overlayMask9: overlayInputRect(9)
+
     screen: targetScreen
 
     readonly property bool isTargetScreen: win.isExpanded
@@ -91,7 +125,21 @@ PanelWindow {
 
     mask: (win.isTargetScreen && (win.isExpanded || win.historyVisible || orbitalTray.menuOpen))
         ? null
-        : (win.isTargetScreen ? activeScreenIdleMask : emptyMask)
+        : (win.isTargetScreen ? activeScreenIdleMask : secondaryOverlayMask)
+
+    Region {
+        id: secondaryOverlayMask
+        Region { x: win.overlayMask0.x; y: win.overlayMask0.y; width: win.overlayMask0.width; height: win.overlayMask0.height }
+        Region { x: win.overlayMask1.x; y: win.overlayMask1.y; width: win.overlayMask1.width; height: win.overlayMask1.height }
+        Region { x: win.overlayMask2.x; y: win.overlayMask2.y; width: win.overlayMask2.width; height: win.overlayMask2.height }
+        Region { x: win.overlayMask3.x; y: win.overlayMask3.y; width: win.overlayMask3.width; height: win.overlayMask3.height }
+        Region { x: win.overlayMask4.x; y: win.overlayMask4.y; width: win.overlayMask4.width; height: win.overlayMask4.height }
+        Region { x: win.overlayMask5.x; y: win.overlayMask5.y; width: win.overlayMask5.width; height: win.overlayMask5.height }
+        Region { x: win.overlayMask6.x; y: win.overlayMask6.y; width: win.overlayMask6.width; height: win.overlayMask6.height }
+        Region { x: win.overlayMask7.x; y: win.overlayMask7.y; width: win.overlayMask7.width; height: win.overlayMask7.height }
+        Region { x: win.overlayMask8.x; y: win.overlayMask8.y; width: win.overlayMask8.width; height: win.overlayMask8.height }
+        Region { x: win.overlayMask9.x; y: win.overlayMask9.y; width: win.overlayMask9.width; height: win.overlayMask9.height }
+    }
 
     Region {
         id: emptyMask
@@ -99,18 +147,27 @@ PanelWindow {
 
     Region {
         id: activeScreenIdleMask
-        regions: [
-            Region {
-                // Компактный круг/квадрат вокруг аватара и иконок на орбите без лишних углов
-                x: replicaBody.x - 24
-                y: replicaBody.y - 24
-                width: replicaBody.width + 48
-                height: replicaBody.height + 48
-            },
-            Region {
-                item: toastBubble
-            }
-        ]
+        // Компактный круг/квадрат вокруг аватара и иконок на орбите без лишних углов
+        Region {
+            x: replicaBody.x - 24
+            y: replicaBody.y - 24
+            width: replicaBody.width + 48
+            height: replicaBody.height + 48
+        }
+        Region { item: toastBubble }
+
+        // Карточки оверлея остаются единственными дополнительными областями,
+        // принимающими ввод: незанятая часть прозрачного PanelWindow сквозная.
+        Region { x: win.overlayMask0.x; y: win.overlayMask0.y; width: win.overlayMask0.width; height: win.overlayMask0.height }
+        Region { x: win.overlayMask1.x; y: win.overlayMask1.y; width: win.overlayMask1.width; height: win.overlayMask1.height }
+        Region { x: win.overlayMask2.x; y: win.overlayMask2.y; width: win.overlayMask2.width; height: win.overlayMask2.height }
+        Region { x: win.overlayMask3.x; y: win.overlayMask3.y; width: win.overlayMask3.width; height: win.overlayMask3.height }
+        Region { x: win.overlayMask4.x; y: win.overlayMask4.y; width: win.overlayMask4.width; height: win.overlayMask4.height }
+        Region { x: win.overlayMask5.x; y: win.overlayMask5.y; width: win.overlayMask5.width; height: win.overlayMask5.height }
+        Region { x: win.overlayMask6.x; y: win.overlayMask6.y; width: win.overlayMask6.width; height: win.overlayMask6.height }
+        Region { x: win.overlayMask7.x; y: win.overlayMask7.y; width: win.overlayMask7.width; height: win.overlayMask7.height }
+        Region { x: win.overlayMask8.x; y: win.overlayMask8.y; width: win.overlayMask8.width; height: win.overlayMask8.height }
+        Region { x: win.overlayMask9.x; y: win.overlayMask9.y; width: win.overlayMask9.width; height: win.overlayMask9.height }
     }
 
 
@@ -746,7 +803,7 @@ PanelWindow {
 
     // Слой экранного наложения (inline-перевод поверх строк как в Google Translate + AI Explain / OCR)
     Repeater {
-        model: win.screenOverlays
+        model: win.screenOverlays.slice(-10)
         delegate: Item {
             id: ovCard
             required property var modelData
@@ -758,6 +815,8 @@ PanelWindow {
             readonly property string badgeText: modelData.kind === "explain" ? "AI EXPLAIN" : (modelData.kind === "ocr" ? "OCR COPY" : "INLINE")
             readonly property real localX: (modelData.x || 0) - win.targetScreen.x
             readonly property real localY: (modelData.y || 0) - win.targetScreen.y
+            readonly property real cardWidth: isInline ? (modelData.w || 240) : Math.max(280, Math.min(420, modelData.w || 360))
+            readonly property real cardHeight: isInline ? (modelData.h || 64) : 180
             readonly property bool onThisScreen:
                 (modelData.x + (modelData.w || 210) * 0.5) >= win.targetScreen.x &&
                 (modelData.x + (modelData.w || 210) * 0.5) < (win.targetScreen.x + win.targetScreen.width) &&
@@ -767,8 +826,8 @@ PanelWindow {
             visible: onThisScreen
             x: isInline ? localX : Math.max(12, Math.min(win.width - width - 12, localX))
             y: isInline ? localY : Math.max(12, Math.min(win.height - height - 12, localY))
-            width: isInline ? (modelData.w || 240) : Math.max(250, Math.min(420, Math.max(260, ovText.implicitWidth + 28)))
-            height: isInline ? (modelData.h || 64) : (ovCol.implicitHeight + 22)
+            width: cardWidth
+            height: cardHeight
             z: 980
 
             Timer {
@@ -905,6 +964,8 @@ PanelWindow {
                         font.pixelSize: 12
                         lineHeight: 1.25
                         wrapMode: Text.Wrap
+                        maximumLineCount: 7
+                        elide: Text.ElideRight
                     }
                 }
             }

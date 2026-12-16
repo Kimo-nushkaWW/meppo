@@ -17,12 +17,37 @@
     grim
     tesseract
     translate-shell
+    wl-clipboard
   ];
 
   #NIRI
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
+      overlayBinPath = lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.python3
+        pkgs.grim
+        pkgs.slurp
+        pkgs.tesseract
+        pkgs.translate-shell
+        pkgs.wl-clipboard
+        pkgs.niri
+        pkgs.socat
+        pkgs.pipewire
+        pkgs.wireplumber
+        pkgs.libnotify
+        pkgs.networkmanager
+        pkgs.bluez
+        pkgs.brightnessctl
+      ];
+      quickshellStartup = ''
+        spawn-at-startup "${lib.getExe' pkgs.coreutils "env"}" "HOME=${config.home.homeDirectory}" "REPLICA_STATE_DIR=${config.home.homeDirectory}/.local/state/replica" "REPLICA_BIN_PATH=${overlayBinPath}" "PATH=${overlayBinPath}" "${lib.getExe pkgs.quickshell}"
+      '';
+      configuredBase = builtins.replaceStrings
+        [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ]
+        [ quickshellStartup ''spawn "${lib.getExe pkgs.quickshell}"'' ]
+        base;
       laptopInput = ''
         input {
             touchpad {
@@ -44,7 +69,7 @@
       withLaptop = builtins.replaceStrings
         [ "input {" "binds {" ]
         [ laptopInput laptopBinds ]
-        base
+        configuredBase
         + ''
 
           output "eDP-1" {
@@ -53,7 +78,7 @@
           }
         '';
     in
-      if hostName == "ninkear" then withLaptop else base;
+      if hostName == "ninkear" then withLaptop else configuredBase;
 
   home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then

@@ -150,10 +150,12 @@ ShellRoot {
     }
 
     property var screenOverlays: []
+    readonly property string screenOverlayHelper: Quickshell.shellPath("screen_overlay_helper.py")
+    readonly property string replicaStateDir: Quickshell.env("REPLICA_STATE_DIR") || "/home/kimo/.local/state/replica"
 
     FileView {
         id: screenOverlaysFile
-        path: "/home/kimo" + "/.local/state/replica/screen_overlays.json"
+        path: root.replicaStateDir + "/screen_overlays.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -180,26 +182,26 @@ ShellRoot {
 
     function runScreenOverlay(ovMode) {
         screenOverlayProc.running = false;
-        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", ovMode];
+        screenOverlayProc.command = ["python3", root.screenOverlayHelper, ovMode];
         screenOverlayProc.running = true;
     }
 
     function clearScreenOverlays() {
         root.screenOverlays = [];
-        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "clear"];
+        screenOverlayProc.command = ["python3", root.screenOverlayHelper, "clear"];
         screenOverlayProc.running = false;
         screenOverlayProc.running = true;
     }
 
     function removeScreenOverlay(ovId) {
         root.screenOverlays = root.screenOverlays.filter(i => i.id !== ovId);
-        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "remove", ovId];
+        screenOverlayProc.command = ["python3", root.screenOverlayHelper, "remove", ovId];
         screenOverlayProc.running = false;
         screenOverlayProc.running = true;
     }
 
     function copyScreenOverlay(txt) {
-        overlayClipProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "copy", txt];
+        overlayClipProc.command = ["python3", root.screenOverlayHelper, "copy", txt];
         overlayClipProc.running = false;
         overlayClipProc.running = true;
     }

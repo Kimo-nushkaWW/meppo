@@ -1,9 +1,20 @@
-import json, os, shutil, subprocess, sys, tempfile, urllib.request
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
-os.environ["PATH"] = "/run/current-system/sw/bin:/etc/profiles/per-user/kimo/bin:" + os.environ.get("PATH", "")
-STATE_FILE = os.path.expanduser("~/.local/state/replica/screen_overlays.json")
+# The helper is launched by a background Wayland process.  Its executable
+# search path is supplied by Home Manager, rather than inherited implicitly
+# from a shell or from Niri.
+_bin_path = os.environ.get("REPLICA_BIN_PATH", "")
+os.environ["PATH"] = _bin_path
+STATE_DIR = os.environ.get("REPLICA_STATE_DIR", "")
+STATE_FILE = os.path.join(STATE_DIR, "screen_overlays.json") if STATE_DIR else ""
+
+
+def executable(name):
+    return shutil.which(name) if _bin_path else None
 
 def load_items():
+    if not STATE_FILE:
+        return []
     try:
         data = json.load(open(STATE_FILE, encoding="utf-8"))
         return data if isinstance(data, list) else []
@@ -11,14 +22,17 @@ def load_items():
         return []
 
 def save_items(items):
+    if not STATE_FILE:
+        return
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=2)
         f.flush()
 
 def copy_clip(text):
-    if text and shutil.which("wl-copy"):
-        subprocess.run(["wl-copy"], input=text, text=True)
+    command = executable("wl-copy")
+    if text and command:
+        subprocess.run([command], input=text, text=True)
 
 def sample_bg_color(ppm_path, x, y, w, h):
     try:
@@ -55,9 +69,10 @@ def sample_bg_color(ppm_path, x, y, w, h):
         return "#181a20", "#f1f5f9"
 
 def ocr_lines_with_boxes(png_path, ppm_path, scale=2):
-    if not shutil.which("tesseract"):
+    command = executable("tesseract")
+    if not command:
         return []
-    r = subprocess.run(["tesseract", png_path, "stdout", "-l", "eng+rus", "--psm", "3", "tsv"], capture_output=True, text=True)
+    r = subprocess.run([command, png_path, "stdout", "-l", "eng+rus", "--psm", "3", "tsv"], capture_output=True, text=True)
     groups = {}
     order = []
     for row in r.stdout.splitlines()[1:]:
@@ -114,7 +129,7 @@ def ask_local_llm(sys_msg, prompt):
 def translate_lines_batch(lines):
     if not lines:
         return []
-    numbered = "\n".join(f"[{i}] {ln[\"text\"]}" for i, ln in enumerate(lines))
+    numbered = "\n".join(f'[{i}] {ln["text"]}' for i, ln in enumerate(lines))
     sys_msg = (
         "Ты inline-переводчик текста на изображении. Переведи каждую пронумерованную строку на естественный русский язык. "
         "Строго сохраняй формат [номер] перевод на каждой строке. Не объединяй и не пропускай строки. Никаких пояснений."
@@ -131,9 +146,10 @@ def translate_lines_batch(lines):
     res = []
     for i, ln in enumerate(lines):
         tr = mapped.get(i, "")
-        if not tr and shutil.which("trans"):
+        trans = executable("trans")
+        if not tr and trans:
             try:
-                r = subprocess.run(["trans", "-brief", ":ru", ln["text"]], capture_output=True, text=True, timeout=6)
+                r = subprocess.run([trans, "-brief", ":ru", ln["text"]], capture_output=True, text=True, timeout=6)
                 tr = r.stdout.strip()
             except Exception:
                 tr = ""
@@ -149,10 +165,84 @@ def explain_text(text):
     llm = ask_local_llm("Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-4 предложения).", text)
     return llm if llm else text
 
+
+def read_primary_selection():
+    command = executable("wl-paste")
+    if not command:
+        return ""
+    try:
+        result = subprocess.run(
+            [command, "--primary", "--no-newline"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def focused_output():
+    command = executable("niri")
+    if not command:
+        return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
+    try:
+        result = subprocess.run(
+            [command, "msg", "-j", "focused-output"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        data = json.loads(result.stdout)
+        logical = data.get("logical", data)
+        return {
+            "name": str(data.get("name", "")),
+            "x": int(logical.get("x", 0)),
+            "y": int(logical.get("y", 0)),
+            "width": int(logical.get("width", 1920)),
+            "height": int(logical.get("height", 1080)),
+        }
+    except Exception:
+        return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
+
+
+def selection_overlay(mode, text):
+    output = focused_output()
+    if mode == "translate":
+        translated = ask_local_llm(
+            "Переведи текст на естественный русский язык. Верни только перевод.", text
+        )
+        body = translated or text
+    elif mode == "explain":
+        body = explain_text(text)
+    else:
+        body = text
+        copy_clip(text)
+    return {
+        "id": f"ov_{os.getpid()}_{int(time.time() * 1000)}",
+        "x": output["x"] + 24,
+        "y": output["y"] + 96,
+        "w": min(720, max(280, output["width"] - 48)),
+        "h": 96,
+        "screen": output["name"],
+        "source": text,
+        "text": body,
+        "lines": [],
+        "kind": mode,
+    }
+
 def capture(mode="translate"):
-    if not shutil.which("slurp") or not shutil.which("grim"):
+    selection = read_primary_selection()
+    if selection:
+        items = (load_items() + [selection_overlay(mode, selection)])[-10:]
+        save_items(items)
         return
-    sel = subprocess.run(["slurp", "-f", "%x %y %w %h"], capture_output=True, text=True)
+
+    slurp = executable("slurp")
+    grim = executable("grim")
+    if not slurp or not grim:
+        return
+    sel = subprocess.run([slurp, "-f", "%x %y %w %h"], capture_output=True, text=True)
     if sel.returncode != 0 or not sel.stdout.strip():
         return
     parts = sel.stdout.strip().split()
@@ -165,8 +255,8 @@ def capture(mode="translate"):
     fd2, tmp_ppm = tempfile.mkstemp(suffix=".ppm")
     os.close(fd1); os.close(fd2)
     try:
-        subprocess.run(["grim", "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
-        subprocess.run(["grim", "-t", "ppm", "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_ppm], check=True)
+        subprocess.run([grim, "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
+        subprocess.run([grim, "-t", "ppm", "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_ppm], check=True)
         lines = ocr_lines_with_boxes(tmp_png, tmp_ppm, scale=2)
         raw_text = "\n".join(ln["text"] for ln in lines)
         if mode == "translate":
@@ -195,7 +285,7 @@ def capture(mode="translate"):
             "lines": tr_lines,
             "kind": mode
         })
-        save_items(items)
+        save_items(items[-10:])
     finally:
         for f in (tmp_png, tmp_ppm):
             if os.path.exists(f):
