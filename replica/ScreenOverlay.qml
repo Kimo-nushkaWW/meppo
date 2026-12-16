@@ -66,7 +66,7 @@ PanelWindow {
 
     readonly property real contentMinHeight: (win.mode !== "modules" && dynamicModuleLoader.item && dynamicModuleLoader.item.implicitHeight > 0)
         ? (dynamicModuleLoader.item.implicitHeight + 62)
-        : (win.mode === "modules" ? 255 : 320)
+        : (win.mode === "modules" ? (moduleHubItem.hasBattery ? Math.max(335, moduleHubItem.implicitHeight + 62) : 255) : 320)
     readonly property real minWinWidth: 340
     readonly property real minWinHeight: Math.max(255, Math.min(win.height - 32, contentMinHeight))
 

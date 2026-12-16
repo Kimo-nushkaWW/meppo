@@ -17,15 +17,33 @@ def get_battery():
         st = "Unknown"
     return True, max(0, min(100, cap)), st
 
+def find_backlight():
+    bls = sorted(glob.glob("/sys/class/backlight/*"))
+    if not bls:
+        return None
+    for b in bls:
+        if "amdgpu" in os.path.basename(b) or "intel" in os.path.basename(b):
+            return b
+    return bls[0]
+
 def get_brightness():
-    if not shutil.which("brightnessctl"):
-        return 100
-    try:
-        cur = int(subprocess.check_output(["brightnessctl", "get"], text=True).strip())
-        mx = int(subprocess.check_output(["brightnessctl", "max"], text=True).strip())
-        return max(1, min(100, round(cur * 100 / max(1, mx))))
-    except Exception:
-        return 100
+    bl = find_backlight()
+    if bl:
+        try:
+            cur = int(open(os.path.join(bl, "brightness")).read().strip())
+            mx = int(open(os.path.join(bl, "max_brightness")).read().strip())
+            if mx > 0:
+                return max(1, min(100, round(cur * 100 / mx)))
+        except Exception:
+            pass
+    if shutil.which("brightnessctl"):
+        try:
+            out = subprocess.check_output(["brightnessctl", "-m"], text=True).strip().splitlines()[0]
+            pct = int(out.split(",")[3].rstrip("%"))
+            return max(1, min(100, pct))
+        except Exception:
+            pass
+    return 100
 
 def get_profile():
     if not shutil.which("powerprofilesctl"):
@@ -49,8 +67,13 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd == "set-brightness" and len(sys.argv) > 2:
         val = max(5, min(100, int(float(sys.argv[2]))))
+        bl = find_backlight()
         if shutil.which("brightnessctl"):
-            subprocess.run(["brightnessctl", "set", f"{val}%"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            args = ["brightnessctl"]
+            if bl:
+                args += ["-d", os.path.basename(bl)]
+            args += ["set", f"{val}%"]
+            subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif cmd == "set-profile" and len(sys.argv) > 2:
         prof = sys.argv[2]
         if prof in ("power-saver", "balanced", "performance") and shutil.which("powerprofilesctl"):
