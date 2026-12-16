@@ -1,3 +1,4 @@
+import re
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
 _extra_paths = [
@@ -99,7 +100,7 @@ def ocr_lines_with_boxes(png_path, ppm_path, scale=3, langs="eng"):
     lines = []
     for k in order:
         g = groups[k]
-        txt = " ".join(g["words"])
+        txt = re.sub(r"(^|\s)\|(?=\s|$)", r"I", " ".join(g["words"]))
         lx = int(g["x1"] / scale)
         ly = int(g["y1"] / scale)
         lw = max(20, int((g["x2"] - g["x1"]) / scale))

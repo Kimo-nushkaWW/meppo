@@ -845,7 +845,7 @@ PanelWindow {
                     required property var modelData
                     readonly property real maxAllowedW: Math.max(40, ovCard.width - x)
                     readonly property real basePx: Math.max(10, Math.min(24, Math.round((modelData.h || 16) * 0.85)))
-                    readonly property real fitRatio: inlineLineTxt.implicitWidth > (maxAllowedW - 8) ? Math.max(0.72, (maxAllowedW - 8) / Math.max(1, inlineLineTxt.implicitWidth)) : 1.0
+                    readonly property real fitRatio: inlineLineTxt.implicitWidth > (maxAllowedW - 8) ? Math.max(0.60, (maxAllowedW - 6) / Math.max(1, inlineLineTxt.implicitWidth)) : 1.0
                     x: Math.max(0, (modelData.x || 0) - 4)
                     y: Math.max(0, (modelData.y || 0) - 2)
                     width: Math.min(maxAllowedW, Math.max((modelData.w || 40) + 8, inlineLineTxt.implicitWidth + 8))
