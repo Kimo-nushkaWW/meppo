@@ -12,6 +12,10 @@
     kdePackages.qtdeclarative
     awww
     matugen
+    slurp
+    grim
+    tesseract
+    translate-shell
   ];
 
   #NIRI

@@ -161,6 +161,34 @@ class CapabilityBroker:
                     return False, f"Ошибка в действии #{index}: {err}"
         return True, ""
 
+    def execute_capture(self, intent: object, timeout: float = 15.0) -> tuple[bool, str]:
+        if not isinstance(intent, dict) or intent.get("intent") != "run_command":
+            return False, "Ожидался intent run_command."
+        operation = RunCommand(str(intent.get("cmd", "")), str(intent.get("command_hash", "")))
+        valid, detail = self.validate_run_command(operation.command)
+        if not valid:
+            return False, str(detail)
+        confirmed, conf_err = self._consume_confirmation(operation)
+        if not confirmed:
+            return False, conf_err
+        assert isinstance(detail, tuple)
+        try:
+            res = subprocess.run(detail, capture_output=True, text=True, timeout=timeout, check=False)
+            out = (res.stdout or "").strip()
+            err = (res.stderr or "").strip()
+            parts = [f"exit_code={res.returncode}"]
+            if out:
+                parts.append("STDOUT:" + chr(10) + out[:3500])
+            if err:
+                parts.append("STDERR:" + chr(10) + err[:1500])
+            if not out and not err:
+                parts.append("(вывод пуст)")
+            return True, chr(10).join(parts)
+        except subprocess.TimeoutExpired:
+            return False, f"Команда превысила таймаут {timeout}с."
+        except OSError as error:
+            return False, str(error)
+
     @staticmethod
     def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:
         try:

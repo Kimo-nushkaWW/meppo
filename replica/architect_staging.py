@@ -60,7 +60,8 @@ def _format_python_syntax_error(source_code: str, error: SyntaxError) -> str:
 def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str = "",
                               start_line: int | None = None, end_line: int | None = None,
                               insert_after_line: int | None = None,
-                              create_file: bool = False) -> tuple[bool, str, str, str]:
+                              create_file: bool = False,
+                              source_override: str | None = None) -> tuple[bool, str, str, str]:
     if "..." in old_text or "existing code" in old_text:
         return False, "Запрещено использовать заглушки '...' в old_text! Укажи реальную строку или ключевое слово (например 'Mod+D').", "", ""
     destructive = "Запрещено удалять существующие импорты и писать заглушки; вставь новый код рядом с опорной строкой"
@@ -96,8 +97,11 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
     if _is_binary_file(full_path):
         return False, f"Файл '{rel_path}' бинарный и не может быть отредактирован как текст.", "", ""
-    with open(full_path, "r", encoding="utf-8", errors="replace") as source:
-        content = source.read()
+    if source_override is not None:
+        content = source_override
+    else:
+        with open(full_path, "r", encoding="utf-8", errors="replace") as source:
+            content = source.read()
     source_hash, replaced = _file_sha256(full_path), old_text
     lines = content.splitlines(keepends=True)
     line_mode = start_line is not None or end_line is not None
@@ -241,7 +245,7 @@ def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
 
 
 def run_installed_plugins(text: str) -> dict | None:
-    return _run_installed_plugins(text, _cfg("PLUGINS_DIR", PLUGINS_DIR), timeout=2.0)
+    return _run_installed_plugins(text, _cfg("PLUGINS_DIR", PLUGINS_DIR), timeout=25.0)
 
 
 def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code: str) -> tuple[bool, str]:

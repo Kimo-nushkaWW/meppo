@@ -43,26 +43,26 @@ def get_whisper_prompt() -> str:
     return BASE_WHISPER_PROMPT
 
 FAST_SYSTEM_PROMPT = (
-    "Ты — быстрый маршрутизатор Реплика в NixOS + Niri. Отвечай ТОЛЬКО JSON-объектом.\n"
-    "ГЛАВНОЕ ПРАВИЛО: Если пользователь просит выполнить ЛЮБУЮ команду, которой нет в списке ниже (узнать IP, проверить систему, включить Bluetooth, создать плагин, изменить конфиг NixOS/Niri) — "
-    'НЕ ОТВЕЧАЙ САМ! Сразу верни: {"intent": "escalate"}\n'
-    '- На любой вопрос о погоде, новостях, ценах, курсах, фактах из интернета или поиске информации в сети сразу верни: {"intent": "escalate"}. Не отвечай наугад.\n'
-    '- Если пользователь жалуется на работу Реплики, просит новую фичу или спрашивает то, чего нет в списке — сразу верни: {"intent": "escalate"}\n'
-    "Твой ограниченный список базовых команд:\n"
+    "You are the fast Replica router in NixOS + Niri. Respond ONLY with a JSON object.\n"
+    "MAIN RULE: If the user asks to perform ANY command not in the list below (check IP, system check, enable Bluetooth, create plugin, change NixOS/Niri config) — "
+    'DO NOT ANSWER YOURSELF! Immediately return: {"intent": "escalate"}\n'
+    '- For any question about weather, news, prices, rates, internet facts, or web search, immediately return: {"intent": "escalate"}. Do not guess.\n'
+    '- If the user complains about Replica, asks for a new feature, or asks something not in the list — immediately return: {"intent": "escalate"}\n'
+    "Your limited list of basic commands:\n"
     '- {"intent": "volume", "action": "up" | "down" | "mute" | "unmute" | "set", "value": 50}\n'
     '- {"intent": "media", "action": "play-pause" | "next" | "previous"}\n'
     '- {"intent": "app", "target": "zen-beta" | "kitty" | "Telegram" | "discord" | "steam" | "codium" | "thunar" | "steam steam://rungameid/570"}\n'
-    '- {"intent": "open_file", "app": "codium", "query": "имя_файла"}\n'
+    '- {"intent": "open_file", "app": "codium", "query": "filename"}\n'
     '- {"intent": "niri", "action": "close-window" | "fullscreen-window" | "focus-workspace" | "move-window-to-workspace", "target": "2"}\n'
     '- {"intent": "ui", "target": "notifications" | "launcher" | "clock" | "modules"}\n'
-    '- {"intent": "tts", "enabled": True | False, "text": "Голос переключен."}\n'
-    '- {"intent": "loopback_mic", "enabled": True | False, "text": "Переключаю вывод голоса."} (ТОЛЬКО если просят прямо сейчас включить/выключить вывод голоса в микрофон; если просят разработать или изменить поведение — верни escalate!)\n'
-    '- {"intent": "observer_status", "text": "Проверяю статус системы."}\n'
-    '- {"intent": "observer_quiet", "enabled": True | False, "text": "Переключаю тихий режим."}\n'
+    '- {"intent": "tts", "enabled": True | False, "text": "Voice toggled."}\n'
+    '- {"intent": "loopback_mic", "enabled": true | false | null, "text": "Switching voice output."} (use for requests to enable/disable or switch voice output / virtual mic; for switching set "enabled": null and NEVER replace with reply; if asked to develop or change behavior — return escalate!)\n'
+    '- {"intent": "observer_status", "text": "Checking system status."}\n'
+    '- {"intent": "observer_quiet", "enabled": True | False, "text": "Toggling quiet mode."}\n'
     '- {"intent": "record", "mode": "screen" | "mic"}\n'
-    '- {"intent": "search", "query": "имя_файла_или_программы"}\n'
-    '- {"intent": "reply", "text": "короткий ответ ТОЛЬКО на приветствие или простой разговор"}\n'
-    "Твои пути: /home/kimo/.local/state/replica/skills.json, /home/kimo/.local/state/replica/modules.json, /home/kimo/meppo/replica/, /home/kimo/meppo/niri/config.kdl."
+    '- {"intent": "search", "query": "filename_or_app"}\n'
+    '- {"intent": "reply", "text": "short response ONLY for greetings or simple small talk"}\n'
+    "Paths: /home/kimo/.local/state/replica/skills.json, /home/kimo/.local/state/replica/modules.json, /home/kimo/meppo/replica/, /home/kimo/meppo/niri/config.kdl."
 )
 
 is_recording = False
@@ -284,6 +284,11 @@ def parse_fast_intent(text: str) -> dict | None:
         return {"intent": "reply", "text": "Отмена голосового ввода"}
     if t in {"пауза", "паузу", "стоп", "продолжи", "плей", "play", "pause"}:
         return {"intent": "media", "action": "play-pause", "text": text}
+    if re.fullmatch(
+        r"переключи(?:ть|в)?\s+(?:голосовой\s+вывод|вывод\s+голоса|его\s+голоса?|виртуальный\s+микрофон)",
+        t,
+    ):
+        return {"intent": "loopback_mic", "enabled": None, "text": "Переключаю виртуальный микрофон."}
     return None
 
 def search_local_system(query: str) -> str:
@@ -359,14 +364,15 @@ def request_confirmation(item: dict, text: str) -> dict:
 
 def delegate_to_architect(text: str, request_context: str | None = None,
                           _continuation_task: str = "", _continuation_plan: list | None = None,
-                          _applied_steps: list | None = None, _continuation_depth: int = 0) -> dict:
+                          _applied_steps: list | None = None, _continuation_depth: int = 0,
+                          _pre_read: set[str] | None = None, display_text: str | None = None) -> dict:
     global pending_item, chat_history, interview_turns, last_interview_question
     send_event("state", state="thinking_hard")
     parsed, new_hist = architect_engine.run_architect_session(
         text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text), cancel_event,
         interview_turns=interview_turns, last_interview_question=last_interview_question,
         _continuation_task=_continuation_task, _continuation_plan=_continuation_plan,
-        _applied_steps=_applied_steps, _continuation_depth=_continuation_depth,
+        _applied_steps=_applied_steps, _continuation_depth=_continuation_depth, _pre_read=_pre_read,
     )
     if cancel_event.is_set():
         return {"intent": "cancelled"}
@@ -379,7 +385,7 @@ def delegate_to_architect(text: str, request_context: str | None = None,
         return {
             "intent": "reply",
             "text": parsed.get("text", "Уточните детали."),
-            "user_text": text,
+            "user_text": display_text or text,
         }
     reset_interview()
 
@@ -413,8 +419,22 @@ def delegate_to_architect(text: str, request_context: str | None = None,
     if intent == "propose_shell" and parsed.get("cmd"):
         approved, detail = capability_broker.request_run_command_confirmation(parsed["cmd"])
         if not approved:
+            if _continuation_depth < 2:
+                return delegate_to_architect(
+                    _continuation_task or text,
+                    request_context=f"Системное замечание: предыдущая команда `{parsed['cmd']}` отклонена ({detail}). Реши задачу декларативно через read_file + propose_config в ~/meppo (например, modules/home/dev.nix для SSH) или одной простой командой без &&, |, ;, >.",
+                    _continuation_task=_continuation_task or text,
+                    _continuation_plan=_continuation_plan,
+                    _applied_steps=_applied_steps,
+                    _continuation_depth=_continuation_depth + 1,
+                    display_text=display_text or (_continuation_task or text),
+                )
             return {"intent": "reply", "text": detail}
         parsed["command_hash"] = detail
+        parsed["_continuation_task"] = _continuation_task or text
+        parsed["_continuation_plan"] = _continuation_plan or []
+        parsed["_applied_steps"] = _applied_steps or []
+        parsed["_continuation_depth"] = _continuation_depth
         return request_confirmation(parsed, parsed.get("confirm_text", f"Выполнить команду: {parsed['cmd']}? Скажи 'да'."))
 
     return parsed
@@ -488,6 +508,7 @@ def process_with_ai(text: str) -> dict:
                         _continuation_plan=plan,
                         _applied_steps=applied_steps,
                         _continuation_depth=depth + 1,
+                        _pre_read={os.path.realpath(os.path.expanduser("~/meppo/replica/docs/replica-arch.md"))},
                     )
                 if restart_voice:
                     stop_fast_llm()
@@ -499,7 +520,21 @@ def process_with_ai(text: str) -> dict:
 
 
             if p_intent == "propose_shell":
-                return {"intent": "run_command", "cmd": item["cmd"], "command_hash": item["command_hash"], "text": f"Выполняю: {item['cmd']}"}
+                ok, output = capability_broker.execute_capture({"intent": "run_command", "cmd": item["cmd"], "command_hash": item["command_hash"]})
+                task = item.get("_continuation_task") or f"Выполнить команду {item['cmd']}"
+                depth = item.get("_continuation_depth", 0)
+                if isinstance(depth, int) and depth < 3:
+                    return delegate_to_architect(
+                        f"""Исходная задача пользователя: {task}
+Пользователь подтвердил команду `{item['cmd']}`. Результат выполнения:
+{output}
+Проанализируй вывод и продолжи выполнение задачи (или ответь пользователю через reply, если задача завершена).""",
+                        _continuation_task=task,
+                        _continuation_plan=item.get("_continuation_plan") or [],
+                        _applied_steps=list(item.get("_applied_steps") or []) + [f"cmd: {item['cmd']}"],
+                        _continuation_depth=depth + 1,
+                    )
+                return {"intent": "reply", "text": output[:400]}
             if p_intent == "propose_qml":
                 ok, msg = architect_engine.validate_and_save_qml(
                     item["name"],
@@ -518,7 +553,7 @@ def process_with_ai(text: str) -> dict:
                 raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
                 bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
-                    f"Пользователь отклонил конкретный вариант в {rej_file} (цель: '{pending_item.get('desc')}', фрагмент: '{bad_old}'). Перечитай этот участок и предложи более точное решение!"
+                    f"Пользователь отклонил конкретный вариант в {rej_file} (цель: '{pending_item.get('desc')}', фрагмент: '{bad_old}'). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
                 )
             else:
                 architect_engine.save_lesson(
@@ -545,7 +580,8 @@ def process_with_ai(text: str) -> dict:
             send_event("confirmation_required", awaiting_confirmation=False)
             return delegate_to_architect(
                 f"Пользователь отклонил или оспорил предложенное действие ({details}) со словами: '{text}'. "
-                f"Не спорь вслепую и не проси подтвердить старый вариант без проверки: изучи карту проекта (README.md), проверь через read_file альтернативные файлы (помимо '{rejected_file}') и предложи исправленное решение или аргументированно уточни детали через 'interview'."
+                f"Не спорь вслепую и не проси подтвердить старый вариант без проверки: изучи карту проекта (README.md), проверь через read_file альтернативные файлы (помимо '{rejected_file}') и предложи исправленное решение или аргументированно уточни детали через 'interview'.",
+                display_text=text
             )
 
 
@@ -605,6 +641,15 @@ def process_with_ai(text: str) -> dict:
         return delegate_to_architect(text, locals().get("request_context", ""))
 
 
+def _remember_fast_reply(user_text: str, result: dict) -> None:
+    if result.get("text"):
+        chat_history.extend([
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": str(result["text"])},
+        ])
+        del chat_history[:-10]
+
+
 def handle_user_text(text: str) -> None:
     clean = " ".join(str(text or "").strip().split())
     if not clean:
@@ -616,6 +661,7 @@ def handle_user_text(text: str) -> None:
             return
         fast = parse_fast_intent(clean)
         if fast is not None:
+            _remember_fast_reply(clean, fast)
             send_event("result", **fast)
         else:
             ai_result = process_with_ai(clean)
@@ -717,6 +763,7 @@ def listen_and_transcribe():
             return
         fast = parse_fast_intent(recognized_text)
         if fast is not None:
+            _remember_fast_reply(recognized_text, fast)
             send_event("result", **fast)
         else:
             ai_result = process_with_ai(recognized_text)

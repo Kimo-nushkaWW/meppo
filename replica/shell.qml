@@ -80,6 +80,30 @@ ShellRoot {
         }
     ]
 
+    property var savedModuleStates: ({})
+
+    function applySavedStates(list) {
+        const saved = root.savedModuleStates;
+        if (!saved || Object.keys(saved).length === 0) return list;
+        return list.map(m => {
+            if (saved[m.id]) {
+                return Object.assign({}, m, {
+                    enabled: saved[m.id].enabled !== undefined ? saved[m.id].enabled : m.enabled,
+                    pinned: saved[m.id].pinned !== undefined ? saved[m.id].pinned : m.pinned
+                });
+            }
+            return m;
+        });
+    }
+
+    function restorePinnedMode() {
+        if (root.mode !== "idle") return;
+        const pinned = root.modulesRegistry.find(m => m.pinned && m.type === "panel" && m.enabled);
+        if (pinned) {
+            root.mode = pinned.id;
+        }
+    }
+
     FileView {
         id: stateFile
         path: Quickshell.env("HOME") + "/.local/state/replica/modules.json"
@@ -87,17 +111,14 @@ ShellRoot {
 
         onLoaded: {
             try {
-                const saved = JSON.parse(stateFile.text());
-                if (saved && typeof saved === "object") {
-                    root.modulesRegistry = root.modulesRegistry.map(m => {
-                        if (saved[m.id]) {
-                            return Object.assign({}, m, {
-                                enabled: saved[m.id].enabled ?? m.enabled,
-                                pinned: saved[m.id].pinned ?? m.pinned
-                            });
-                        }
-                        return m;
-                    });
+                const content = stateFile.text();
+                if (content) {
+                    const saved = JSON.parse(content);
+                    if (saved && typeof saved === "object") {
+                        root.savedModuleStates = saved;
+                        root.modulesRegistry = root.applySavedStates(root.modulesRegistry);
+                        root.restorePinnedMode();
+                    }
                 }
             } catch (e) {}
             root.assistantController.setLlmEnabled(root.isModuleEnabled("llm"));
@@ -113,28 +134,30 @@ ShellRoot {
         onFileChanged: reload()
         onLoaded: {
             try {
-                const customList = JSON.parse(customModulesFile.text());
-                if (Array.isArray(customList)) {
-                    const baseIds = new Set(root.modulesRegistry.filter(m => !m.id.startsWith("custom_")).map(m => m.id));
-                    const filteredBase = root.modulesRegistry.filter(m => baseIds.has(m.id));
-                    root.modulesRegistry = filteredBase.concat(customList);
+                const content = customModulesFile.text();
+                if (content) {
+                    const customList = JSON.parse(content);
+                    if (Array.isArray(customList)) {
+                        const baseModules = root.modulesRegistry.filter(m => !m.id.startsWith("custom_"));
+                        root.modulesRegistry = root.applySavedStates(baseModules.concat(customList));
+                        root.restorePinnedMode();
+                    }
                 }
             } catch (e) {}
         }
     }
 
-
-    function saveState(): void {
-        const data = {};
+    function saveState() {
+        const data = Object.assign({}, root.savedModuleStates);
         for (const m of root.modulesRegistry) {
             data[m.id] = { enabled: m.enabled, pinned: m.pinned };
         }
+        root.savedModuleStates = data;
         stateFile.setText(JSON.stringify(data, null, 2));
     }
-
     function isModuleEnabled(modId) {
-        const mod = modulesRegistry.find(m => m.id === modId);
-        return mod ? mod.enabled : false;
+        const found = modulesRegistry.find(m => m.id === modId);
+        return found ? Boolean(found.enabled) : false;
     }
 
     function toggleModule(modId) {

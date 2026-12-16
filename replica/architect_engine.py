@@ -273,7 +273,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                response_context = _open_cloud_request(request, timeout=180)
+                response_context = _open_cloud_request(request, timeout=12)
                 with response_context as response:
                     with _active_http_lock:
                         _active_http_response = response
@@ -345,6 +345,29 @@ def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_ste
     return bool(result.get("ok", True)), str(result.get("reason") or "")
 
 
+def _list_directory(rel_path: str) -> str:
+    raw = str(rel_path or "").strip()
+    if raw.startswith("~/.local/state/replica") or raw.startswith(str(STATE_DIR)):
+        base = os.path.realpath(STATE_DIR)
+        sub = raw.replace("~/.local/state/replica", "", 1).replace(str(STATE_DIR), "", 1).lstrip("/")
+        target = os.path.realpath(os.path.join(base, sub)) if sub else base
+    else:
+        base = os.path.realpath(REPO_DIR)
+        sub = raw.replace("~/meppo", "", 1).replace(str(REPO_DIR), "", 1).lstrip("/")
+        target = os.path.realpath(os.path.join(base, sub)) if sub else base
+    if target != base and not target.startswith(base + os.sep):
+        return "Доступ разрешён только внутри ~/meppo и ~/.local/state/replica."
+    if not os.path.isdir(target):
+        return f"Папка не найдена: {rel_path or '.'}"
+    entries = []
+    for name in sorted(os.listdir(target))[:120]:
+        if name == ".git":
+            continue
+        full = os.path.join(target, name)
+        entries.append(name + ("/" if os.path.isdir(full) else ""))
+    return chr(10).join(entries) if entries else "(папка пуста)"
+
+
 def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, start_fast_cb,
                           request_context: str = "", cancel_event: threading.Event | None = None,
                           _model_stage: str = "", _handoff_package: str = "", _resume_fast: bool = True,
@@ -366,7 +389,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         lessons = load_lessons(user_text)
         lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ ---\n- " + "\n- ".join(lessons) if lessons else ""
         sys_p = lessons_block + chr(10) + ARCHITECT_PROMPT + "\nТы работаешь как облачный архитектор." + (chr(10) + request_context if request_context else "")
-        messages = [{"role": "system", "content": sys_p}] + dialog_history[-2:] + [{"role": "user", "content": user_text}]
+        messages = [{"role": "system", "content": sys_p}] + dialog_history[-6:] + [{"role": "user", "content": user_text}]
         read_in_session, last_error, validation_failed, reviewed_once, read_calls, inspect_calls = set(_pre_read or ()), "", False, False, 0, 0
         clean_history_len = None
         for step in range(15):
@@ -444,6 +467,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         files.append(f"=== {rel_path} === (файл не найден)")
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + ("\nТы уже прочитал несколько фрагментов — переходи к propose_config!" if step >= 3 else "\nТеперь проанализируй код и верни обычный JSON-текст (НЕ вызывай нативные function/tool calls).")}]
                 continue
+            if intent == "list_dir":
+                listing = _list_directory(str(parsed.get("path", "")))
+                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
+                continue
             if intent in {"search_code", "file_outline", "web_search"}:
                 if intent == "search_code":
                     result = search_code(str(parsed.get("query", "")), str(parsed.get("path", "")), parsed.get("context_lines", 3), read_in_session)
@@ -459,7 +486,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 changes = parsed.get("changes") or ([{"file": parsed["file"], "old_text": parsed.get("old_text", ""), "new_text": parsed.get("new_text", "")}] if parsed.get("file") else [])
                 if not isinstance(changes, list):
                     changes = []
-                staged, invalid = [], None
+                staged_by_file: dict[str, tuple[str, str, str, str]] = {}
+                invalid = None
                 for change in changes:
                     if not isinstance(change, dict):
                         invalid = "некорректная правка"; break
@@ -472,6 +500,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     if needs_read and (not full_path or os.path.realpath(full_path) not in read_in_session):
                         invalid = f"Сначала прочитай файл {rel_path} через read_file и только потом предлагай правку."; break
                     create_file = bool(change.get("create_file"))
+                    prior_entry = staged_by_file.get(full_path) if full_path else None
                     ok, info, content, source_hash = validate_and_stage_config(
                         rel_path,
                         change.get("old_text", ""),
@@ -480,23 +509,26 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         None if create_file else change.get("end_line"),
                         None if create_file else change.get("insert_after_line"),
                         create_file,
+                        None if (create_file or prior_entry is None) else prior_entry[2],
                     )
                     if not ok:
                         invalid = info; break
                     if create_file:
                         change["old_text"] = ""
                     elif "start_line" in change or "end_line" in change:
-                        change["old_text"] = _range_text(info, change["start_line"], change["end_line"])
+                        src_text = prior_entry[2] if prior_entry is not None else open(info, encoding="utf-8", errors="replace").read()
+                        change["old_text"] = "".join(src_text.splitlines(keepends=True)[change["start_line"] - 1:change["end_line"]])
                     elif "insert_after_line" in change:
                         change["old_text"] = ""
                     change["_diff_preview"] = _diff_preview(rel_path, change.get("old_text", ""), change.get("new_text", ""))
-                    staged.append((rel_path, info, content, source_hash))
+                    kept_hash = prior_entry[3] if prior_entry is not None else source_hash
+                    staged_by_file[info] = (rel_path, info, content, kept_hash)
+                staged = list(staged_by_file.values())
                 if invalid:
                     last_error = invalid
                     validation_failed = True
-                    if len(messages) > 12:
-                        messages[:] = messages[:3] + messages[-6:]
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"ОШИБКА ВАЛИДАЦИИ:\n{invalid}\nНе нужно заново искать код, если файл уже прочитан выше — сразу исправь патч с учётом этой ошибки и вызови propose_config."}]
+                    extra_hint = " Прочитай файл заново через read_file с start_line=1, чтобы увидеть реальное число строк и точные номера." if "Некорректный диапазон строк" in invalid else ""
+                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"ОШИБКА ВАЛИДАЦИИ:\n{invalid}\n{extra_hint}Не нужно заново искать код через search_code — исправь патч с учётом этой ошибки и вызови propose_config."}]
                     continue
                 if not reviewed_once and changes:
                     reviewed_once = True

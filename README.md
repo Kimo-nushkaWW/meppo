@@ -43,6 +43,9 @@ An approved QML widget is written to `replica/modules/Custom<Name>.qml` and regi
 
 For generated panels, the expected root shape is a `ColumnLayout` with a `closeRequested()` signal and Escape-key handling. The generated code is checked with `qmllint` when it is installed.
 
+### UI Modules
+
+- `replica/modules/CustomChat.qml` - Text interface for interacting with Replica, viewing history, and system status.
 ## Repository Map
 
 - `.gitignore` - Ignores generated theme and local audit output.
@@ -123,7 +126,7 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 - `replica/capability_evolution_smoke_test.py` - Standalone smoke test for macro limits, plugin timeouts, staged-edit hash protection, backups and lesson selection.
 - `replica/test_system_observer.py` - Unit tests for observer metrics, duplicate/quiet-mode suppression and changed-file syntax-error reporting.
 - `~/.local/state/replica/skills.json` - User-created voice skills and macros.
-- `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica.
+- `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica (all files under `~/.local/state/replica/` and `~/.config/` except `~/.config/replica/` are readable via `read_file`; never place plugins inside `~/meppo/plugins/`).
 - `~/.local/state/replica/custom_modules.json` - Runtime registry for generated QML panels.
 - `~/.local/state/replica/backups/` - Backups created before applying repository changes.
 - `~/.local/state/replica/evolution_log.json` - Audit trail for applied repository edits, including hashes, backups and rollback commands.

@@ -312,26 +312,70 @@ class TTSEngine:
                 piper.stdout.close()
                 assert filter_process.stdout is not None
                 playback_input = filter_process.stdout
-            pw_cmd = ["pw-cat", "--playback", "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16"]
+            pw_base = ["pw-cat", "--playback", "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16"]
             if self.use_loopback:
-                pw_cmd.extend(["--target", "replica_sink"])
-            pw_cmd.append("-")
-            player = subprocess.Popen(
-                pw_cmd,
-                stdin=playback_input,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            if filter_process is not None:
-                filter_process.stdout.close()
-            with self._condition:
-                self._active.update(process for process in (piper, filter_process, player) if process is not None)
-            piper.stdin.write((phrase + "\n").encode("utf-8"))
-            piper.stdin.close()
-            piper.wait()
-            if filter_process is not None:
-                filter_process.wait()
-            player.wait()
+                player_local = subprocess.Popen(
+                    [*pw_base, "-"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                player_virtual = subprocess.Popen(
+                    [*pw_base, "--target", "replica_sink", "-"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                players = [player_local, player_virtual]
+                with self._condition:
+                    self._active.update(process for process in (piper, filter_process, *players) if process is not None)
+                piper.stdin.write((phrase + "\n").encode("utf-8"))
+                piper.stdin.close()
+                while True:
+                    chunk = playback_input.read(4096)
+                    if not chunk:
+                        break
+                    for p in list(players):
+                        if p.stdin is None:
+                            continue
+                        try:
+                            p.stdin.write(chunk)
+                            p.stdin.flush()
+                        except OSError:
+                            try:
+                                p.stdin.close()
+                            except OSError:
+                                pass
+                            players.remove(p)
+                playback_input.close()
+                for p in players:
+                    if p.stdin is not None:
+                        try:
+                            p.stdin.close()
+                        except OSError:
+                            pass
+                piper.wait()
+                if filter_process is not None:
+                    filter_process.wait()
+                player_local.wait()
+                player_virtual.wait()
+            else:
+                player = subprocess.Popen(
+                    [*pw_base, "-"],
+                    stdin=playback_input,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                if filter_process is not None:
+                    filter_process.stdout.close()
+                with self._condition:
+                    self._active.update(process for process in (piper, filter_process, player) if process is not None)
+                piper.stdin.write((phrase + "\n").encode("utf-8"))
+                piper.stdin.close()
+                piper.wait()
+                if filter_process is not None:
+                    filter_process.wait()
+                player.wait()
         except OSError as error:
             LOG.debug("Piper playback failed: %s", error)
         finally:

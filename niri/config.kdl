@@ -42,6 +42,7 @@ spawn-at-startup "Telegram"
 spawn-at-startup "zen-beta"
 spawn-at-startup "discord"
 spawn-at-startup "Throne"
+spawn-at-startup "steam" "-silent"
 
 //clipboard
 spawn-at-startup "wl-clip-persist" "--clipboard" "regular"

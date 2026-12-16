@@ -119,9 +119,14 @@ class ReplicaRuntime:
             if data.get("intent") == "tts":
                 self.set_tts_enabled(bool(data.get("enabled")), data.get("text"))
             elif data.get("intent") == "loopback_mic":
-                enabled = bool(data.get("enabled"))
+                raw_enabled = data.get("enabled")
+                enabled = (not getattr(self.tts, "use_loopback", False)) if raw_enabled is None else bool(raw_enabled)
                 ok = self.tts.set_loopback_enabled(enabled)
-                text = data.get("text") if ok else "Не удалось переключить виртуальный микрофон."
+                if ok:
+                    default_text = "Виртуальный микрофон включён." if enabled else "Виртуальный микрофон выключен."
+                    text = default_text if raw_enabled is None else (data.get("text") or default_text)
+                else:
+                    text = "Не удалось переключить виртуальный микрофон."
                 self.publish("result", text=text, intent="reply")
                 if self.tts_enabled and isinstance(text, str):
                     self.tts.speak(text)

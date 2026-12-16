@@ -54,7 +54,7 @@ QtObject {
                     const msg = JSON.parse(line);
                     assistant.runtimeConnected = true;
                     if (msg.event === "error") {
-                        const errText = msg.error || msg.message || "Ошибка голосового движка";
+                        const errText = msg.error || msg.message || "Voice engine error";
                         assistant.runCmd(["notify-send", "REPLICA // ERROR", errText]);
                         assistant.micLevel = 0.0;
                         if (errText !== "Runtime is busy") {

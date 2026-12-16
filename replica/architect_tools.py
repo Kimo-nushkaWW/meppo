@@ -49,9 +49,21 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
         return f"Неизвестная диагностика '{target}'. Допустимы: {', '.join(sorted(_INSPECT_TARGETS))}."
 
     if target == "logs":
-        return _inspect_command(
-            ["journalctl", "--user", "-u", "replica-runtime.service", "-n", "40", "--no-pager"]
-        )[:3500]
+        q = re.sub(r"[^a-zA-Z0-9_@.-]", "", str(query or "").strip())
+        if not q or q in {"replica", "replica-runtime", "replica-runtime.service"}:
+            return _inspect_command(
+                ["journalctl", "--user", "-u", "replica-runtime.service", "-n", "40", "--no-pager"]
+            )[:3500]
+        chunks = []
+        if q in {"quickshell", "qs"} and shutil.which("qs"):
+            chunks.append("$ qs -c replica log" + chr(10) + _inspect_command(["qs", "-c", "replica", "log"]))
+        unit_out = _inspect_command(["journalctl", "--user", "-u", q, "-n", "40", "--no-pager"])
+        if "No entries" not in unit_out and "не выполнена" not in unit_out:
+            chunks.append(f"$ journalctl --user -u {q}" + chr(10) + unit_out)
+        comm_out = _inspect_command(["journalctl", "--user", f"_COMM={q}", "-n", "40", "--no-pager"])
+        if "No entries" not in comm_out and comm_out != unit_out:
+            chunks.append(f"$ journalctl --user _COMM={q}" + chr(10) + comm_out)
+        return ((chr(10) + chr(10)).join(chunks) or f"Логи для {q} не найдены в user journal.")[:3500]
     if target == "which":
         values = [item for item in re.split(r"[\s,]+", str(query or "")) if item]
         binaries = list(dict.fromkeys(values or _INSPECT_DEFAULT_BINARIES))
@@ -121,7 +133,39 @@ def _file_sha256(path: str) -> str:
 
 
 def _resolve_repo_file(rel_path: str) -> str | None:
-    clean = rel_path.strip().lstrip("/")
+    raw = str(rel_path or "").strip()
+    if not raw:
+        return None
+    state_real = os.path.realpath(STATE_DIR)
+    config_real = os.path.realpath(os.path.expanduser("~/.config"))
+    blocked_cfg = os.path.realpath(os.path.expanduser("~/.config/replica"))
+
+    for prefix in ("~/.local/state/replica/", state_real + "/", "plugins/"):
+        if raw.startswith(prefix):
+            sub = raw[len(prefix):].lstrip("/")
+            base = os.path.join(state_real, "plugins") if prefix == "plugins/" else state_real
+            candidate = os.path.realpath(os.path.join(base, sub))
+            if candidate.startswith(base + os.sep) and os.path.isfile(candidate):
+                return candidate
+
+    for prefix in ("~/.config/", config_real + "/"):
+        if raw.startswith(prefix):
+            sub = raw[len(prefix):].lstrip("/")
+            candidate = os.path.realpath(os.path.join(config_real, sub))
+            if (
+                candidate.startswith(config_real + os.sep)
+                and candidate != blocked_cfg
+                and not candidate.startswith(blocked_cfg + os.sep)
+                and os.path.isfile(candidate)
+            ):
+                return candidate
+
+    clean = raw
+    if clean.startswith("~/meppo/"):
+        clean = clean[len("~/meppo/"):]
+    elif clean.startswith(str(REPO_DIR) + "/"):
+        clean = clean[len(str(REPO_DIR)) + 1:]
+    clean = clean.lstrip("/")
     if not clean:
         return None
     full_path = os.path.realpath(os.path.join(REPO_DIR, clean))
