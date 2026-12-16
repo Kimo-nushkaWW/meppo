@@ -879,8 +879,8 @@ PanelWindow {
                     width: parent.width
                     text: ovCard.displayBody
                     color: win.theme.foreground || "#e6e8ef"
-                    font.family: "Monocraft"
-                    font.pixelSize: 11
+                    font.family: "sans-serif"
+                    font.pixelSize: 12
                     lineHeight: 1.25
                     wrapMode: Text.Wrap
                 }

@@ -21,11 +21,12 @@ def copy_clip(text):
     if text and shutil.which("wl-copy"):
         subprocess.run(["wl-copy"], input=text, text=True)
 
-def ocr_image(img_path, langs="eng"):
+def ocr_image(img_path):
     if not shutil.which("tesseract"):
         return ""
-    r = subprocess.run(["tesseract", img_path, "stdout", "-l", langs, "--psm", "6"], capture_output=True, text=True)
-    return " ".join(r.stdout.strip().split())
+    r = subprocess.run(["tesseract", img_path, "stdout", "-l", "eng+rus", "--psm", "3"], capture_output=True, text=True)
+    lines = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+    return "\n".join(lines)
 
 def ask_local_llm(sys_msg, prompt):
     try:
@@ -34,11 +35,11 @@ def ask_local_llm(sys_msg, prompt):
                 {"role": "system", "content": sys_msg},
                 {"role": "user", "content": prompt}
             ],
-            "temperature": 0.15,
-            "max_tokens": 350
+            "temperature": 0.1,
+            "max_tokens": 450
         }).encode("utf-8")
         req = urllib.request.Request("http://" + "127.0.0.1:11435/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"].strip()
     except Exception:
@@ -47,21 +48,29 @@ def ask_local_llm(sys_msg, prompt):
 def translate_text(text):
     if not text:
         return ""
+    llm = ask_local_llm(
+        "Ты точный переводчик и корректор OCR. Исправь мелкие опечатки распознавания и переведи иностранный (английский) текст на естественный русский язык. Сохраняй структуру строк и списков. Выводи ТОЛЬКО чистый итоговый текст на русском без вступлений.",
+        text
+    )
+    if llm:
+        return llm
     if shutil.which("trans"):
         try:
-            r = subprocess.run(["trans", "-brief", "en:ru", text], capture_output=True, text=True, timeout=8)
+            r = subprocess.run(["trans", "-brief", ":ru", text], capture_output=True, text=True, timeout=8)
             out = r.stdout.strip()
-            if out and out.lower() != text.lower():
+            if out:
                 return out
         except Exception:
             pass
-    llm = ask_local_llm("Ты точный переводчик с английского на русский. Выводи ТОЛЬКО перевод без кавычек и комментариев.", text)
-    return llm if llm else text
+    return text
 
 def explain_text(text):
     if not text:
         return "Текст не распознан"
-    llm = ask_local_llm("Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-3 предложения).", text)
+    llm = ask_local_llm(
+        "Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-4 предложения без воды).",
+        text
+    )
     return llm if llm else translate_text(text)
 
 def capture(mode="translate"):
@@ -79,9 +88,8 @@ def capture(mode="translate"):
     fd, tmp_png = tempfile.mkstemp(suffix=".png")
     os.close(fd)
     try:
-        subprocess.run(["grim", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
-        langs = "eng" if mode == "translate" else "eng+rus"
-        raw_text = ocr_image(tmp_png, langs=langs)
+        subprocess.run(["grim", "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
+        raw_text = ocr_image(tmp_png)
         if not raw_text:
             result = "Текст не распознан"
         elif mode == "ocr":
