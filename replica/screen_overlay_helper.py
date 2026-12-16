@@ -3,14 +3,21 @@ import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 # The helper is launched by a background Wayland process.  Its executable
 # search path is supplied by Home Manager, rather than inherited implicitly
 # from a shell or from Niri.
-_bin_path = os.environ.get("REPLICA_BIN_PATH", "")
-os.environ["PATH"] = _bin_path
-STATE_DIR = os.environ.get("REPLICA_STATE_DIR", "")
-STATE_FILE = os.path.join(STATE_DIR, "screen_overlays.json") if STATE_DIR else ""
+_extra_paths = [
+    os.environ.get("REPLICA_BIN_PATH", ""),
+    os.path.expanduser("~/.local/state/nix/profiles/home-manager/home-path/bin"),
+    os.path.expanduser("~/.nix-profile/bin"),
+    "/etc/profiles/per-user/kimo/bin",
+    "/run/current-system/sw/bin",
+    os.environ.get("PATH", ""),
+]
+os.environ["PATH"] = ":".join([p for p in _extra_paths if p])
+STATE_DIR = os.environ.get("REPLICA_STATE_DIR", "") or os.path.expanduser("~/.local/state/replica")
+STATE_FILE = os.path.join(STATE_DIR, "screen_overlays.json")
 
 
 def executable(name):
-    return shutil.which(name) if _bin_path else None
+    return shutil.which(name)
 
 def load_items():
     if not STATE_FILE:
