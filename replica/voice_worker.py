@@ -535,6 +535,11 @@ def process_with_ai(text: str) -> dict:
                         _continuation_depth=depth + 1,
                     )
                 return {"intent": "reply", "text": output[:400]}
+            if p_intent == "power":
+                act = item.get("action", "shutdown")
+                cmd = ["systemctl", "reboot"] if act == "reboot" else ["systemctl", "poweroff"]
+                subprocess.Popen(cmd)
+                return {"intent": "reply", "text": "Перезагружаю систему." if act == "reboot" else "Выключаю компьютер."}
             if p_intent == "propose_qml":
                 ok, msg = architect_engine.validate_and_save_qml(
                     item["name"],
