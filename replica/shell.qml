@@ -459,7 +459,6 @@ ShellRoot {
             screenOverlays: root.screenOverlays
             onRemoveOverlayRequested: (ovId) => root.removeScreenOverlay(ovId)
             onCopyOverlayRequested: (txt) => root.copyScreenOverlay(txt)
-            onOverlayActionRequested: (ovMode) => { if (ovMode === "clear") root.clearScreenOverlays(); else root.runScreenOverlay(ovMode); }
             notificationsEnabled: root.isModuleEnabled("notifications")
             trayEnabled: root.isModuleEnabled("tray")
             clockEnabled: root.isModuleEnabled("clock")
