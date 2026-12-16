@@ -1,8 +1,5 @@
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
-# The helper is launched by a background Wayland process.  Its executable
-# search path is supplied by Home Manager, rather than inherited implicitly
-# from a shell or from Niri.
 _extra_paths = [
     os.environ.get("REPLICA_BIN_PATH", ""),
     os.path.expanduser("~/.local/state/nix/profiles/home-manager/home-path/bin"),
@@ -15,13 +12,10 @@ os.environ["PATH"] = ":".join([p for p in _extra_paths if p])
 STATE_DIR = os.environ.get("REPLICA_STATE_DIR", "") or os.path.expanduser("~/.local/state/replica")
 STATE_FILE = os.path.join(STATE_DIR, "screen_overlays.json")
 
-
 def executable(name):
     return shutil.which(name)
 
 def load_items():
-    if not STATE_FILE:
-        return []
     try:
         data = json.load(open(STATE_FILE, encoding="utf-8"))
         return data if isinstance(data, list) else []
@@ -29,8 +23,6 @@ def load_items():
         return []
 
 def save_items(items):
-    if not STATE_FILE:
-        return
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
     with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=2)
@@ -46,19 +38,19 @@ def sample_bg_color(ppm_path, x, y, w, h):
         with open(ppm_path, "rb") as f:
             magic = f.readline().strip()
             if magic != b"P6":
-                return "#181a20", "#f1f5f9"
+                return "#ffffff", "#111318"
             line = f.readline()
             while line.startswith(b"#"):
                 line = f.readline()
             img_w, img_h = map(int, line.split())
-            maxv = int(f.readline().strip())
+            f.readline()
             raw = f.read()
         pts = [
-            (max(0, x - 2), max(0, y - 2)),
-            (min(img_w - 1, x + w + 2), max(0, y - 2)),
-            (max(0, x - 2), min(img_h - 1, y + h + 2)),
-            (min(img_w - 1, x + w + 2), min(img_h - 1, y + h + 2)),
-            (min(img_w - 1, x + w // 2), max(0, y - 1)),
+            (max(0, x - 3), max(0, y - 3)),
+            (min(img_w - 1, x + w + 3), max(0, y - 3)),
+            (max(0, x - 3), min(img_h - 1, y + h + 3)),
+            (min(img_w - 1, x + w + 3), min(img_h - 1, y + h + 3)),
+            (min(img_w - 1, x + w // 2), max(0, y - 2)),
         ]
         rs, gs, bs = [], [], []
         for px, py in pts:
@@ -66,20 +58,20 @@ def sample_bg_color(ppm_path, x, y, w, h):
             if idx + 2 < len(raw):
                 rs.append(raw[idx]); gs.append(raw[idx+1]); bs.append(raw[idx+2])
         if not rs:
-            return "#181a20", "#f1f5f9"
+            return "#ffffff", "#111318"
         rs.sort(); gs.sort(); bs.sort()
         r, g, b = rs[len(rs)//2], gs[len(gs)//2], bs[len(bs)//2]
         lum = 0.299 * r + 0.587 * g + 0.114 * b
         fg = "#111318" if lum > 140 else "#f8fafc"
         return f"#{r:02x}{g:02x}{b:02x}", fg
     except Exception:
-        return "#181a20", "#f1f5f9"
+        return "#ffffff", "#111318"
 
-def ocr_lines_with_boxes(png_path, ppm_path, scale=2):
+def ocr_lines_with_boxes(png_path, ppm_path, scale=3, langs="eng"):
     command = executable("tesseract")
     if not command:
         return []
-    r = subprocess.run([command, png_path, "stdout", "-l", "eng+rus", "--psm", "3", "tsv"], capture_output=True, text=True)
+    r = subprocess.run([command, png_path, "stdout", "-l", langs, "--psm", "6", "tsv"], capture_output=True, text=True)
     groups = {}
     order = []
     for row in r.stdout.splitlines()[1:]:
@@ -91,7 +83,7 @@ def ocr_lines_with_boxes(png_path, ppm_path, scale=2):
             conf = float(cols[10])
         except Exception:
             conf = -1
-        if not word or conf < 25:
+        if not word or conf < 30:
             continue
         key = (cols[2], cols[3], cols[4])
         left, top, width, height = int(cols[6]), int(cols[7]), int(cols[8]), int(cols[9])
@@ -133,36 +125,44 @@ def ask_local_llm(sys_msg, prompt):
     except Exception:
         return ""
 
-def translate_lines_batch(lines):
+def translate_whole_paragraph(text):
+    trans = executable("trans")
+    if trans:
+        try:
+            r = subprocess.run([trans, "-brief", "en:ru", text], capture_output=True, text=True, timeout=8)
+            cand = " ".join(r.stdout.strip().split())
+            if cand and cand.lower() != text.lower():
+                return cand
+        except Exception:
+            pass
+    llm = ask_local_llm(
+        "Ты профессиональный переводчик с английского на русский. Переведи связный текст целиком на естественный русский язык. Выведи ТОЛЬКО перевод без кавычек и пояснений.",
+        text
+    )
+    return " ".join(llm.split()) if llm else text
+
+def split_translation_across_lines(lines, full_translation):
     if not lines:
         return []
-    numbered = "\n".join(f'[{i}] {ln["text"]}' for i, ln in enumerate(lines))
-    sys_msg = (
-        "Ты inline-переводчик текста на изображении. Переведи каждую пронумерованную строку на естественный русский язык. "
-        "Строго сохраняй формат [номер] перевод на каждой строке. Не объединяй и не пропускай строки. Никаких пояснений."
-    )
-    out = ask_local_llm(sys_msg, numbered)
-    mapped = {}
-    if out:
-        for row in out.splitlines():
-            row = row.strip()
-            if row.startswith("[") and "]" in row:
-                idx_s, val = row[1:].split("]", 1)
-                if idx_s.isdigit():
-                    mapped[int(idx_s)] = val.strip()
+    words = full_translation.split()
+    if not words:
+        return [dict(ln, source=ln["text"], translated=ln["text"]) for ln in lines]
+    weights = [max(1, len(ln["text"])) for ln in lines]
+    total_w = sum(weights)
     res = []
+    cursor = 0
+    n_words = len(words)
     for i, ln in enumerate(lines):
-        tr = mapped.get(i, "")
-        trans = executable("trans")
-        if not tr and trans:
-            try:
-                r = subprocess.run([trans, "-brief", ":ru", ln["text"]], capture_output=True, text=True, timeout=6)
-                tr = r.stdout.strip()
-            except Exception:
-                tr = ""
+        if i == len(lines) - 1:
+            chunk = words[cursor:]
+        else:
+            take = max(1, round(n_words * (weights[i] / total_w)))
+            chunk = words[cursor:cursor + take]
+            cursor += take
+        tr_line = " ".join(chunk) if chunk else ""
         item = dict(ln)
         item["source"] = ln["text"]
-        item["translated"] = tr if tr else ln["text"]
+        item["translated"] = tr_line
         res.append(item)
     return res
 
@@ -172,34 +172,22 @@ def explain_text(text):
     llm = ask_local_llm("Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-4 предложения).", text)
     return llm if llm else text
 
-
 def read_primary_selection():
     command = executable("wl-paste")
     if not command:
         return ""
     try:
-        result = subprocess.run(
-            [command, "--primary", "--no-newline"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        result = subprocess.run([command, "--primary", "--no-newline"], capture_output=True, text=True, timeout=2)
         return result.stdout.strip() if result.returncode == 0 else ""
     except Exception:
         return ""
-
 
 def focused_output():
     command = executable("niri")
     if not command:
         return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
     try:
-        result = subprocess.run(
-            [command, "msg", "-j", "focused-output"],
-            capture_output=True,
-            text=True,
-            timeout=2,
-        )
+        result = subprocess.run([command, "msg", "-j", "focused-output"], capture_output=True, text=True, timeout=2)
         data = json.loads(result.stdout)
         logical = data.get("logical", data)
         return {
@@ -212,14 +200,10 @@ def focused_output():
     except Exception:
         return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
 
-
 def selection_overlay(mode, text):
     output = focused_output()
     if mode == "translate":
-        translated = ask_local_llm(
-            "Переведи текст на естественный русский язык. Верни только перевод.", text
-        )
-        body = translated or text
+        body = translate_whole_paragraph(" ".join(text.split()))
     elif mode == "explain":
         body = explain_text(text)
     else:
@@ -246,7 +230,6 @@ def capture_selection(mode="translate"):
     save_items(items)
 
 def capture(mode="translate"):
-
     slurp = executable("slurp")
     grim = executable("grim")
     if not slurp or not grim:
@@ -264,16 +247,15 @@ def capture(mode="translate"):
     fd2, tmp_ppm = tempfile.mkstemp(suffix=".ppm")
     os.close(fd1); os.close(fd2)
     try:
-        subprocess.run([grim, "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
-        subprocess.run([grim, "-t", "ppm", "-s", "2", "-g", f"{x},{y} {w}x{h}", tmp_ppm], check=True)
-        lines = ocr_lines_with_boxes(tmp_png, tmp_ppm, scale=2)
+        subprocess.run([grim, "-s", "3", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
+        subprocess.run([grim, "-t", "ppm", "-s", "3", "-g", f"{x},{y} {w}x{h}", tmp_ppm], check=True)
+        langs = "eng" if mode == "translate" else "eng+rus"
+        lines = ocr_lines_with_boxes(tmp_png, tmp_ppm, scale=3, langs=langs)
         raw_text = "\n".join(ln["text"] for ln in lines)
         if mode == "translate":
-            tr_lines = translate_lines_batch(lines)
-            full_tr = "\n".join(ln["translated"] for ln in tr_lines)
-            if not tr_lines:
-                tr_lines = [{"x": 8, "y": 8, "w": max(160, w - 16), "h": 24, "bg": "#181a20", "fg": "#f1f5f9", "source": "", "translated": "Текст не распознан"}]
-                full_tr = "Текст не распознан"
+            joined_src = " ".join(ln["text"] for ln in lines)
+            full_tr = translate_whole_paragraph(joined_src) if joined_src else "Текст не распознан"
+            tr_lines = split_translation_across_lines(lines, full_tr) if lines else [{"x": 8, "y": 8, "w": max(160, w - 16), "h": 24, "bg": "#181a20", "fg": "#f1f5f9", "source": "", "translated": "Текст не распознан"}]
         elif mode == "ocr":
             tr_lines = []
             full_tr = raw_text if raw_text else "Текст не распознан"
@@ -282,7 +264,7 @@ def capture(mode="translate"):
             tr_lines = []
             full_tr = explain_text(raw_text)
         items = load_items()
-        item_id = f"ov_{os.getpid()}_{len(items)}"
+        item_id = f"ov_{os.getpid()}_{int(time.time() * 1000)}"
         items.append({
             "id": item_id,
             "x": x,
