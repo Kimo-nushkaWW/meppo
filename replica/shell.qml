@@ -149,6 +149,49 @@ ShellRoot {
         }
     }
 
+    property var screenOverlays: []
+
+    FileView {
+        id: screenOverlaysFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/screen_overlays.json"
+        blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(screenOverlaysFile.text());
+                if (Array.isArray(parsed)) root.screenOverlays = parsed;
+            } catch (e) {}
+        }
+    }
+
+    Process { id: screenOverlayProc }
+    Process { id: overlayClipProc }
+
+    function runScreenOverlay(ovMode) {
+        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", ovMode];
+        screenOverlayProc.running = false;
+        screenOverlayProc.running = true;
+    }
+
+    function clearScreenOverlays() {
+        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "clear"];
+        screenOverlayProc.running = false;
+        screenOverlayProc.running = true;
+    }
+
+    function removeScreenOverlay(ovId) {
+        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "remove", ovId];
+        screenOverlayProc.running = false;
+        screenOverlayProc.running = true;
+    }
+
+    function copyScreenOverlay(txt) {
+        overlayClipProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "copy", txt];
+        overlayClipProc.running = false;
+        overlayClipProc.running = true;
+    }
+
     property var savedWindowGeometry: ({})
 
     FileView {
@@ -360,6 +403,10 @@ ShellRoot {
 
         function toggleNotifications(): void { toggle("notifications"); }
         function toggleMenu(): void { toggle("launcher"); }
+        function screenTranslate(): void { root.runScreenOverlay("translate"); }
+        function screenExplain(): void { root.runScreenOverlay("explain"); }
+        function screenOcr(): void { root.runScreenOverlay("ocr"); }
+        function clearOverlays(): void { root.clearScreenOverlays(); }
         function setRecording(recMode: string): void {
             root.recordingController.setRecording(recMode);
         }
@@ -397,6 +444,9 @@ ShellRoot {
             notifManager: root.notifManager
             modulesRegistry: root.modulesRegistry
             savedWindowGeometry: root.savedWindowGeometry
+            screenOverlays: root.screenOverlays
+            onRemoveOverlayRequested: (ovId) => root.removeScreenOverlay(ovId)
+            onCopyOverlayRequested: (txt) => root.copyScreenOverlay(txt)
             notificationsEnabled: root.isModuleEnabled("notifications")
             trayEnabled: root.isModuleEnabled("tray")
             clockEnabled: root.isModuleEnabled("clock")

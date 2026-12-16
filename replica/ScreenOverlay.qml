@@ -19,6 +19,9 @@ PanelWindow {
     required property var notifManager
     required property var modulesRegistry
     required property var savedWindowGeometry
+    required property var screenOverlays
+    signal removeOverlayRequested(string ovId)
+    signal copyOverlayRequested(string txt)
     required property bool notificationsEnabled
     required property bool trayEnabled
     required property string recordingMode
@@ -736,6 +739,122 @@ PanelWindow {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: expanded = !expanded
+                }
+            }
+        }
+    }
+
+    // Слой экранного наложения (перевод, объяснение ИИ и OCR поверх окон)
+    Repeater {
+        model: win.screenOverlays
+        delegate: Rectangle {
+            id: ovCard
+            required property var modelData
+            property bool showSource: false
+            property bool copiedFlash: false
+
+            readonly property string displayBody: (showSource && modelData.source) ? modelData.source : (modelData.text || "")
+            readonly property real localX: (modelData.x || 0) - win.targetScreen.x
+            readonly property real localY: (modelData.y || 0) - win.targetScreen.y
+            readonly property bool onThisScreen:
+                (modelData.x + (modelData.w || 210) * 0.5) >= win.targetScreen.x &&
+                (modelData.x + (modelData.w || 210) * 0.5) < (win.targetScreen.x + win.targetScreen.width) &&
+                (modelData.y + (modelData.h || 64) * 0.5) >= win.targetScreen.y &&
+                (modelData.y + (modelData.h || 64) * 0.5) < (win.targetScreen.y + win.targetScreen.height)
+
+            visible: onThisScreen
+            x: Math.max(8, Math.min(win.width - width - 8, localX))
+            y: Math.max(8, Math.min(win.height - height - 8, localY))
+            width: Math.max(220, Math.min(win.width * 0.45, Math.max(modelData.w || 240, ovText.implicitWidth + 88)))
+            height: Math.max(60, Math.min(win.height * 0.55, ovText.implicitHeight + 28))
+            radius: 12
+            z: 950
+            color: Qt.rgba(
+                Qt.color(win.theme.surface_container || "#1b1d24").r,
+                Qt.color(win.theme.surface_container || "#1b1d24").g,
+                Qt.color(win.theme.surface_container || "#1b1d24").b,
+                0.95
+            )
+            border.color: win.theme.primary || "#7aa2f7"
+            border.width: 1.5
+
+            Timer {
+                id: copiedTimer
+                interval: 1200
+                onTriggered: ovCard.copiedFlash = false
+            }
+
+            Text {
+                id: ovText
+                anchors.left: parent.left
+                anchors.right: ovActions.left
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                text: ovCard.displayBody
+                color: win.theme.foreground || "#e6e8ef"
+                font.family: "Monocraft"
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
+            Row {
+                id: ovActions
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 6
+                spacing: 4
+
+                Rectangle {
+                    visible: Boolean(modelData.source) && modelData.source !== modelData.text
+                    width: 22; height: 22; radius: 8
+                    color: ovCard.showSource ? (win.theme.primary || "#7aa2f7") : (win.theme.surface_container_high || "#252834")
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⇄"
+                        color: ovCard.showSource ? (win.theme.on_primary || "#11131a") : (win.theme.foreground || "#e6e8ef")
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: ovCard.showSource = !ovCard.showSource
+                    }
+                }
+
+                Rectangle {
+                    width: 22; height: 22; radius: 8
+                    color: ovCard.copiedFlash ? (win.theme.primary || "#7aa2f7") : (copyOvMouse.containsMouse ? (win.theme.surface_container_high || "#252834") : (win.theme.surface_container || "#1b1d24"))
+                    Text {
+                        anchors.centerIn: parent
+                        text: ovCard.copiedFlash ? "✓" : "⎘"
+                        color: ovCard.copiedFlash ? (win.theme.on_primary || "#11131a") : (win.theme.foreground || "#e6e8ef")
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        id: copyOvMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            win.copyOverlayRequested(ovCard.displayBody);
+                            ovCard.copiedFlash = true;
+                            copiedTimer.restart();
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 22; height: 22; radius: 8
+                    color: closeOvMouse.containsMouse ? (win.theme.error || "#f7768e") : (win.theme.surface_container_high || "#252834")
+                    Text { anchors.centerIn: parent; text: "×"; color: win.theme.foreground || "#e6e8ef"; font.pixelSize: 12; font.bold: true }
+                    MouseArea {
+                        id: closeOvMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.removeOverlayRequested(modelData.id)
+                    }
                 }
             }
         }
