@@ -28,7 +28,6 @@
             touchpad {
                 tap
                 drag true
-                drag-lock
                 natural-scroll
                 dwt
                 accel-profile "adaptive"
