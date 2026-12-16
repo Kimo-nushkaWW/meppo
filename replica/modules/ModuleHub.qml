@@ -440,7 +440,7 @@ ColumnLayout {
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
                 Text { Layout.fillWidth: true; text: modelData.name; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 11; elide: Text.ElideRight }
-                Text { text: modelData.connected ? "Connected" : "Connect"; color: modelData.connected ? (hub.theme.primary || "#7aa2f7") : (hub.theme.muted || "#94a3b8"); font.family: "Monocraft"; font.pixelSize: 9 }
+                Text { text: modelData.connected ? "● Connected" : "Connect"; color: modelData.connected ? (hub.theme.primary || "#7aa2f7") : (hub.theme.muted || "#94a3b8"); font.family: "Monocraft"; font.pixelSize: 9 }
             }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.toggleBtDevice(modelData.mac, modelData.connected) }
         }
