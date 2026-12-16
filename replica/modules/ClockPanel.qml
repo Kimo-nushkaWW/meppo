@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 
 ColumnLayout {
+    property var theme: ({})
     id: panel
     spacing: 12
 
@@ -76,32 +77,13 @@ ColumnLayout {
         return (m < 10 ? "0" + m : m) + ":" + (s < 10 ? "0" + s : s) + "." + t;
     }
 
-    // 1. Шапка
-    RowLayout {
-        Layout.fillWidth: true
-        Text {
-            text: "REPLICA // CHRONO"
-            color: "#78689d"
-            font.family: "Monocraft"
-            font.pixelSize: 13
-            font.bold: true
-            Layout.fillWidth: true
-        }
-        Text {
-            text: "ESC - CLOSE"
-            color: "#64748b"
-            font.family: "Monocraft"
-            font.pixelSize: 10
-        }
-    }
-
     // 2. Блок текущих часов и даты
     Rectangle {
         Layout.fillWidth: true
         height: 82
         radius: 12
-        color: "#1e2230"
-        border.color: "#78689d"
+        color: (panel.theme.surface_container || "#1e2230")
+        border.color: (panel.theme.primary || "#78689d")
         border.width: 1
 
         ColumnLayout {
@@ -120,7 +102,7 @@ ColumnLayout {
             Text {
                 Layout.alignment: Qt.AlignHCenter
                 text: Qt.formatDate(liveClock.date, "dddd // dd MMM yyyy").toUpperCase()
-                color: "#94a3b8"
+                color: (panel.theme.muted || "#94a3b8")
                 font.family: "Monocraft"
                 font.pixelSize: 10
             }
@@ -136,8 +118,8 @@ ColumnLayout {
             Layout.fillWidth: true
             height: 30
             radius: 8
-            color: panel.subTab === "timer" ? "#78689d" : "#1e2230"
-            border.color: "#78689d"
+            color: panel.subTab === "timer" ? (panel.theme.primary || "#78689d") : (panel.theme.surface_container || "#1e2230")
+            border.color: (panel.theme.primary || "#78689d")
             border.width: 1
 
             Text {
@@ -158,8 +140,8 @@ ColumnLayout {
             Layout.fillWidth: true
             height: 30
             radius: 8
-            color: panel.subTab === "stopwatch" ? "#78689d" : "#1e2230"
-            border.color: "#78689d"
+            color: panel.subTab === "stopwatch" ? (panel.theme.primary || "#78689d") : (panel.theme.surface_container || "#1e2230")
+            border.color: (panel.theme.primary || "#78689d")
             border.width: 1
 
             Text {
@@ -187,7 +169,7 @@ ColumnLayout {
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: panel.formatDuration(panel.timerLeftSec)
-            color: panel.timerRunning ? "#a855f7" : "#ffffff"
+            color: panel.timerRunning ? (panel.theme.secondary || "#a855f7") : "#ffffff"
             font.family: "Monocraft"
             font.pixelSize: 32
             font.bold: true
@@ -205,14 +187,14 @@ ColumnLayout {
                     width: 48
                     height: 26
                     radius: 6
-                    color: "#1e2230"
-                    border.color: "#78689d"
+                    color: (panel.theme.surface_container || "#1e2230")
+                    border.color: (panel.theme.primary || "#78689d")
                     border.width: 1
 
                     Text {
                         anchors.centerIn: parent
                         text: modelData + "m"
-                        color: "#cbd5e1"
+                        color: (panel.theme.foreground || "#cbd5e1")
                         font.family: "Monocraft"
                         font.pixelSize: 11
                     }
@@ -237,8 +219,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 height: 34
                 radius: 8
-                color: panel.timerRunning ? "#2a263d" : "#78689d"
-                border.color: "#78689d"
+                color: panel.timerRunning ? (panel.theme.surface_container_high || "#2a263d") : (panel.theme.primary || "#78689d")
+                border.color: (panel.theme.primary || "#78689d")
                 border.width: 1
 
                 Text {
@@ -262,14 +244,14 @@ ColumnLayout {
                 width: 80
                 height: 34
                 radius: 8
-                color: "#1e2230"
-                border.color: "#78689d"
+                color: (panel.theme.surface_container || "#1e2230")
+                border.color: (panel.theme.primary || "#78689d")
                 border.width: 1
 
                 Text {
                     anchors.centerIn: parent
                     text: "RESET"
-                    color: "#cbd5e1"
+                    color: (panel.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
                     font.pixelSize: 11
                 }
@@ -296,7 +278,7 @@ ColumnLayout {
         Text {
             Layout.alignment: Qt.AlignHCenter
             text: panel.formatStopwatch(panel.swTenths)
-            color: panel.swRunning ? "#a855f7" : "#ffffff"
+            color: panel.swRunning ? (panel.theme.secondary || "#a855f7") : "#ffffff"
             font.family: "Monocraft"
             font.pixelSize: 32
             font.bold: true
@@ -312,8 +294,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 height: 34
                 radius: 8
-                color: panel.swRunning ? "#2a263d" : "#78689d"
-                border.color: "#78689d"
+                color: panel.swRunning ? (panel.theme.surface_container_high || "#2a263d") : (panel.theme.primary || "#78689d")
+                border.color: (panel.theme.primary || "#78689d")
                 border.width: 1
 
                 Text {
@@ -334,14 +316,14 @@ ColumnLayout {
                 width: 80
                 height: 34
                 radius: 8
-                color: "#1e2230"
-                border.color: "#78689d"
+                color: (panel.theme.surface_container || "#1e2230")
+                border.color: (panel.theme.primary || "#78689d")
                 border.width: 1
 
                 Text {
                     anchors.centerIn: parent
                     text: "RESET"
-                    color: "#cbd5e1"
+                    color: (panel.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
                     font.pixelSize: 11
                 }

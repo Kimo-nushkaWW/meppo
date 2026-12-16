@@ -1,4 +1,4 @@
-{pkgs, ...}: {
+{pkgs, hostName ? "sicily", ...}: {
   #SERVICES
   #sddm
   services.displayManager.sddm = {
@@ -14,7 +14,7 @@
   services.blueman.enable = true;
   services.power-profiles-daemon.enable = true;
   services.jellyfin = {
-    enable = true;
+    enable = (hostName == "sicily");
     openFirewall = false;
     user = "jellyfin";
     group = "jellyfin";
@@ -54,7 +54,7 @@
   #PROGRAMS
   #steam
   programs.steam = {
-    enable = true;
+    enable = (hostName == "sicily");
   };
 
   #qylock

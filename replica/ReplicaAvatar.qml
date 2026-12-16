@@ -2,6 +2,7 @@ import QtQuick
 
 Item {
     id: avatar
+    property var theme: ({})
     property string mode: "idle"
     property string voiceState: "idle"
     property real micLevel: 0.0
@@ -29,16 +30,23 @@ Item {
 
     // Динамический цвет акцента: оранжевый (с микрофоном), красный (экран), фиолетовый (обычный)
     readonly property color accentColor: recordingMode === "mic"
-        ? "#f97316"
+        ? (theme.tertiary || "#f97316")
         : (recordingMode === "screen"
-            ? "#ef4444"
+            ? (theme.error || "#ef4444")
             : (awaitingConfirmation
-                ? "#f59e0b"
+                ? Qt.tint(theme.primary || "#78689d", "#77f59e0b")
                 : (voiceState === "listening"
-                ? "#38bdf8"
-                : (voiceState === "speaking" ? "#34d399" : ((voiceState === "processing" || voiceState === "thinking_hard") ? "#a855f7" : "#78689d")))))
+                    ? (theme.tertiary || "#38bdf8")
+                    : (voiceState === "speaking"
+                        ? Qt.lighter(theme.primary || "#78689d", 1.28)
+                        : ((voiceState === "processing" || voiceState === "thinking_hard")
+                            ? (theme.secondary || "#a855f7")
+                            : (theme.primary || "#78689d"))))))
 
-
+    onThemeChanged: {
+        earsCanvas.requestPaint();
+        faceCanvas.requestPaint();
+    }
     onAccentColorChanged: {
         earsCanvas.requestPaint();
         faceCanvas.requestPaint();
@@ -126,7 +134,7 @@ Item {
             var ctx = getContext("2d");
             ctx.clearRect(0, 0, width, height);
 
-            ctx.fillStyle = "#0e1017";
+            ctx.fillStyle = avatar.theme.surface || "#0e1017";
             ctx.strokeStyle = avatar.accentColor; // теперь берёт динамический цвет!
             ctx.lineWidth = 2;
             ctx.lineJoin = "round";
@@ -211,7 +219,7 @@ Item {
         width: parent.width * 0.68
         height: parent.height * 0.52
         radius: height / 2
-        color: "#0e1017"
+        color: avatar.theme.surface || "#0e1017"
         border.color: avatar.accentColor // динамическая обводка корпуса!
         border.width: (avatar.mode === "listening" || avatar.isRecording) ? 2.5 : 2
         clip: true
@@ -263,7 +271,7 @@ Item {
                 width: 10
                 height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : (avatar.voiceState === "speaking" ? 5 + avatar.speakingPulse * 3 : 4)
                 radius: 2
-                color: avatar.isRecording ? avatar.accentColor : "#ffffff"
+                color: avatar.isRecording ? avatar.accentColor : (avatar.theme.foreground || "#ffffff")
                 Behavior on height { NumberAnimation { duration: 150 } }
             }
 
@@ -272,7 +280,7 @@ Item {
                 width: 10
                 height: avatar.voiceState === "listening" ? (4 + avatar.micLevel * 6) : (avatar.voiceState === "speaking" ? 5 + avatar.speakingPulse * 3 : 4)
                 radius: 2
-                color: avatar.isRecording ? avatar.accentColor : "#ffffff"
+                color: avatar.isRecording ? avatar.accentColor : (avatar.theme.foreground || "#ffffff")
                 Behavior on height { NumberAnimation { duration: 150 } }
             }
         }

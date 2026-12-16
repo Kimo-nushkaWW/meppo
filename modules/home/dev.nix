@@ -187,4 +187,32 @@ in {
         requests
       ]))
   ];
+
+  home.shellAliases = {
+    check-all = "git -C ~/meppo add -A && nix build ~/meppo#nixosConfigurations.sicily.config.system.build.toplevel --dry-run && nix build ~/meppo#nixosConfigurations.ninkear.config.system.build.toplevel --dry-run && nix flake check ~/meppo";
+    sync-push = "check-all && git -C ~/meppo commit -m "chore: sync patch" && git -C ~/meppo push";
+  };
+
+  systemd.user.services.meppo-git-pull = {
+    Unit = {
+      Description = "Auto fast-forward pull meppo repo on desktop";
+      After = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.bash}/bin/bash -c 'cd ~/meppo && [ "$(hostname)" = "sicily" ] && git diff --quiet && git diff --cached --quiet && before=$(git rev-parse HEAD) && git pull --ff-only && after=$(git rev-parse HEAD) && [ "$before" != "$after" ] && notify-send "meppo" "Прилетел новый патч с ноутбука — выполни nrs"'";
+    };
+  };
+
+  systemd.user.timers.meppo-git-pull = {
+    Unit = {
+      Description = "Periodic git pull for meppo on desktop";
+    };
+    Timer = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "10min";
+    };
+    Install.WantedBy = [ "timers.target" ];
+  };
+
 }

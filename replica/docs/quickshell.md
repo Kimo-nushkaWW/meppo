@@ -158,21 +158,22 @@ animation frame. `setText()` is appropriate for explicit state changes such as p
 a screen surface, input/focus, avatar, and panel placement. Module files are panels,
 not new shell roots. Pass state through required properties and signals rather than
 reaching across IDs from unrelated QML files.
-Generated modules use this contract:
+Generated modules use this contract (always bind colors to `theme` from Matugen):
 ```qml
 import QtQuick
 import QtQuick.Layouts
 ColumnLayout {
     id: panel
+    property var theme: ({})
     signal closeRequested()
     Keys.onEscapePressed: closeRequested()
 
     Rectangle {
         Layout.fillWidth: true
-        color: "#1e2230"
-        border.color: "#78689d"
+        color: panel.theme.surface_container || "#1e2230"
+        border.color: panel.theme.primary || "#78689d"
         radius: 10
-        Text { anchors.centerIn: parent; color: "#ffffff"; font.family: "Monocraft" }
+        Text { anchors.centerIn: parent; color: panel.theme.foreground || "#ffffff"; font.family: "Monocraft" }
     }
 }
 ```
@@ -212,6 +213,5 @@ built-in registry.
 ```
 
 The writer clamps width to 280–700 and height to 240–650. Keep the module root a
-`ColumnLayout`, expose `signal closeRequested()`, use Monocraft and the existing dark
-palette (`#11131a`, `#1e2230`, `#78689d`, `#ffffff`), and leave screen/focus/layer
+`ColumnLayout`, declare `property var theme: ({})`, expose `signal closeRequested()`, use Monocraft and Matugen theme tokens (`theme.surface`, `theme.surface_container`, `theme.surface_container_high`, `theme.primary`, `theme.secondary`, `theme.foreground`, `theme.muted`, `theme.border`, `theme.outline`, `theme.error` with dark fallbacks), and leave screen/focus/layer
 ownership to `ScreenOverlay.qml`.

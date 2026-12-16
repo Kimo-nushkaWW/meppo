@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 
 ColumnLayout {
+    property var theme: ({})
     id: root
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -191,13 +192,13 @@ ColumnLayout {
             radius: 4
             color: !root.connected ? "#f7768e"
                 : (root.awaitingConfirmation ? "#e0af68"
-                : (root.runtimeState === "idle" ? "#9ece6a" : "#7aa2f7"))
+                : (root.runtimeState === "idle" ? "#9ece6a" : (root.theme.primary || "#7aa2f7")))
         }
 
         Text {
             Layout.fillWidth: true
             text: root.connected ? root.stateLabel(root.runtimeState) : "CONNECTING..."
-            color: "#8b93a6"
+            color: (root.theme.muted || "#8b93a6")
             font.family: "Monocraft"
             font.pixelSize: 11
             elide: Text.ElideRight
@@ -239,8 +240,8 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         radius: 8
-        color: "#121318"
-        border.color: "#2d313d"
+        color: (root.theme.surface || "#121318")
+        border.color: (root.theme.outline || "#2d313d")
         border.width: 1
         clip: true
 
@@ -267,10 +268,10 @@ ColumnLayout {
                     anchors.right: role === "user" ? parent.right : undefined
                     anchors.left: role !== "user" ? parent.left : undefined
                     radius: 8
-                    color: role === "user" ? "#1f2536"
-                        : (role === "error" ? "#2a181e" : "#1b1d24")
-                    border.color: role === "user" ? "#41527d"
-                        : (role === "error" ? "#f7768e" : "#2d313d")
+                    color: role === "user" ? (root.theme.surface_container_high || "#1f2536")
+                        : (role === "error" ? "#2a181e" : (root.theme.surface_container || "#1b1d24"))
+                    border.color: role === "user" ? (root.theme.primary || "#41527d")
+                        : (role === "error" ? "#f7768e" : (root.theme.outline || "#2d313d"))
                     border.width: 1
 
                     Column {
@@ -283,7 +284,7 @@ ColumnLayout {
                         Text {
                             id: roleLabel
                             text: role === "user" ? "YOU" : (role === "error" ? "ERROR" : "REPLICA")
-                            color: role === "user" ? "#7aa2f7"
+                            color: role === "user" ? (root.theme.primary || "#7aa2f7")
                                 : (role === "error" ? "#f7768e" : "#9ece6a")
                             font.family: "Monocraft"
                             font.pixelSize: 9
@@ -294,13 +295,13 @@ ColumnLayout {
                             id: bodyEdit
                             width: Math.min(chatList.width * 0.88 - 20, implicitWidth)
                             text: msgText
-                            color: "#e4e7f0"
+                            color: (root.theme.foreground || "#e4e7f0")
                             font.family: "Monocraft"
                             font.pixelSize: 11
                             wrapMode: TextEdit.Wrap
                             readOnly: true
                             selectByMouse: true
-                            selectionColor: "#41527d"
+                            selectionColor: (root.theme.primary || "#41527d")
                             selectedTextColor: "#ffffff"
                         }
                     }
@@ -312,7 +313,7 @@ ColumnLayout {
             anchors.centerIn: parent
             visible: chatList.count === 0
             text: "Type a message to Replica..."
-            color: "#565f73"
+            color: (root.theme.muted || "#565f73")
             font.family: "Monocraft"
             font.pixelSize: 11
         }
@@ -382,8 +383,8 @@ ColumnLayout {
             Layout.fillWidth: true
             height: 36
             radius: 8
-            color: "#1b1d24"
-            border.color: inputField.activeFocus ? "#7aa2f7" : "#2d313d"
+            color: (root.theme.surface_container || "#1b1d24")
+            border.color: inputField.activeFocus ? (root.theme.primary || "#7aa2f7") : (root.theme.outline || "#2d313d")
             border.width: 1
             clip: true
 
@@ -393,7 +394,7 @@ ColumnLayout {
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
                 verticalAlignment: TextInput.AlignVCenter
-                color: "#e4e7f0"
+                color: (root.theme.foreground || "#e4e7f0")
                 font.family: "Monocraft"
                 font.pixelSize: 12
                 selectByMouse: true
@@ -414,7 +415,7 @@ ColumnLayout {
                 verticalAlignment: Text.AlignVCenter
                 visible: inputField.text.length === 0
                 text: "Enter command or question..."
-                color: "#565f73"
+                color: (root.theme.muted || "#565f73")
                 font.family: "Monocraft"
                 font.pixelSize: 11
             }
@@ -425,13 +426,13 @@ ColumnLayout {
             height: 36
             radius: 8
             color: sendMouse.containsMouse ? "#33467c" : "#242d47"
-            border.color: "#7aa2f7"
+            border.color: (root.theme.primary || "#7aa2f7")
             border.width: 1
 
             Text {
                 anchors.centerIn: parent
                 text: "->"
-                color: "#e4e7f0"
+                color: (root.theme.foreground || "#e4e7f0")
                 font.family: "Monocraft"
                 font.pixelSize: 12
                 font.bold: true

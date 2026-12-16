@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 
 ColumnLayout {
+    property var theme: ({})
     id: panel
     spacing: 12
 
@@ -21,8 +22,8 @@ ColumnLayout {
         Layout.fillWidth: true
 
         Text {
-            text: "REPLICA // NOTIFICATIONS (" + notifList.count + ")"
-            color: "#78689d"
+            text: "Notifications (" + notifList.count + ")"
+            color: (panel.theme.primary || "#78689d")
             font.family: "Monocraft"
             font.pixelSize: 13
             font.bold: true
@@ -34,15 +35,15 @@ ColumnLayout {
             width: 84
             height: 26
             radius: 6
-            color: clearMouse.containsMouse ? "#2a263d" : "#1e2230"
-            border.color: "#78689d"
+            color: clearMouse.containsMouse ? (panel.theme.surface_container_high || "#2a263d") : (panel.theme.surface_container || "#1e2230")
+            border.color: (panel.theme.primary || "#78689d")
             border.width: 1
             visible: notifList.count > 0
 
             Text {
                 anchors.centerIn: parent
                 text: "CLEAR"
-                color: "#cbd5e1"
+                color: (panel.theme.foreground || "#cbd5e1")
                 font.family: "Monocraft"
                 font.pixelSize: 11
             }
@@ -65,7 +66,7 @@ ColumnLayout {
         Text {
             anchors.centerIn: parent
             text: "NO NOTIFICATIONS"
-            color: "#64748b"
+            color: (panel.theme.muted || "#64748b")
             font.family: "Monocraft"
             font.pixelSize: 13
         }
@@ -86,8 +87,8 @@ ColumnLayout {
             width: notifList.width
             height: contentCol.implicitHeight + 20
             radius: 10
-            color: "#1e2230"
-            border.color: "#78689d"
+            color: (panel.theme.surface_container || "#1e2230")
+            border.color: (panel.theme.primary || "#78689d")
             border.width: 1
 
             ColumnLayout {
@@ -103,7 +104,7 @@ ColumnLayout {
 
                     Text {
                         text: modelData.appName || "Система"
-                        color: "#78689d"
+                        color: (panel.theme.primary || "#78689d")
                         font.family: "Monocraft"
                         font.pixelSize: 11
                         font.bold: true
@@ -113,7 +114,7 @@ ColumnLayout {
                     // Кнопка закрытия одного уведомления
                     Text {
                         text: "✕"
-                        color: "#94a3b8"
+                        color: (panel.theme.muted || "#94a3b8")
                         font.family: "Monocraft"
                         font.pixelSize: 12
 
@@ -139,7 +140,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: modelData.body
-                    color: "#cbd5e1"
+                    color: (panel.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
                     font.pixelSize: 11
                     wrapMode: Text.Wrap

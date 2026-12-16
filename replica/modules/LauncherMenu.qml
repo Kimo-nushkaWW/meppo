@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 
 ColumnLayout {
+    property var theme: ({})
     id: launcher
     spacing: 12
 
@@ -50,21 +51,12 @@ ColumnLayout {
         }
     }
 
-    Text {
-        text: "REPLICA // LAUNCHER"
-        color: '#78689d'
-        font.family: "Monocraft"
-        Layout.alignment: Qt.AlignHCenter
-        font.pixelSize: 13
-        font.bold: true
-    }
-
     Rectangle {
         Layout.fillWidth: true
         height: 40
         radius: 10
-        color: "#1e2230"
-        border.color: '#78689d'
+        color: (launcher.theme.surface_container || "#1e2230")
+        border.color: (launcher.theme.primary || "#78689d")
         border.width: 1
 
         TextInput {
@@ -74,7 +66,7 @@ ColumnLayout {
             anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: 12
             anchors.rightMargin: 12
-            color: "#78689d"
+            color: (launcher.theme.primary || "#78689d")
             font.family: "Monocraft"
             font.pixelSize: 14
             clip: true
@@ -110,8 +102,8 @@ ColumnLayout {
             radius: 8
 
             readonly property bool isSelected: ListView.isCurrentItem
-            color: isSelected ? "#2a263d" : "transparent"
-            border.color: isSelected ? "#78689d" : "transparent"
+            color: isSelected ? (launcher.theme.surface_container_high || "#2a263d") : "transparent"
+            border.color: isSelected ? (launcher.theme.primary || "#78689d") : "transparent"
             border.width: 1
 
             RowLayout {
@@ -130,7 +122,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: modelData.name
-                    color: isSelected ? "#ffffff" : "#cbd5e1"
+                    color: isSelected ? "#ffffff" : (launcher.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
                     font.pixelSize: 13
                     elide: Text.ElideRight

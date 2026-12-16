@@ -1,6 +1,6 @@
-{...}: {
+{hostName ? "sicily", ...}: {
   networking = {
-    hostName = "sicily";
+    inherit hostName;
     networkmanager.enable = true;
   };
 

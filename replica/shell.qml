@@ -14,7 +14,7 @@ ShellRoot {
     property var modulesRegistry: [
         {
             id: "llm",
-            name: "NEURAL BRAIN",
+            name: "Neural Brain",
             desc: "Local Qwen 2.5 AI (uses ~2GB VRAM)",
             type: "service",
             file: "",
@@ -25,7 +25,7 @@ ShellRoot {
         },
         {
             id: "clock",
-            name: "CLOCK & TIMER",
+            name: "Timer",
             desc: "Floating HUD clock and timer",
             type: "panel",
             file: "modules/ClockPanel.qml",
@@ -36,7 +36,7 @@ ShellRoot {
         },
         {
             id: "tray",
-            name: "ORBITAL TRAY",
+            name: "Orbital Tray",
             desc: "Background apps orbiting Replica",
             type: "service",
             file: "",
@@ -47,7 +47,7 @@ ShellRoot {
         },
         {
             id: "launcher",
-            name: "APPS",
+            name: "Apps",
             desc: "Search and launch applications",
             type: "panel",
             file: "modules/LauncherMenu.qml",
@@ -58,7 +58,7 @@ ShellRoot {
         },
         {
             id: "notifications",
-            name: "NOTIFICATIONS",
+            name: "Notifications",
             desc: "Popups and notification history",
             type: "panel",
             file: "modules/NotificationPanel.qml",
@@ -69,7 +69,7 @@ ShellRoot {
         },
         {
             id: "dodge",
-            name: "AUTO DODGE",
+            name: "Auto Dodge",
             desc: "Avoid overlapping windows",
             type: "service",
             file: "",
@@ -79,6 +79,88 @@ ShellRoot {
             pinned: false
         }
     ]
+
+    property var baseColors: ({
+        background: "#11131a",
+        surface: "#11131a",
+        surface_container: "#1b1d24",
+        surface_container_high: "#252834",
+        foreground: "#e6e8ef",
+        muted: "#94a3b8",
+        primary: "#7aa2f7",
+        on_primary: "#11131a",
+        secondary: "#bb9af7",
+        tertiary: "#9ece6a",
+        border: "#78689d",
+        outline: "#3b4052",
+        error: "#f7768e"
+    })
+    property var matugenColors: ({})
+    property var overrideColors: ({})
+    readonly property var theme: Object.assign({}, baseColors, matugenColors, overrideColors)
+
+    FileView {
+        id: matugenColorsFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/colors.json"
+        blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(matugenColorsFile.text());
+                if (parsed && typeof parsed === "object") root.matugenColors = parsed;
+            } catch (e) {}
+        }
+    }
+
+    FileView {
+        id: customOverridesFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/custom_overrides.json"
+        blockLoading: true
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(customOverridesFile.text());
+                if (parsed && typeof parsed === "object") root.overrideColors = parsed;
+            } catch (e) {}
+        }
+    }
+
+    property var savedWindowGeometry: ({})
+
+    FileView {
+        id: windowGeometryFile
+        path: Quickshell.env("HOME") + "/.local/state/replica/window_geometry.json"
+        blockLoading: true
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(windowGeometryFile.text());
+                if (parsed && typeof parsed === "object") root.savedWindowGeometry = parsed;
+            } catch (e) {}
+        }
+    }
+
+    function saveWindowGeometry(modId, w, h, offsetX, offsetY) {
+        if (!modId) return;
+        const next = Object.assign({}, root.savedWindowGeometry);
+        next[modId] = {
+            w: Math.round(w),
+            h: Math.round(h),
+            offsetX: Math.round(offsetX),
+            offsetY: Math.round(offsetY)
+        };
+        root.savedWindowGeometry = next;
+        windowGeometryFile.setText(JSON.stringify(next, null, 2));
+    }
+
+    function resetWindowGeometry(modId) {
+        if (!modId) return;
+        const next = Object.assign({}, root.savedWindowGeometry);
+        delete next[modId];
+        root.savedWindowGeometry = next;
+        windowGeometryFile.setText(JSON.stringify(next, null, 2));
+    }
 
     property var savedModuleStates: ({})
 
@@ -117,7 +199,6 @@ ShellRoot {
                     if (saved && typeof saved === "object") {
                         root.savedModuleStates = saved;
                         root.modulesRegistry = root.applySavedStates(root.modulesRegistry);
-                        root.restorePinnedMode();
                     }
                 }
             } catch (e) {}
@@ -140,7 +221,6 @@ ShellRoot {
                     if (Array.isArray(customList)) {
                         const baseModules = root.modulesRegistry.filter(m => !m.id.startsWith("custom_"));
                         root.modulesRegistry = root.applySavedStates(baseModules.concat(customList));
-                        root.restorePinnedMode();
                     }
                 }
             } catch (e) {}
@@ -279,6 +359,7 @@ ShellRoot {
             targetScreen: modelData
 
             mode: root.mode
+            theme: root.theme
             isExpanded: root.isExpanded
             recordingMode: root.recordingController.recordingMode
             voiceState: root.assistantController.state
@@ -293,6 +374,7 @@ ShellRoot {
             globalY: root.globalY
             notifManager: root.notifManager
             modulesRegistry: root.modulesRegistry
+            savedWindowGeometry: root.savedWindowGeometry
             notificationsEnabled: root.isModuleEnabled("notifications")
             trayEnabled: root.isModuleEnabled("tray")
             clockEnabled: root.isModuleEnabled("clock")
@@ -305,6 +387,8 @@ ShellRoot {
             onFocusedModeRequested: (newMode) => root.setModeOnFocusedOutput(newMode)
             onToggleModuleRequested: (modId) => root.toggleModule(modId)
             onTogglePinRequested: (modId) => root.toggleModulePinned(modId)
+            onSaveGeometryRequested: (modId, w, h, ox, oy) => root.saveWindowGeometry(modId, w, h, ox, oy)
+            onResetGeometryRequested: (modId) => root.resetWindowGeometry(modId)
             onStopRecordingRequested: root.recordingController.stop()
             onToggleVoiceRequested: root.assistantController.toggleListening()
         }

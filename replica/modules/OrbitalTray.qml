@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Layouts
 
 Item {
+    property var theme: ({})
     id: orbit
 
     width: 180
@@ -14,8 +15,8 @@ Item {
     property bool clockEnabled: false
     property bool statusEnabled: true
     property string statusIcon: "○"
-    property color statusColor: "#cbd5e1"
-    property color statusBorderColor: "#78689d"
+    property color statusColor: (orbit.theme.foreground || "#cbd5e1")
+    property color statusBorderColor: (orbit.theme.primary || "#78689d")
     signal openClockRequested()
     signal statusClicked()
 
@@ -75,8 +76,8 @@ Item {
         width: 30
         height: 30
         radius: 15
-        color: statusMouse.containsMouse ? "#252136" : "#11131a"
-        border.color: statusMouse.containsMouse ? "#a855f7" : orbit.statusBorderColor
+        color: statusMouse.containsMouse ? (orbit.theme.surface_container_high || "#252136") : (orbit.theme.surface || "#11131a")
+        border.color: statusMouse.containsMouse ? (orbit.theme.secondary || "#a855f7") : orbit.statusBorderColor
         border.width: 1.5
 
         readonly property real slotIndex: 0
@@ -123,8 +124,8 @@ Item {
         width: 46
         height: 24
         radius: 12
-        color: clockMouse.containsMouse ? "#252136" : "#11131a"
-        border.color: clockMouse.containsMouse ? "#a855f7" : "#78689d"
+        color: clockMouse.containsMouse ? (orbit.theme.surface_container_high || "#252136") : (orbit.theme.surface || "#11131a")
+        border.color: clockMouse.containsMouse ? (orbit.theme.secondary || "#a855f7") : (orbit.theme.primary || "#78689d")
         border.width: 1.5
 
         readonly property real currentRad: orbit.orbitAngle * Math.PI / 180
@@ -176,8 +177,8 @@ Item {
             width: 30
             height: 30
             radius: 15
-            color: satMouse.containsMouse ? "#252136" : "#11131a"
-            border.color: satMouse.containsMouse ? "#a855f7" : "#78689d"
+            color: satMouse.containsMouse ? (orbit.theme.surface_container_high || "#252136") : (orbit.theme.surface || "#11131a")
+            border.color: satMouse.containsMouse ? (orbit.theme.secondary || "#a855f7") : (orbit.theme.primary || "#78689d")
             border.width: 1.5
 
             // Сдвигаем индекс на +1, если 0-й слот занят капсулой времени
@@ -257,8 +258,8 @@ Item {
         width: Math.max(170, menuCol.implicitWidth + 16)
         height: menuCol.implicitHeight + 16
         radius: 12
-        color: "#11131a"
-        border.color: "#78689d"
+        color: (orbit.theme.surface || "#11131a")
+        border.color: (orbit.theme.primary || "#78689d")
         border.width: 1.5
 
         MouseArea {
@@ -290,7 +291,7 @@ Item {
                         anchors.centerIn: parent
                         width: parent.width - 8
                         height: 1
-                        color: "#2d3246"
+                        color: (orbit.theme.outline || "#2d3246")
                         visible: modelData.isSeparator
                     }
 
@@ -298,7 +299,7 @@ Item {
                         anchors.fill: parent
                         radius: 6
                         visible: !modelData.isSeparator
-                        color: itemMouse.containsMouse && modelData.enabled ? "#252136" : "transparent"
+                        color: itemMouse.containsMouse && modelData.enabled ? (orbit.theme.surface_container_high || "#252136") : "transparent"
 
                         Text {
                             id: itemText
@@ -306,7 +307,7 @@ Item {
                             anchors.left: parent.left
                             anchors.leftMargin: 8
                             text: modelData.text.replace(/&/g, "")
-                            color: modelData.enabled ? (itemMouse.containsMouse ? "#ffffff" : "#cbd5e1") : "#475569"
+                            color: modelData.enabled ? (itemMouse.containsMouse ? "#ffffff" : (orbit.theme.foreground || "#cbd5e1")) : "#475569"
                             font.family: "Monocraft"
                             font.pixelSize: 11
                         }

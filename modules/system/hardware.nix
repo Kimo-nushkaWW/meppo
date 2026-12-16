@@ -1,4 +1,4 @@
-{pkgs, ...}: {
+{pkgs, lib, hostName ? "sicily", ...}: {
   #NIRI
   programs.niri.enable = true;
 
@@ -20,9 +20,9 @@
     enable32Bit = true;
   };
 
-  programs.gamemode.enable = true;
+  programs.gamemode.enable = (hostName == "sicily");
 
-  services.lact.enable = true;
+  services.lact.enable = (hostName == "sicily");
 
   #LIB
   programs.nix-ld.enable = true;
@@ -72,5 +72,6 @@
   nixpkgs.config.allowUnfree = true;
   security.rtkit.enable = true;
   hardware.i2c.enable = true;
-  powerManagement.cpuFreqGovernor = "performance";
+  powerManagement.cpuFreqGovernor = if hostName == "sicily" then "performance" else "ondemand";
+  zramSwap.enable = (hostName == "ninkear");
 }

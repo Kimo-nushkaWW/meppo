@@ -9,6 +9,7 @@ PanelWindow {
     required property bool clockEnabled
     required property var targetScreen
     required property string mode
+    required property var theme
     required property bool isExpanded
     required property var activeModule
     required property string activeScreenName
@@ -17,6 +18,7 @@ PanelWindow {
     required property real globalY
     required property var notifManager
     required property var modulesRegistry
+    required property var savedWindowGeometry
     required property bool notificationsEnabled
     required property bool trayEnabled
     required property string recordingMode
@@ -31,6 +33,8 @@ PanelWindow {
     signal focusedModeRequested(string newMode)
     signal toggleModuleRequested(string modId)
     signal togglePinRequested(string modId)
+    signal saveGeometryRequested(string modId, real w, real h, real offsetX, real offsetY)
+    signal resetGeometryRequested(string modId)
     signal toggleVoiceRequested()
     signal stopRecordingRequested()
 
@@ -40,9 +44,40 @@ PanelWindow {
         ? (win.screen.name === win.activeScreenName)
         : (win.replicaScreen.name === win.screen.name)
 
-    // Размеры раскрытого окна берутся из реестра модулей (по умолчанию 460x380)
-    readonly property real targetWidth: win.activeModule ? win.activeModule.w : 460
-    readonly property real targetHeight: win.activeModule ? win.activeModule.h : 380
+    readonly property string currentWindowId: win.isExpanded ? win.mode : ""
+    readonly property var currentGeom: (win.currentWindowId && win.savedWindowGeometry && win.savedWindowGeometry[win.currentWindowId])
+        ? win.savedWindowGeometry[win.currentWindowId]
+        : null
+
+    readonly property real defaultWidth: win.activeModule ? Math.max(win.activeModule.w, win.mode === "chat" ? 500 : 440) : 450
+    readonly property real defaultHeight: win.activeModule ? Math.max(win.activeModule.h, win.mode === "chat" ? 520 : (win.mode === "launcher" ? 480 : 420)) : 255
+
+    property real customWidth: currentGeom && currentGeom.w ? currentGeom.w : defaultWidth
+    property real customHeight: currentGeom && currentGeom.h ? currentGeom.h : defaultHeight
+    property real customOffsetX: currentGeom && currentGeom.offsetX !== undefined ? currentGeom.offsetX : 0
+    property real customOffsetY: currentGeom && currentGeom.offsetY !== undefined ? currentGeom.offsetY : 0
+
+    onCurrentGeomChanged: {
+        customWidth = currentGeom && currentGeom.w ? currentGeom.w : defaultWidth;
+        customHeight = currentGeom && currentGeom.h ? currentGeom.h : defaultHeight;
+        customOffsetX = currentGeom && currentGeom.offsetX !== undefined ? currentGeom.offsetX : 0;
+        customOffsetY = currentGeom && currentGeom.offsetY !== undefined ? currentGeom.offsetY : 0;
+    }
+
+    readonly property real contentMinHeight: (win.mode !== "modules" && dynamicModuleLoader.item && dynamicModuleLoader.item.implicitHeight > 0)
+        ? (dynamicModuleLoader.item.implicitHeight + 62)
+        : (win.mode === "modules" ? 255 : 320)
+    readonly property real minWinWidth: 340
+    readonly property real minWinHeight: Math.max(255, Math.min(win.height - 32, contentMinHeight))
+
+    readonly property real targetWidth: Math.max(minWinWidth, Math.min(win.width - 32, customWidth))
+    readonly property real targetHeight: Math.max(minWinHeight, Math.min(win.height - 32, customHeight))
+    readonly property bool isWindowInteracting: windowDragArea.pressed || resizeRightArea.pressed || resizeBottomArea.pressed || resizeCornerArea.pressed
+
+    function commitWindowGeometry() {
+        if (!win.currentWindowId) return;
+        win.saveGeometryRequested(win.currentWindowId, win.customWidth, win.customHeight, win.customOffsetX, win.customOffsetY);
+    }
 
     anchors { top: true; left: true; right: true; bottom: true }
     color: "transparent"
@@ -117,6 +152,7 @@ PanelWindow {
 
     OrbitalTray {
         id: orbitalTray
+        theme: win.theme
         z: 25
         visible: (win.replicaScreen.name === win.screen.name) && !win.isExpanded
         clockEnabled: win.clockEnabled
@@ -124,14 +160,14 @@ PanelWindow {
             : (win.voiceState === "listening" ? "●"
                 : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "⋯"
                     : (win.voiceState === "speaking" ? "▶" : "○")))
-        statusColor: win.awaitingConfirmation ? "#fbbf24"
-            : (win.voiceState === "listening" ? "#38bdf8"
-                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "#c084fc"
-                    : (win.voiceState === "speaking" ? "#4ade80" : "#cbd5e1")))
-        statusBorderColor: win.awaitingConfirmation ? "#f59e0b"
-            : (win.voiceState === "listening" ? "#38bdf8"
-                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "#a855f7"
-                    : (win.voiceState === "speaking" ? "#4ade80" : "#78689d")))
+        statusColor: win.awaitingConfirmation ? Qt.tint(win.theme.primary || "#78689d", "#77fbbf24")
+            : (win.voiceState === "listening" ? (win.theme.tertiary || "#38bdf8")
+                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? (win.theme.secondary || "#c084fc")
+                    : (win.voiceState === "speaking" ? Qt.lighter(win.theme.primary || "#78689d", 1.28) : (win.theme.foreground || "#cbd5e1"))))
+        statusBorderColor: win.awaitingConfirmation ? Qt.tint(win.theme.primary || "#78689d", "#77f59e0b")
+            : (win.voiceState === "listening" ? (win.theme.tertiary || "#38bdf8")
+                : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? (win.theme.secondary || "#a855f7")
+                    : (win.voiceState === "speaking" ? Qt.lighter(win.theme.primary || "#78689d", 1.28) : (win.theme.primary || "#78689d"))))
 
         x: replicaBody.x + (replicaBody.width / 2) - (width / 2)
         y: replicaBody.y + (replicaBody.height / 2) - (height / 2)
@@ -144,6 +180,7 @@ PanelWindow {
     // Облачко уведомлений (показывается только если включён модуль уведомлений)
     NotificationToast {
         id: toastBubble
+        theme: win.theme
         isShowing: win.notificationsEnabled && Boolean(win.notifManager?.popupVisible) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
         updateTrigger: win.notifManager?.updateTrigger ?? 0
         notification: win.notifManager?.latestNotification ?? null
@@ -175,31 +212,38 @@ PanelWindow {
         visible: win.isTargetScreen || (!win.isExpanded && Math.abs(win.globalX - win.screen.x) < win.width)
 
         x: (win.isExpanded && win.isTargetScreen)
-            ? (win.width - width) / 2
+            ? Math.max(12, Math.min(win.width - win.targetWidth - 12, ((win.width - win.targetWidth) / 2) + win.customOffsetX))
             : (win.globalX - win.screen.x)
 
         y: (win.isExpanded && win.isTargetScreen)
-            ? (win.height - height) / 2
+            ? Math.max(12, Math.min(win.height - win.targetHeight - 12, ((win.height - win.targetHeight) / 2) + win.customOffsetY))
             : (win.globalY - win.screen.y)
 
         width: (win.isExpanded && win.isTargetScreen) ? win.targetWidth : 86
         height: (win.isExpanded && win.isTargetScreen) ? win.targetHeight : 76
-        radius: (win.isExpanded && win.isTargetScreen) ? 24 : height / 2
+        radius: (win.isExpanded && win.isTargetScreen) ? 18 : height / 2
+        clip: win.isExpanded && win.isTargetScreen
 
-        color: (win.isExpanded && win.isTargetScreen) ? "#11131a" : "transparent"
-        border.color: (win.isExpanded && win.isTargetScreen) ? "#78689d" : "transparent"
-        border.width: (win.isExpanded && win.isTargetScreen) ? 2 : 0
+        color: (win.isExpanded && win.isTargetScreen) ? (win.theme.surface || "#11131a") : "transparent"
+        border.color: (win.isExpanded && win.isTargetScreen) ? (win.theme.outline || "#2d3246") : "transparent"
+        border.width: (win.isExpanded && win.isTargetScreen) ? 1 : 0
 
         Behavior on x {
-            enabled: !dragArea.pressed
-            NumberAnimation { duration: 400; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
+            enabled: !dragArea.pressed && !win.isWindowInteracting
+            NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
         }
         Behavior on y {
-            enabled: !dragArea.pressed
-            NumberAnimation { duration: 400; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
+            enabled: !dragArea.pressed && !win.isWindowInteracting
+            NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
         }
-        Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
-        Behavior on height { NumberAnimation { duration: 400; easing.type: Easing.OutBack; easing.overshoot: 0.8 } }
+        Behavior on width {
+            enabled: !win.isWindowInteracting
+            NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
+        }
+        Behavior on height {
+            enabled: !win.isWindowInteracting
+            NumberAnimation { duration: 340; easing.type: Easing.OutCubic }
+        }
         Behavior on radius { NumberAnimation { duration: 350; easing.type: Easing.OutCubic } }
         Behavior on color { ColorAnimation { duration: 250 } }
 
@@ -210,6 +254,7 @@ PanelWindow {
 
         ReplicaAvatar {
             anchors.fill: parent
+            theme: win.theme
             voiceState: win.voiceState
             micLevel: win.micLevel
             awaitingConfirmation: win.awaitingConfirmation
@@ -271,13 +316,269 @@ PanelWindow {
             }
         }
 
+        Rectangle {
+            id: windowHeader
+            visible: win.isExpanded && win.isTargetScreen
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 36
+            color: "transparent"
+            z: 40
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                height: 1
+                color: win.theme.outline || "#2d3246"
+                opacity: 0.6
+            }
+
+            MouseArea {
+                id: windowDragArea
+                anchors.fill: parent
+                anchors.rightMargin: 110
+                cursorShape: Qt.SizeAllCursor
+                property real startMouseX: 0
+                property real startMouseY: 0
+                property real startOffX: 0
+                property real startOffY: 0
+                onPressed: (mouse) => {
+                    const g = mapToGlobal(mouse.x, mouse.y);
+                    startMouseX = g.x;
+                    startMouseY = g.y;
+                    startOffX = win.customOffsetX;
+                    startOffY = win.customOffsetY;
+                }
+                onPositionChanged: (mouse) => {
+                    if (pressed) {
+                        const g = mapToGlobal(mouse.x, mouse.y);
+                        win.customOffsetX = startOffX + (g.x - startMouseX);
+                        win.customOffsetY = startOffY + (g.y - startMouseY);
+                    }
+                }
+                onReleased: win.commitWindowGeometry()
+            }
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+
+                Rectangle {
+                    width: 6
+                    height: 6
+                    radius: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: win.theme.primary || "#78689d"
+                }
+
+                Text {
+                    text: win.mode === "modules" ? "Control Center" : (win.activeModule ? win.activeModule.name : win.mode)
+                    color: win.theme.foreground || "#e6e8ef"
+                    font.family: "Monocraft"
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Rectangle {
+                    visible: win.mode === "modules"
+                    width: 22
+                    height: 20
+                    radius: 5
+                    color: hubCfgMouse.containsMouse ? (win.theme.surface_container_high || "#252136") : (win.theme.surface_container || "#1e2230")
+                    border.color: win.theme.outline || "#3b4052"
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "⚙"
+                        color: win.theme.foreground || "#e6e8ef"
+                        font.pixelSize: 11
+                    }
+
+                    MouseArea {
+                        id: hubCfgMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: moduleHubItem.toggleSettingsView()
+                    }
+                }
+
+                Rectangle {
+                    visible: win.currentGeom !== null
+                    width: resetLabel.implicitWidth + 12
+                    height: 20
+                    radius: 5
+                    color: resetSizeMouse.containsMouse ? (win.theme.surface_container_high || "#252136") : (win.theme.surface_container || "#1e2230")
+                    border.color: win.theme.outline || "#3b4052"
+                    border.width: 1
+
+                    Text {
+                        id: resetLabel
+                        anchors.centerIn: parent
+                        text: "RESET"
+                        color: win.theme.muted || "#94a3b8"
+                        font.family: "Monocraft"
+                        font.pixelSize: 9
+                    }
+
+                    MouseArea {
+                        id: resetSizeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.resetGeometryRequested(win.currentWindowId)
+                    }
+                }
+
+                Rectangle {
+                    width: 22
+                    height: 20
+                    radius: 5
+                    color: closeWinMouse.containsMouse ? (win.theme.error || "#f7768e") : (win.theme.surface_container || "#1e2230")
+                    border.color: win.theme.outline || "#3b4052"
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "✕"
+                        color: closeWinMouse.containsMouse ? (win.theme.on_primary || "#11131a") : (win.theme.foreground || "#e6e8ef")
+                        font.family: "Monocraft"
+                        font.pixelSize: 10
+                    }
+
+                    MouseArea {
+                        id: closeWinMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.modeRequested("idle")
+                    }
+                }
+            }
+        }
+
+        MouseArea {
+            id: resizeRightArea
+            visible: win.isExpanded && win.isTargetScreen
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 36
+            anchors.bottomMargin: 16
+            width: 8
+            z: 45
+            cursorShape: Qt.SizeHorCursor
+            property real startX: 0
+            property real startW: 0
+            onPressed: (mouse) => {
+                startX = mapToGlobal(mouse.x, mouse.y).x;
+                startW = win.targetWidth;
+            }
+            onPositionChanged: (mouse) => {
+                if (pressed) {
+                    const dx = mapToGlobal(mouse.x, mouse.y).x - startX;
+                    win.customWidth = Math.max(win.minWinWidth, Math.min(win.width - 32, startW + dx));
+                }
+            }
+            onReleased: win.commitWindowGeometry()
+        }
+
+        MouseArea {
+            id: resizeBottomArea
+            visible: win.isExpanded && win.isTargetScreen
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            height: 8
+            z: 45
+            cursorShape: Qt.SizeVerCursor
+            property real startY: 0
+            property real startH: 0
+            onPressed: (mouse) => {
+                startY = mapToGlobal(mouse.x, mouse.y).y;
+                startH = win.targetHeight;
+            }
+            onPositionChanged: (mouse) => {
+                if (pressed) {
+                    const dy = mapToGlobal(mouse.x, mouse.y).y - startY;
+                    win.customHeight = Math.max(win.minWinHeight, Math.min(win.height - 32, startH + dy));
+                }
+            }
+            onReleased: win.commitWindowGeometry()
+        }
+
+        Item {
+            visible: win.isExpanded && win.isTargetScreen
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: 18
+            height: 18
+            z: 46
+
+            Text {
+                anchors.centerIn: parent
+                text: ""
+                color: resizeCornerArea.containsMouse || resizeCornerArea.pressed ? (win.theme.primary || "#78689d") : (win.theme.muted || "#64748b")
+                font.pixelSize: 11
+            }
+
+            MouseArea {
+                id: resizeCornerArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.SizeFDiagCursor
+                property real startX: 0
+                property real startY: 0
+                property real startW: 0
+                property real startH: 0
+                onPressed: (mouse) => {
+                    const g = mapToGlobal(mouse.x, mouse.y);
+                    startX = g.x;
+                    startY = g.y;
+                    startW = win.targetWidth;
+                    startH = win.targetHeight;
+                }
+                onPositionChanged: (mouse) => {
+                    if (pressed) {
+                        const g = mapToGlobal(mouse.x, mouse.y);
+                        win.customWidth = Math.max(win.minWinWidth, Math.min(win.width - 32, startW + (g.x - startX)));
+                        win.customHeight = Math.max(win.minWinHeight, Math.min(win.height - 32, startH + (g.y - startY)));
+                    }
+                }
+                onReleased: win.commitWindowGeometry()
+            }
+        }
+
         // Хаб выбора и настройки модулей (открывается по ПКМ)
         ModuleHub {
+            id: moduleHubItem
+            theme: win.theme
             anchors.fill: parent
-            anchors.margins: 20
+            anchors.margins: 16
+            anchors.topMargin: 44
             modulesModel: win.modulesRegistry
-            visible: win.mode === "modules" && win.isTargetScreen
-            opacity: visible ? 1.0 : 0.0
+            readonly property bool shown: win.mode === "modules" && win.isTargetScreen
+            visible: opacity > 0.01
+            opacity: shown ? 1.0 : 0.0
+            scale: shown ? 1.0 : 0.97
+            Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.InOutCubic } }
+            Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 250 } }
 
             onOpenModuleRequested: (modId) => win.modeRequested(modId)
@@ -290,14 +591,23 @@ PanelWindow {
         Loader {
             id: dynamicModuleLoader
             anchors.fill: parent
-            anchors.margins: 20
-            active: Boolean(win.activeModule) && win.isTargetScreen
-            source: active ? win.activeModule.file : ""
+            anchors.margins: 16
+            anchors.topMargin: 44
+            readonly property bool shown: Boolean(win.activeModule) && win.isTargetScreen
+            visible: opacity > 0.01
+            active: (shown || opacity > 0.01) && win.isTargetScreen
+            source: win.activeModule ? win.activeModule.file : ""
 
-            opacity: active ? 1.0 : 0.0
+            opacity: shown ? 1.0 : 0.0
+            scale: shown ? 1.0 : 0.97
+            Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.InOutCubic } }
+            Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 250 } }
 
             onLoaded: {
+                if (item.hasOwnProperty("theme")) {
+                    item.theme = Qt.binding(() => win.theme);
+                }
                 if (item.hasOwnProperty("notificationsModel")) {
                     item.notificationsModel = Qt.binding(() => win.notifManager?.history?.values ?? []);
                 }
@@ -326,8 +636,8 @@ PanelWindow {
         width: Math.min(420, Math.max(320, win.width - 16))
         height: Math.min(360, Math.max(180, win.height - 16))
         radius: 6
-        color: "#11131a"
-        border.color: "#3b4052"
+        color: win.theme.surface || "#11131a"
+        border.color: win.theme.outline || "#3b4052"
         border.width: 1
 
         Text {
@@ -335,7 +645,7 @@ PanelWindow {
             anchors.top: parent.top
             anchors.margins: 12
             text: "Последние взаимодействия"
-            color: "#e6e8ef"
+            color: win.theme.foreground || "#e6e8ef"
             font.pixelSize: 12
         }
 
@@ -380,7 +690,7 @@ PanelWindow {
                 Rectangle {
                     anchors.fill: parent
                     radius: 4
-                    color: historyMouse.containsMouse ? "#1b1f2b" : "transparent"
+                    color: historyMouse.containsMouse ? (win.theme.surface_container_high || "#1b1f2b") : "transparent"
                 }
 
                 Column {
@@ -394,7 +704,7 @@ PanelWindow {
                     Text {
                         width: parent.width
                         text: requestText
-                        color: "#e6e8ef"
+                        color: win.theme.foreground || "#e6e8ef"
                         font.pixelSize: 11
                         font.bold: true
                         wrapMode: Text.Wrap
@@ -404,7 +714,7 @@ PanelWindow {
                         visible: Boolean(contextText)
                         width: parent.width
                         text: contextText
-                        color: "#94a3b8"
+                        color: win.theme.muted || "#94a3b8"
                         font.pixelSize: 10
                         wrapMode: Text.Wrap
                     }

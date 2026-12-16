@@ -2,6 +2,7 @@
   lib,
   config,
   pkgs,
+  hostName ? "sicily",
   ...
 }: {
   home.packages = with pkgs; [
@@ -19,7 +20,27 @@
   ];
 
   #NIRI
-  xdg.configFile."niri/config.kdl".source = ../../niri/config.kdl;
+  xdg.configFile."niri/config.kdl".text =
+    builtins.readFile ../../niri/config.kdl
+    + lib.optionalString (hostName == "ninkear") ''
+
+      // Laptop overrides (Ninkear A15 Pro)
+      input {
+          touchpad {
+              tap
+              natural-scroll
+              dwt
+          }
+      }
+      output "eDP-1" {
+          mode "1920x1080@60"
+          scale 1.0
+      }
+      binds {
+          XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "+5%"; }
+          XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
+      }
+    '';
 
   home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then

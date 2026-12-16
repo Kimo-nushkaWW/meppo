@@ -56,7 +56,7 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
             )[:3500]
         chunks = []
         if q in {"quickshell", "qs"} and shutil.which("qs"):
-            chunks.append("$ qs -c replica log" + chr(10) + _inspect_command(["qs", "-c", "replica", "log"]))
+            chunks.append("$ qs -p /home/kimo/meppo/replica log" + chr(10) + _inspect_command(["qs", "-p", "/home/kimo/meppo/replica", "log"]))
         unit_out = _inspect_command(["journalctl", "--user", "-u", q, "-n", "40", "--no-pager"])
         if "No entries" not in unit_out and "не выполнена" not in unit_out:
             chunks.append(f"$ journalctl --user -u {q}" + chr(10) + unit_out)

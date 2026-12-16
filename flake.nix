@@ -55,27 +55,33 @@
       ${flakeAudit}/bin/flake-audit --root ${./.} --out "$out/report" --check
     '';
 
-    nixosConfigurations.sicily = nixpkgs.lib.nixosSystem {
-      inherit system;
-      specialArgs = {inherit inputs;};
-      modules = [
-        ./configuration.nix
-        qylock.nixosModules.default
+    nixosConfigurations = let
+      mkHost = hostName:
+        nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = {inherit inputs hostName;};
+          modules = [
+            ./configuration.nix
+            qylock.nixosModules.default
 
-        {
-          nixpkgs.overlays = [quickshell.overlays.default];
-        }
-        home-manager.nixosModules.home-manager
-        {
-          home-manager = {
-            useGlobalPkgs = true;
-            useUserPackages = true;
-            backupFileExtension = "hm-backup";
-            users.kimo = import ./home.nix;
-            extraSpecialArgs = {inherit inputs;};
-          };
-        }
-      ];
+            {
+              nixpkgs.overlays = [quickshell.overlays.default];
+            }
+            home-manager.nixosModules.home-manager
+            {
+              home-manager = {
+                useGlobalPkgs = true;
+                useUserPackages = true;
+                backupFileExtension = "hm-backup";
+                users.kimo = import ./home.nix;
+                extraSpecialArgs = {inherit inputs hostName;};
+              };
+            }
+          ];
+        };
+    in {
+      sicily = mkHost "sicily";
+      ninkear = mkHost "ninkear";
     };
   };
 }

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 Rectangle {
+    property var theme: ({})
     id: toast
 
     required property var notification
@@ -37,8 +38,8 @@ Rectangle {
     Behavior on height { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
     radius: 12
-    color: "#11131a"
-    border.color: "#78689d"
+    color: (theme.surface || "#11131a")
+    border.color: (theme.primary || "#78689d")
     border.width: 1.5
 
     opacity: isShowing ? 1.0 : 0.0
@@ -70,7 +71,7 @@ Rectangle {
         Text {
             id: appText
             text: toast.notification ? (toast.notification.appName || "Уведомление") : ""
-            color: "#78689d"
+            color: (theme.primary || "#78689d")
             font.family: "Monocraft"
             font.pixelSize: 10
             font.bold: true
@@ -81,7 +82,7 @@ Rectangle {
         Text {
             id: summaryText
             text: toast.notification ? toast.notification.summary : ""
-            color: "#ffffff"
+            color: (theme.foreground || "#ffffff")
             font.family: "Monocraft"
             font.pixelSize: 12
             font.bold: true
@@ -92,7 +93,7 @@ Rectangle {
         Text {
             id: bodyText
             text: toast.notification ? toast.notification.body : ""
-            color: "#cbd5e1"
+            color: (theme.muted || "#cbd5e1")
             font.family: "Monocraft"
             font.pixelSize: 11
             wrapMode: Text.Wrap
