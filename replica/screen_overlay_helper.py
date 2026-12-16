@@ -231,12 +231,14 @@ def selection_overlay(mode, text):
         "kind": mode,
     }
 
-def capture(mode="translate"):
+def capture_selection(mode="translate"):
     selection = read_primary_selection()
-    if selection:
-        items = (load_items() + [selection_overlay(mode, selection)])[-10:]
-        save_items(items)
+    if not selection:
         return
+    items = (load_items() + [selection_overlay(mode, selection)])[-10:]
+    save_items(items)
+
+def capture(mode="translate"):
 
     slurp = executable("slurp")
     grim = executable("grim")
@@ -300,6 +302,10 @@ if __name__ == "__main__":
         save_items([i for i in load_items() if i.get("id") != target])
     elif cmd == "copy" and len(sys.argv) > 2:
         copy_clip(sys.argv[2])
+    elif cmd == "sel_translate":
+        capture_selection("translate")
+    elif cmd == "sel_explain":
+        capture_selection("explain")
     elif cmd in ("translate", "explain", "ocr"):
         capture(cmd)
     print(json.dumps(load_items(), ensure_ascii=False))

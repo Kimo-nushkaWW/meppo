@@ -115,6 +115,8 @@ prefer-no-csd
 //keybinds
 binds {
     Mod+Y { spawn "quickshell" "ipc" "call" "replica" "screenTranslate"; }
+    Mod+G { spawn "quickshell" "ipc" "call" "replica" "selTranslate"; }
+    Mod+Cyrillic_pe { spawn "quickshell" "ipc" "call" "replica" "selTranslate"; }
     Mod+U { spawn "quickshell" "ipc" "call" "replica" "screenExplain"; }
     Mod+I { spawn "quickshell" "ipc" "call" "replica" "screenOcr"; }
     Mod+B { spawn "quickshell" "ipc" "call" "replica" "clearOverlays"; }

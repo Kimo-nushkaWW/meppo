@@ -418,6 +418,7 @@ ShellRoot {
         function toggleNotifications(): void { toggle("notifications"); }
         function toggleMenu(): void { toggle("launcher"); }
         function screenTranslate(): void { root.runScreenOverlay("translate"); }
+        function selTranslate(): void { root.runScreenOverlay("sel_translate"); }
         function screenExplain(): void { root.runScreenOverlay("explain"); }
         function screenOcr(): void { root.runScreenOverlay("ocr"); }
         function clearOverlays(): void { root.clearScreenOverlays(); }
