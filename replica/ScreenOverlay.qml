@@ -22,6 +22,7 @@ PanelWindow {
     required property var screenOverlays
     signal removeOverlayRequested(string ovId)
     signal copyOverlayRequested(string txt)
+    signal overlayActionRequested(string ovMode)
     required property bool notificationsEnabled
     required property bool trayEnabled
     required property string recordingMode
@@ -588,6 +589,7 @@ PanelWindow {
             onToggleModuleEnabled: (modId) => win.toggleModuleRequested(modId)
             onCloseRequested: win.modeRequested("idle")
             onTogglePinRequested: (modId) => win.togglePinRequested(modId)
+            onOverlayActionRequested: (ovMode) => win.overlayActionRequested(ovMode)
         }
 
         // Универсальный загрузчик активного модуля-панели

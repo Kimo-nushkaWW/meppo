@@ -13,6 +13,7 @@ ColumnLayout {
     signal toggleModuleEnabled(string moduleId)
     signal togglePinRequested(string moduleId)
     signal closeRequested()
+    signal overlayActionRequested(string ovMode)
 
     property string viewMode: "main"
     function toggleSettingsView() { hub.viewMode = (hub.viewMode === "settings" ? "main" : "settings"); }
@@ -371,6 +372,41 @@ ColumnLayout {
                                     onClicked: hub.setPowerProfile(modelData.id)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true; spacing: 6
+            Repeater {
+                model: [
+                    { mode: "translate", label: "🌐 Translate" },
+                    { mode: "explain", label: "✦ Explain" },
+                    { mode: "ocr", label: "⎘ OCR" },
+                    { mode: "clear", label: "✕" }
+                ]
+                delegate: Rectangle {
+                    required property var modelData
+                    Layout.fillWidth: modelData.mode !== "clear"
+                    Layout.preferredWidth: modelData.mode === "clear" ? 32 : 80
+                    height: 30; radius: 11
+                    color: ovBtnMouse.containsMouse ? (hub.theme.primary || "#7aa2f7") : (hub.theme.surface_container || "#1b1d24")
+                    Text {
+                        anchors.centerIn: parent
+                        text: modelData.label
+                        color: ovBtnMouse.containsMouse ? (hub.theme.on_primary || "#11131a") : (hub.theme.foreground || "#e6e8ef")
+                        font.family: "Monocraft"; font.pixelSize: 9; font.bold: true
+                    }
+                    MouseArea {
+                        id: ovBtnMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (modelData.mode !== "clear") hub.closeRequested();
+                            hub.overlayActionRequested(modelData.mode);
                         }
                     }
                 }
