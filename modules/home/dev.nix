@@ -202,8 +202,11 @@ in {
     };
     Service = {
       Type = "oneshot";
+      Environment = [
+        "PATH=${pkgs.git}/bin:${pkgs.inetutils}/bin:${pkgs.libnotify}/bin:${pkgs.coreutils}/bin"
+      ];
       ExecStart = ''
-        ${pkgs.bash}/bin/bash -c 'cd ~/meppo && [ "$(hostname)" = "sicily" ] && git diff --quiet && git diff --cached --quiet && before=$(git rev-parse HEAD) && git pull --ff-only && after=$(git rev-parse HEAD) && [ "$before" != "$after" ] && notify-send "meppo" "Прилетел новый патч с ноутбука — выполни nrs"'
+        ${pkgs.bash}/bin/bash -c 'cd ~/meppo && [ "$(hostname)" = "sicily" ] && git diff --quiet && git diff --cached --quiet && before=$(git rev-parse HEAD) && git pull --ff-only && after=$(git rev-parse HEAD) && [ "$before" != "$after" ] && notify-send "meppo" "Прилетел новый патч с ноутбука — выполни nrs"; true'
       '';
     };
   };
