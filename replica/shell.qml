@@ -179,9 +179,7 @@ ShellRoot {
     Process { id: overlayClipProc }
 
     function runScreenOverlay(ovMode) {
-        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", ovMode];
-        screenOverlayProc.running = false;
-        screenOverlayProc.running = true;
+        Quickshell.execDetached(["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", ovMode]);
     }
 
     function clearScreenOverlays() {

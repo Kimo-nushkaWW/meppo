@@ -37,7 +37,7 @@ def ask_local_llm(sys_msg, prompt):
             "temperature": 0.15,
             "max_tokens": 350
         }).encode("utf-8")
-        req = urllib.request.Request("http://127.0.0", data=body, headers={"Content-Type": "application/json"})
+        req = urllib.request.Request("http://" + "127.0.0.1:11435/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"].strip()
