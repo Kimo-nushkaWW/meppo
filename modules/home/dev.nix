@@ -172,6 +172,27 @@ in {
 
 
   home.packages = with pkgs; [
+    (pkgs.writeShellScriptBin "send-to" ''
+      export PATH="${pkgs.rsync}/bin:${pkgs.openssh}/bin:${pkgs.inetutils}/bin:${pkgs.coreutils}/bin:$PATH"
+      set -euo pipefail
+      if [ $# -lt 1 ]; then
+        echo "Usage: send-to <file_or_dir> [target_host]"
+        exit 1
+      fi
+      SRC="$1"
+      ME="$(hostname)"
+      if [ $# -ge 2 ]; then
+        TARGET="$2"
+      elif [ "$ME" = "sicily" ]; then
+        TARGET="ninkear.local"
+      else
+        TARGET="sicily.local"
+      fi
+      ssh -o ConnectTimeout=4 "kimo@$TARGET" "mkdir -p ~/Drop"
+      rsync -azP "$SRC" "kimo@$TARGET:~/Drop/"
+      ssh "kimo@$TARGET" "DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus notify-send 'Drop' 'Получен файл: $(basename "$SRC")'" 2>/dev/null || true
+      echo "Sent $(basename "$SRC") -> $TARGET:~/Drop/"
+    '')
     gh
     zip
     unzip

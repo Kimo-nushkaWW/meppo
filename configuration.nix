@@ -30,6 +30,8 @@
     mesa-demos
     fuzzel
     xdg-utils
+    rsync
+    localsend
     xwayland-satellite
 
     pavucontrol

@@ -21,4 +21,11 @@
   networking.firewall.interfaces.wlp0s20f0u5.allowedTCPPorts = [8096];
 
   networking.firewall.checkReversePath = "loose";
+
+  services.openssh.enable = true;
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true;
+    openFirewall = true;
+  };
 }

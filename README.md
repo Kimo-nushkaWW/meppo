@@ -46,6 +46,15 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 ### UI Modules
 
 - `replica/modules/CustomChat.qml` - Text interface for interacting with Replica, viewing history, and system status.
+
+## Multi-Host Architecture (`sicily` Desktop & `ninkear` Laptop)
+
+This repository manages two NixOS machines under `hosts/`:
+- `sicily` (`hosts/sicily/hardware-configuration.nix`): Main AMD desktop with dual monitors, LACT GPU tuning, Jellyfin, Steam, and local 14B architect model.
+- `ninkear` (`hosts/ninkear/hardware-configuration.nix`): Ninkear A15 Pro laptop (Ryzen 5 5500U, Radeon Vega 7, 16GB RAM, single `eDP-1` 1080p display, touchpad gestures, `brightnessctl`, `zramSwap`).
+- Cross-device file transfer: `send-to <path>` transfers files directly to `~/Drop/` on the peer machine (`sicily.local` <-> `ninkear.local`) over SSH/rsync, or via `localsend`.
+- Cross-device config sync: validate both hosts with `check-all` and push via `sync-push`; `sicily` pulls updates automatically via `meppo-git-pull.timer`.
+
 ## Repository Map
 
 - `.gitignore` - Ignores generated theme and local audit output.
