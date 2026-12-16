@@ -27,8 +27,14 @@
         input {
             touchpad {
                 tap
+                drag true
+                drag-lock
                 natural-scroll
                 dwt
+                accel-profile "adaptive"
+                accel-speed -0.15
+                scroll-factor 0.8
+                click-method "clickfinger"
             }
       '';
       laptopBinds = ''
