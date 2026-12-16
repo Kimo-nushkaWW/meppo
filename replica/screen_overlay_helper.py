@@ -301,11 +301,6 @@ def capture(mode="translate"):
                 os.remove(f)
 
 if __name__ == "__main__":
-    try:
-        open("/tmp/overlay_err.log", "a").write(f"CALL {sys.argv} PATH={os.environ.get('PATH')}
-")
-    except Exception:
-        pass
     cmd = sys.argv[1] if len(sys.argv) > 1 else "translate"
     if cmd == "clear":
         save_items([])

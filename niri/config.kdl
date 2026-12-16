@@ -114,16 +114,16 @@ prefer-no-csd
 
 //keybinds
 binds {
-    Mod+Y { spawn "replica-overlay" "translate"; }
-    Mod+Cyrillic_en { spawn "replica-overlay" "translate"; }
-    Mod+G { spawn "replica-overlay" "sel_translate"; }
-    Mod+Cyrillic_pe { spawn "replica-overlay" "sel_translate"; }
-    Mod+U { spawn "replica-overlay" "explain"; }
-    Mod+Cyrillic_ghe { spawn "replica-overlay" "explain"; }
-    Mod+I { spawn "replica-overlay" "ocr"; }
-    Mod+Cyrillic_sha { spawn "replica-overlay" "ocr"; }
-    Mod+B { spawn "replica-overlay" "clear"; }
-    Mod+Cyrillic_i { spawn "replica-overlay" "clear"; }
+    Mod+Y { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "translate"; }
+    Mod+Cyrillic_en { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "translate"; }
+    Mod+G { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "sel_translate"; }
+    Mod+Cyrillic_pe { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "sel_translate"; }
+    Mod+U { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "explain"; }
+    Mod+Cyrillic_ghe { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "explain"; }
+    Mod+I { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "ocr"; }
+    Mod+Cyrillic_sha { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "ocr"; }
+    Mod+B { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "clear"; }
+    Mod+Cyrillic_i { spawn "/etc/profiles/per-user/kimo/bin/replica-overlay" "clear"; }
 
     Mod+Shift+Slash { show-hotkey-overlay; }
 
