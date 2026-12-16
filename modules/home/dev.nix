@@ -9,6 +9,7 @@ in {
         email = "redbirdshouse5@gmail.com";
       };
       init.defaultBranch = "main";
+      credential."https://github.com".helper = "!gh auth git-credential";
     };
   };
 
@@ -171,6 +172,7 @@ in {
 
 
   home.packages = with pkgs; [
+    gh
     zip
     unzip
     nixd
