@@ -702,6 +702,10 @@ def listen_and_transcribe():
             level = min(1.0, rms / 3500.0)
             send_event("level", value=round(level, 3))
 
+            noise_samples = []
+
+            dyn_threshold = float(SILENCE_THRESHOLD)
+
             if len(frames) <= 6:
                 noise_samples.append(rms)
                 if len(frames) == 6:
