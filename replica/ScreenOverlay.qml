@@ -744,17 +744,18 @@ PanelWindow {
         }
     }
 
-    // Слой экранного наложения (перевод, объяснение ИИ и OCR поверх окон)
+    // Слой экранного наложения (inline-перевод поверх строк как в Google Translate + AI Explain / OCR)
     Repeater {
         model: win.screenOverlays
-        delegate: Rectangle {
+        delegate: Item {
             id: ovCard
             required property var modelData
             property bool showSource: false
             property bool copiedFlash: false
 
+            readonly property bool isInline: modelData.kind === "translate" && Array.isArray(modelData.lines) && modelData.lines.length > 0
             readonly property string displayBody: (showSource && modelData.source) ? modelData.source : (modelData.text || "")
-            readonly property string badgeText: modelData.kind === "explain" ? "AI EXPLAIN" : (modelData.kind === "ocr" ? "OCR COPY" : "TRANSLATE")
+            readonly property string badgeText: modelData.kind === "explain" ? "AI EXPLAIN" : (modelData.kind === "ocr" ? "OCR COPY" : "INLINE")
             readonly property real localX: (modelData.x || 0) - win.targetScreen.x
             readonly property real localY: (modelData.y || 0) - win.targetScreen.y
             readonly property bool onThisScreen:
@@ -764,20 +765,11 @@ PanelWindow {
                 (modelData.y + (modelData.h || 64) * 0.5) < (win.targetScreen.y + win.targetScreen.height)
 
             visible: onThisScreen
-            x: Math.max(12, Math.min(win.width - width - 12, localX))
-            y: Math.max(12, Math.min(win.height - height - 12, localY))
-            width: Math.max(250, Math.min(420, Math.max(260, ovText.implicitWidth + 28)))
-            height: ovCol.implicitHeight + 22
-            radius: 14
+            x: isInline ? localX : Math.max(12, Math.min(win.width - width - 12, localX))
+            y: isInline ? localY : Math.max(12, Math.min(win.height - height - 12, localY))
+            width: isInline ? (modelData.w || 240) : Math.max(250, Math.min(420, Math.max(260, ovText.implicitWidth + 28)))
+            height: isInline ? (modelData.h || 64) : (ovCol.implicitHeight + 22)
             z: 980
-            color: Qt.rgba(
-                Qt.color(win.theme.surface_container || "#161821").r,
-                Qt.color(win.theme.surface_container || "#161821").g,
-                Qt.color(win.theme.surface_container || "#161821").b,
-                0.96
-            )
-            border.color: win.theme.primary || "#7aa2f7"
-            border.width: 1.5
 
             Timer {
                 id: copiedTimer
@@ -785,104 +777,135 @@ PanelWindow {
                 onTriggered: ovCard.copiedFlash = false
             }
 
-            Column {
-                id: ovCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 11
-                spacing: 8
+            // Тонкая рамка выделенной области для inline-режима
+            Rectangle {
+                visible: ovCard.isInline
+                anchors.fill: parent
+                color: "transparent"
+                border.color: Qt.rgba(Qt.color(win.theme.primary || "#7aa2f7").r, Qt.color(win.theme.primary || "#7aa2f7").g, Qt.color(win.theme.primary || "#7aa2f7").b, 0.55)
+                border.width: 1
+                radius: 6
+            }
 
-                Item {
-                    width: parent.width
-                    height: 22
+            // Построчный inline-рендер поверх оригинального текста с автоподбором фона и цвета шрифта
+            Repeater {
+                model: ovCard.isInline ? modelData.lines : []
+                delegate: Rectangle {
+                    required property var modelData
+                    x: Math.max(0, (modelData.x || 0) - 3)
+                    y: Math.max(0, (modelData.y || 0) - 2)
+                    width: Math.min(ovCard.width - x, Math.max((modelData.w || 40) + 6, inlineLineTxt.implicitWidth + 8))
+                    height: Math.max((modelData.h || 16) + 4, inlineLineTxt.implicitHeight + 2)
+                    radius: 4
+                    color: modelData.bg || "#ffffff"
 
-                    Rectangle {
+                    Text {
+                        id: inlineLineTxt
                         anchors.left: parent.left
+                        anchors.leftMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 18
-                        width: badgeLbl.implicitWidth + 12
-                        radius: 6
-                        color: win.theme.surface_container_high || "#252834"
-                        Text {
-                            id: badgeLbl
-                            anchors.centerIn: parent
-                            text: ovCard.showSource ? "ORIGINAL" : ovCard.badgeText
-                            color: win.theme.primary || "#7aa2f7"
-                            font.family: "Monocraft"
-                            font.pixelSize: 8
-                            font.bold: true
-                        }
-                    }
-
-                    Row {
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 5
-
-                        Rectangle {
-                            visible: Boolean(modelData.source) && modelData.source !== modelData.text
-                            width: 22; height: 22; radius: 7
-                            color: ovCard.showSource ? (win.theme.primary || "#7aa2f7") : (win.theme.surface_container_high || "#252834")
-                            Text {
-                                anchors.centerIn: parent
-                                text: "⇄"
-                                color: ovCard.showSource ? (win.theme.on_primary || "#11131a") : (win.theme.foreground || "#e6e8ef")
-                                font.pixelSize: 11
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: ovCard.showSource = !ovCard.showSource
-                            }
-                        }
-
-                        Rectangle {
-                            width: 22; height: 22; radius: 7
-                            color: ovCard.copiedFlash ? (win.theme.primary || "#7aa2f7") : (copyOvMouse.containsMouse ? (win.theme.surface_container_high || "#252834") : (win.theme.surface_container_high || "#252834"))
-                            Text {
-                                anchors.centerIn: parent
-                                text: ovCard.copiedFlash ? "✓" : "⎘"
-                                color: ovCard.copiedFlash ? (win.theme.on_primary || "#11131a") : (win.theme.foreground || "#e6e8ef")
-                                font.pixelSize: 11
-                            }
-                            MouseArea {
-                                id: copyOvMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    win.copyOverlayRequested(ovCard.displayBody);
-                                    ovCard.copiedFlash = true;
-                                    copiedTimer.restart();
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            width: 22; height: 22; radius: 7
-                            color: closeOvMouse.containsMouse ? (win.theme.error || "#f7768e") : (win.theme.surface_container_high || "#252834")
-                            Text { anchors.centerIn: parent; text: "×"; color: win.theme.foreground || "#e6e8ef"; font.pixelSize: 12; font.bold: true }
-                            MouseArea {
-                                id: closeOvMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.removeOverlayRequested(modelData.id)
-                            }
-                        }
+                        text: ovCard.showSource ? (modelData.source || "") : (modelData.translated || "")
+                        color: modelData.fg || "#111318"
+                        font.family: "sans-serif"
+                        font.pixelSize: Math.max(11, Math.min(24, Math.round((modelData.h || 16) * 0.82)))
                     }
                 }
+            }
 
-                Text {
-                    id: ovText
-                    width: parent.width
-                    text: ovCard.displayBody
-                    color: win.theme.foreground || "#e6e8ef"
-                    font.family: "sans-serif"
-                    font.pixelSize: 12
-                    lineHeight: 1.25
-                    wrapMode: Text.Wrap
+            // Плавающая мини-панель управления над выделенной областью (для inline)
+            Rectangle {
+                visible: ovCard.isInline
+                anchors.right: parent.right
+                anchors.bottom: parent.top
+                anchors.bottomMargin: 4
+                height: 26
+                width: inlineBarRow.implicitWidth + 10
+                radius: 8
+                color: Qt.rgba(Qt.color(win.theme.surface_container || "#161821").r, Qt.color(win.theme.surface_container || "#161821").g, Qt.color(win.theme.surface_container || "#161821").b, 0.95)
+                border.color: win.theme.primary || "#7aa2f7"
+                border.width: 1
+
+                Row {
+                    id: inlineBarRow
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    Rectangle {
+                        width: 20; height: 20; radius: 6
+                        color: ovCard.showSource ? (win.theme.primary || "#7aa2f7") : "transparent"
+                        Text { anchors.centerIn: parent; text: "⇄"; color: ovCard.showSource ? (win.theme.on_primary || "#111318") : (win.theme.foreground || "#e6e8ef"); font.pixelSize: 11 }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: ovCard.showSource = !ovCard.showSource }
+                    }
+                    Rectangle {
+                        width: 20; height: 20; radius: 6
+                        color: ovCard.copiedFlash ? (win.theme.primary || "#7aa2f7") : "transparent"
+                        Text { anchors.centerIn: parent; text: ovCard.copiedFlash ? "✓" : "⎘"; color: ovCard.copiedFlash ? (win.theme.on_primary || "#111318") : (win.theme.foreground || "#e6e8ef"); font.pixelSize: 11 }
+                        MouseArea {
+                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                            onClicked: { win.copyOverlayRequested(ovCard.displayBody); ovCard.copiedFlash = true; copiedTimer.restart(); }
+                        }
+                    }
+                    Rectangle {
+                        width: 20; height: 20; radius: 6
+                        color: closeInlineMouse.containsMouse ? (win.theme.error || "#f7768e") : "transparent"
+                        Text { anchors.centerIn: parent; text: "×"; color: win.theme.foreground || "#e6e8ef"; font.pixelSize: 12; font.bold: true }
+                        MouseArea { id: closeInlineMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.removeOverlayRequested(modelData.id) }
+                    }
+                }
+            }
+
+            // Обычная карточка (для AI Explain и OCR Copy)
+            Rectangle {
+                visible: !ovCard.isInline
+                anchors.fill: parent
+                radius: 14
+                color: Qt.rgba(Qt.color(win.theme.surface_container || "#161821").r, Qt.color(win.theme.surface_container || "#161821").g, Qt.color(win.theme.surface_container || "#161821").b, 0.96)
+                border.color: win.theme.primary || "#7aa2f7"
+                border.width: 1.5
+
+                Column {
+                    id: ovCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 11
+                    spacing: 8
+
+                    Item {
+                        width: parent.width; height: 22
+                        Rectangle {
+                            anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                            height: 18; width: badgeLbl.implicitWidth + 12; radius: 6
+                            color: win.theme.surface_container_high || "#252834"
+                            Text { id: badgeLbl; anchors.centerIn: parent; text: ovCard.badgeText; color: win.theme.primary || "#7aa2f7"; font.family: "Monocraft"; font.pixelSize: 8; font.bold: true }
+                        }
+                        Row {
+                            anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 5
+                            Rectangle {
+                                width: 22; height: 22; radius: 7
+                                color: ovCard.copiedFlash ? (win.theme.primary || "#7aa2f7") : (win.theme.surface_container_high || "#252834")
+                                Text { anchors.centerIn: parent; text: ovCard.copiedFlash ? "✓" : "⎘"; color: ovCard.copiedFlash ? (win.theme.on_primary || "#111318") : (win.theme.foreground || "#e6e8ef"); font.pixelSize: 11 }
+                                MouseArea {
+                                    anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                    onClicked: { win.copyOverlayRequested(ovCard.displayBody); ovCard.copiedFlash = true; copiedTimer.restart(); }
+                                }
+                            }
+                            Rectangle {
+                                width: 22; height: 22; radius: 7
+                                color: closeCardMouse.containsMouse ? (win.theme.error || "#f7768e") : (win.theme.surface_container_high || "#252834")
+                                Text { anchors.centerIn: parent; text: "×"; color: win.theme.foreground || "#e6e8ef"; font.pixelSize: 12; font.bold: true }
+                                MouseArea { id: closeCardMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: win.removeOverlayRequested(modelData.id) }
+                            }
+                        }
+                    }
+
+                    Text {
+                        id: ovText
+                        width: parent.width
+                        text: ovCard.displayBody
+                        color: win.theme.foreground || "#e6e8ef"
+                        font.family: "sans-serif"
+                        font.pixelSize: 12
+                        lineHeight: 1.25
+                        wrapMode: Text.Wrap
+                    }
                 }
             }
         }
