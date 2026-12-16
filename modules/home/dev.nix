@@ -196,9 +196,9 @@ in {
       if [ $# -ge 2 ]; then
         TARGET="$2"
       elif [ "$ME" = "sicily" ]; then
-        TARGET="ninkear.local"
+        TARGET="ninkear"
       else
-        TARGET="sicily.local"
+        TARGET="sicily"
       fi
       ssh -o ConnectTimeout=4 "kimo@$TARGET" "mkdir -p ~/Drop"
       rsync -azP "$SRC" "kimo@$TARGET:~/Drop/"
