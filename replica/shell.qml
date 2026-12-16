@@ -123,7 +123,7 @@ ShellRoot {
 
     FileView {
         id: matugenColorsFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/colors.json"
+        path: "/home/kimo" + "/.local/state/replica/colors.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -137,7 +137,7 @@ ShellRoot {
 
     FileView {
         id: customOverridesFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/custom_overrides.json"
+        path: "/home/kimo" + "/.local/state/replica/custom_overrides.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -153,7 +153,7 @@ ShellRoot {
 
     FileView {
         id: screenOverlaysFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/screen_overlays.json"
+        path: "/home/kimo" + "/.local/state/replica/screen_overlays.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -208,7 +208,7 @@ ShellRoot {
 
     FileView {
         id: windowGeometryFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/window_geometry.json"
+        path: "/home/kimo" + "/.local/state/replica/window_geometry.json"
         blockLoading: true
         onLoaded: {
             try {
@@ -265,7 +265,7 @@ ShellRoot {
 
     FileView {
         id: stateFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/modules.json"
+        path: "/home/kimo" + "/.local/state/replica/modules.json"
         blockLoading: true
 
         onLoaded: {
@@ -285,7 +285,7 @@ ShellRoot {
 
     FileView {
         id: customModulesFile
-        path: Quickshell.env("HOME") + "/.local/state/replica/custom_modules.json"
+        path: "/home/kimo" + "/.local/state/replica/custom_modules.json"
         blockLoading: true
         watchChanges: true
 

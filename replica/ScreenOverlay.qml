@@ -89,7 +89,7 @@ PanelWindow {
         ? WlrKeyboardFocus.Exclusive
         : WlrKeyboardFocus.None
 
-    mask: ((win.isTargetScreen && (win.isExpanded || win.historyVisible || orbitalTray.menuOpen)) || (win.screenOverlays && win.screenOverlays.length > 0))
+    mask: (win.isTargetScreen && (win.isExpanded || win.historyVisible || orbitalTray.menuOpen))
         ? null
         : (win.isTargetScreen ? activeScreenIdleMask : emptyMask)
 
