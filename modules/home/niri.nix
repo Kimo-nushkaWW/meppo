@@ -18,6 +18,21 @@
     tesseract
     translate-shell
     wl-clipboard
+    (pkgs.writeShellScriptBin "replica-overlay" ''
+      export REPLICA_BIN_PATH="${lib.makeBinPath [
+        pkgs.coreutils
+        pkgs.python3
+        pkgs.grim
+        pkgs.slurp
+        pkgs.tesseract
+        pkgs.translate-shell
+        pkgs.wl-clipboard
+        pkgs.niri
+      ]}:/etc/profiles/per-user/kimo/bin:/run/current-system/sw/bin"
+      export PATH="$REPLICA_BIN_PATH:$PATH"
+      export REPLICA_STATE_DIR="$HOME/.local/state/replica"
+      exec ${lib.getExe pkgs.python3} /home/kimo/meppo/replica/screen_overlay_helper.py "$@"
+    '')
   ];
 
   #NIRI
