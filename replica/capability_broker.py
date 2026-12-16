@@ -254,6 +254,12 @@ class CapabilityBroker:
             return self._spawn(("playerctl", action))
         if kind == "record":
             return self._spawn(("niri-record-mic" if intent.get("mode") == "mic" else "niri-record",))
+        if kind == "power":
+            action = intent.get("action")
+            power_units = {"shutdown": "poweroff", "reboot": "reboot", "suspend": "suspend"}
+            if action not in power_units:
+                return False, "Недопустимое действие питания."
+            return self._spawn(("systemctl", power_units[action]))
         if kind == "reply":
             text = intent.get("text")
             if not isinstance(text, str) or not text:

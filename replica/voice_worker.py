@@ -263,6 +263,22 @@ def check_custom_skills(text: str) -> dict | None:
 
 
 def parse_fast_intent(text: str) -> dict | None:
+    global pending_item, chat_history
+    t_early = re.sub(r"[^\w\s]", "", text.lower()).strip()
+    if t_early and not pending_item:
+        if any(k in t_early for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
+            pending_item = {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"}
+            send_event("confirmation_required", awaiting_confirmation=True)
+            return {"intent": "reply", "text": "Подтверди: выключить устройство?"}
+        if any(k in t_early for k in ("перезагрузи", "перезагрузка", "ребут")):
+            pending_item = {"intent": "power", "action": "reboot", "desc": "Перезагрузка устройства"}
+            send_event("confirmation_required", awaiting_confirmation=True)
+            return {"intent": "reply", "text": "Подтверди: перезагрузить устройство?"}
+        if any(k in t_early for k in ("спящий режим", "в сон", "усыпи ноут", "усыпи комп")):
+            pending_item = {"intent": "power", "action": "suspend", "desc": "Спящий режим"}
+            send_event("confirmation_required", awaiting_confirmation=True)
+            return {"intent": "reply", "text": "Подтверди: перевести в спящий режим?"}
+
     plugin_res = architect_engine.run_installed_plugins(text)
     if plugin_res is not None:
         return plugin_res
@@ -270,18 +286,11 @@ def parse_fast_intent(text: str) -> dict | None:
     t = re.sub(r"[^\w\s]", "", text.lower()).strip()
     if not t:
         return {"intent": "none", "text": ""}
-    if any(k in t for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
-        return {"intent": "power", "action": "shutdown"}
-    if any(k in t for k in ("перезагрузи", "перезагрузка", "ребут")):
-        return {"intent": "power", "action": "reboot"}
-    if any(k in t for k in ("спящий режим", "в сон", "усыпи ноут", "усыпи комп")):
-        return {"intent": "power", "action": "suspend"}
 
     custom = check_custom_skills(text)
     if custom is not None:
         return custom
     if t in {"сброс", "сбрось диалог", "забудь", "отмена"}:
-        global pending_item, chat_history
         reset_interview()
         pending_item = None
         chat_history = []
