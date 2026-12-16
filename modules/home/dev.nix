@@ -23,6 +23,18 @@ in {
           TERM = "xterm-256color";
         };
       };
+      "sicily" = {
+        hostname = "192.168.0.206";
+        user = "kimo";
+        identitiesOnly = true;
+        identityFile = "~/.ssh/id_ed25519";
+      };
+      "ninkear" = {
+        hostname = "192.168.0.108";
+        user = "kimo";
+        identitiesOnly = true;
+        identityFile = "~/.ssh/id_ed25519";
+      };
     };
   };
 
