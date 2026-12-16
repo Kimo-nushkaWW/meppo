@@ -1,0 +1,16 @@
+[
+  {
+    "trigger": "режим работы",
+    "desc": "запуск kitty и codium",
+    "actions": [
+      {
+        "intent": "app",
+        "target": "kitty"
+      },
+      {
+        "intent": "app",
+        "target": "codium"
+      }
+    ]
+  }
+]

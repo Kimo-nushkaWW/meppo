@@ -94,4 +94,20 @@
 
   #MATUGEN
   xdg.configFile."matugen".source = ../../matugen;
+
+  home.activation.linkReplicaState = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    mkdir -p "$HOME/.local/state/replica" "/home/kimo/meppo/replica/state/plugins"
+    for item in plugins lessons.json skills.json custom_modules.json; do
+      target="/home/kimo/meppo/replica/state/$item"
+      link="$HOME/.local/state/replica/$item"
+      if [ ! -e "$target" ]; then
+        [ "$item" = "plugins" ] && mkdir -p "$target" || echo "[]" > "$target"
+      fi
+      if [ ! -L "$link" ]; then
+        rm -rf "$link"
+        ln -s "$target" "$link"
+      fi
+    done
+  '';
+
 }

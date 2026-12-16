@@ -1,0 +1,13 @@
+[
+  {
+    "id": "custom_chat",
+    "name": "Chat",
+    "desc": "Текстовый чат с Репликой через runtime-сокет",
+    "type": "panel",
+    "file": "modules/CustomChat.qml",
+    "w": 420,
+    "h": 480,
+    "enabled": true,
+    "pinned": false
+  }
+]
