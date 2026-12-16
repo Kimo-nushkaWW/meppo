@@ -12,10 +12,9 @@ def load_items():
 
 def save_items(items):
     os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-    tmp = STATE_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, STATE_FILE)
+        f.flush()
 
 def copy_clip(text):
     if text and shutil.which("wl-copy"):

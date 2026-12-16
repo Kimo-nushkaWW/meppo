@@ -405,8 +405,8 @@ ColumnLayout {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (modelData.mode !== "clear") hub.closeRequested();
                             hub.overlayActionRequested(modelData.mode);
+                            if (modelData.mode !== "clear") hub.closeRequested();
                         }
                     }
                 }
