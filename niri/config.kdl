@@ -114,10 +114,10 @@ prefer-no-csd
 
 //keybinds
 binds {
-    Mod+Alt+T { spawn "quickshell" "ipc" "call" "replica" "screenTranslate"; }
-    Mod+Alt+E { spawn "quickshell" "ipc" "call" "replica" "screenExplain"; }
-    Mod+Alt+O { spawn "quickshell" "ipc" "call" "replica" "screenOcr"; }
-    Mod+Alt+C { spawn "quickshell" "ipc" "call" "replica" "clearOverlays"; }
+    Ctrl+Alt+T { spawn "quickshell" "ipc" "call" "replica" "screenTranslate"; }
+    Ctrl+Alt+E { spawn "quickshell" "ipc" "call" "replica" "screenExplain"; }
+    Ctrl+Alt+O { spawn "quickshell" "ipc" "call" "replica" "screenOcr"; }
+    Ctrl+Alt+C { spawn "quickshell" "ipc" "call" "replica" "clearOverlays"; }
     Mod+Shift+Slash { show-hotkey-overlay; }
 
     Mod+T { spawn "kitty"; }
