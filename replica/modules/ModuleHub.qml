@@ -16,6 +16,47 @@ ColumnLayout {
 
     property string viewMode: "main"
     function toggleSettingsView() { hub.viewMode = (hub.viewMode === "settings" ? "main" : "settings"); }
+    property bool hasBattery: false
+    property int batteryPercent: 100
+    property string batteryStatus: "Unknown"
+    property int screenBrightness: 100
+    property string powerProfile: "balanced"
+
+    function applyLaptopJson(raw) {
+        try {
+            const d = JSON.parse(raw.trim());
+            hub.hasBattery = Boolean(d.has_battery);
+            hub.batteryPercent = d.battery_percent !== undefined ? d.battery_percent : 100;
+            hub.batteryStatus = d.battery_status || "Unknown";
+            hub.screenBrightness = d.brightness !== undefined ? d.brightness : 100;
+            hub.powerProfile = d.power_profile || "balanced";
+        } catch (e) {}
+    }
+
+    Process {
+        id: laptopStatusProc
+        command: ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "status"]
+        stdout: StdioCollector { onStreamFinished: hub.applyLaptopJson(this.text) }
+    }
+
+    Process {
+        id: laptopCmdProc
+        stdout: StdioCollector { onStreamFinished: hub.applyLaptopJson(this.text) }
+    }
+
+    function setBrightness(val) {
+        const pct = Math.max(5, Math.min(100, Math.round(val * 100)));
+        hub.screenBrightness = pct;
+        laptopCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "set-brightness", String(pct)];
+        laptopCmdProc.running = true;
+    }
+
+    function setPowerProfile(prof) {
+        hub.powerProfile = prof;
+        laptopCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "set-profile", prof];
+        laptopCmdProc.running = true;
+    }
+
     property bool wifiEnabled: false
     property string wifiName: "Off"
     property var wifiNetworks: []
@@ -138,13 +179,15 @@ ColumnLayout {
             if (!audioGetProc.running) audioGetProc.running = true;
             if (!audioSinksProc.running) audioSinksProc.running = true;
             if (!netBtStatusProc.running) netBtStatusProc.running = true;
+            if (!laptopStatusProc.running) laptopStatusProc.running = true;
         }
     }
     readonly property var panelModules: hub.modulesModel ? hub.modulesModel.filter(m => m.type === "panel" && m.enabled) : []
     readonly property var pinnedPanels: panelModules.filter(m => m.pinned)
     readonly property var unpinnedPanels: panelModules.filter(m => !m.pinned)
 
-    onVisibleChanged: { if (visible) { hub.viewMode = "main"; hub.forceActiveFocus(); } }
+    Component.onCompleted: { netBtStatusProc.running = true; audioGetProc.running = true; audioSinksProc.running = true; laptopStatusProc.running = true; }
+    onVisibleChanged: { if (visible) { hub.viewMode = "main"; hub.forceActiveFocus(); netBtStatusProc.running = true; audioGetProc.running = true; audioSinksProc.running = true; laptopStatusProc.running = true; } }
     Keys.onEscapePressed: { if (hub.viewMode !== "main") hub.viewMode = "main"; else hub.closeRequested(); }
 
     RowLayout {
@@ -261,6 +304,73 @@ ColumnLayout {
                             cursorShape: Qt.PointingHandCursor
                             onPressed: (mouse) => hub.setVolume(mouse.x / width)
                             onPositionChanged: (mouse) => { if (pressed) hub.setVolume(mouse.x / width); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: hub.hasBattery
+            Layout.fillWidth: true; height: 64; radius: 16; color: hub.theme.surface_container || "#1b1d24"
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 10; spacing: 6
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 6
+                    Text {
+                        text: "Brightness · " + hub.screenBrightness + "%"
+                        color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 11; font.bold: true
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: (hub.batteryStatus === "Charging" ? "⚡ " : "🔋 ") + hub.batteryPercent + "%"
+                        color: (hub.batteryPercent <= 20 && hub.batteryStatus !== "Charging") ? (hub.theme.error || "#f7768e") : (hub.theme.primary || "#7aa2f7")
+                        font.family: "Monocraft"; font.pixelSize: 10; font.bold: true
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; spacing: 8
+                    Rectangle {
+                        id: brightTrack
+                        Layout.fillWidth: true; height: 22; radius: 11
+                        color: hub.theme.surface_container_high || "#252834"
+                        clip: true
+                        Rectangle {
+                            width: Math.max(12, parent.width * (hub.screenBrightness / 100.0))
+                            height: parent.height; radius: 11
+                            color: hub.theme.primary || "#7aa2f7"
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onPressed: (mouse) => hub.setBrightness(mouse.x / width)
+                            onPositionChanged: (mouse) => { if (pressed) hub.setBrightness(mouse.x / width); }
+                        }
+                    }
+                    RowLayout {
+                        spacing: 4
+                        Repeater {
+                            model: [
+                                { id: "power-saver", label: "Eco" },
+                                { id: "balanced", label: "Bal" },
+                                { id: "performance", label: "Max" }
+                            ]
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: 34; height: 22; radius: 8
+                                color: hub.powerProfile === modelData.id ? (hub.theme.primary || "#7aa2f7") : (hub.theme.surface_container_high || "#252834")
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    color: hub.powerProfile === modelData.id ? (hub.theme.on_primary || "#11131a") : (hub.theme.muted || "#94a3b8")
+                                    font.family: "Monocraft"; font.pixelSize: 8; font.bold: true
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: hub.setPowerProfile(modelData.id)
+                                }
+                            }
                         }
                     }
                 }
