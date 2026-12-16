@@ -270,6 +270,12 @@ def parse_fast_intent(text: str) -> dict | None:
     t = re.sub(r"[^\w\s]", "", text.lower()).strip()
     if not t:
         return {"intent": "none", "text": ""}
+    if any(k in t for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
+        return {"intent": "power", "action": "shutdown"}
+    if any(k in t for k in ("перезагрузи", "перезагрузка", "ребут")):
+        return {"intent": "power", "action": "reboot"}
+    if any(k in t for k in ("спящий режим", "в сон", "усыпи ноут", "усыпи комп")):
+        return {"intent": "power", "action": "suspend"}
 
     custom = check_custom_skills(text)
     if custom is not None:
