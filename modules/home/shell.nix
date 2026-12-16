@@ -2,7 +2,7 @@
 programs.btop.enable = true;
   home.shellAliases = {
     ll = "ls -la";
-    nrs = "sudo nixos-rebuild switch --flake ~/meppo#sicily";
+    nrs = "sudo nixos-rebuild switch --flake ~/meppo#(hostname)";
   };
 
   programs.fish = {
