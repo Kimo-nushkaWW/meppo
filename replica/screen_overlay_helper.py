@@ -122,3 +122,5 @@ if __name__ == "__main__":
         copy_clip(sys.argv[2])
     elif cmd in ("translate", "explain", "ocr"):
         capture(cmd)
+
+    print(json.dumps(load_items(), ensure_ascii=False))

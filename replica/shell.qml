@@ -165,7 +165,17 @@ ShellRoot {
         }
     }
 
-    Process { id: screenOverlayProc }
+    Process {
+        id: screenOverlayProc
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const parsed = JSON.parse(this.text.trim());
+                    if (Array.isArray(parsed)) root.screenOverlays = parsed;
+                } catch (e) {}
+            }
+        }
+    }
     Process { id: overlayClipProc }
 
     function runScreenOverlay(ovMode) {
