@@ -87,4 +87,38 @@
     };
   };
 
+
+  systemd.services.ninkear-battery-guard = lib.mkIf (hostName == "ninkear") {
+    description = "Notify and suspend Ninkear laptop on critical battery";
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = ''
+        ${pkgs.bash}/bin/bash -c '
+          BAT=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | head -n1)
+          [ -z "$BAT" ] && exit 0
+          STATUS=$(cat "$BAT/status" 2>/dev/null || echo Unknown)
+          CAP=$(cat "$BAT/capacity" 2>/dev/null || echo 100)
+          [ "$STATUS" != "Discharging" ] && rm -f /tmp/bat_warned_15 && exit 0
+          if [ "$CAP" -le 7 ]; then
+            DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus ${pkgs.libnotify}/bin/notify-send -u critical "Батарея: $CAP%" "Сон через 20 секунд — подключи питание" 2>/dev/null || true
+            sleep 20
+            STATUS2=$(cat "$BAT/status" 2>/dev/null || echo Unknown)
+            [ "$STATUS2" = "Discharging" ] && systemctl suspend
+          elif [ "$CAP" -le 15 ] && [ ! -f /tmp/bat_warned_15 ]; then
+            touch /tmp/bat_warned_15
+            DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus ${pkgs.libnotify}/bin/notify-send -u normal "Батарея: $CAP%" "Осталось мало заряда" 2>/dev/null || true
+          fi
+        '
+      '';
+    };
+  };
+
+  systemd.timers.ninkear-battery-guard = lib.mkIf (hostName == "ninkear") {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "1min";
+      OnUnitActiveSec = "1min";
+    };
+  };
+
 }
