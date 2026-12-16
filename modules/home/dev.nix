@@ -224,6 +224,8 @@ in {
   ];
 
   home.shellAliases = {
+    mpull = "git -C ~/meppo pull --ff-only";
+    mpush = "git -C ~/meppo add -A && git -C ~/meppo commit -m 'chore: update meppo' && git -C ~/meppo push";
     check-all = "git -C ~/meppo add -A && nix build ~/meppo#nixosConfigurations.sicily.config.system.build.toplevel --dry-run && nix build ~/meppo#nixosConfigurations.ninkear.config.system.build.toplevel --dry-run && nix flake check ~/meppo";
     sync-push = "check-all && git -C ~/meppo commit -m 'chore: sync patch' && git -C ~/meppo push";
   };
