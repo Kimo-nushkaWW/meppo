@@ -702,13 +702,22 @@ def listen_and_transcribe():
             level = min(1.0, rms / 3500.0)
             send_event("level", value=round(level, 3))
 
-            if rms > SILENCE_THRESHOLD:
+            if len(frames) <= 6:
+                noise_samples.append(rms)
+                if len(frames) == 6:
+                    floor = sum(noise_samples) / len(noise_samples)
+                    dyn_threshold = max(float(SILENCE_THRESHOLD), min(3500.0, floor * 1.65))
+            if rms > dyn_threshold:
                 speech_started = True
                 silence_chunks = 0
             elif speech_started:
                 silence_chunks += 1
                 if silence_chunks >= MAX_SILENCE_CHUNKS:
                     break
+            elif len(frames) >= 160:
+                break
+            if len(frames) >= 320:
+                break
     finally:
         is_recording = False
         if proc.poll() is None:

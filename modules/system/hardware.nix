@@ -74,4 +74,17 @@
   hardware.i2c.enable = true;
   powerManagement.cpuFreqGovernor = if hostName == "sicily" then "performance" else "ondemand";
   zramSwap.enable = (hostName == "ninkear");
+
+  systemd.services.ninkear-mic-fix = lib.mkIf (hostName == "ninkear") {
+    description = "Set clean ALSA capture gain on Ninkear A15 Pro";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "sound.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = ''
+        ${pkgs.bash}/bin/bash -c 'for c in 0 1; do ${pkgs.alsa-utils}/bin/amixer -c $c sset Capture 45% 2>/dev/null || true; ${pkgs.alsa-utils}/bin/amixer -c $c sset "Mic Boost" 0% 2>/dev/null || true; ${pkgs.alsa-utils}/bin/amixer -c $c sset "Internal Mic Boost" 0% 2>/dev/null || true; done'
+      '';
+    };
+  };
+
 }
