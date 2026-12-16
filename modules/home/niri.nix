@@ -21,26 +21,34 @@
 
   #NIRI
   xdg.configFile."niri/config.kdl".text =
-    builtins.readFile ../../niri/config.kdl
-    + lib.optionalString (hostName == "ninkear") ''
+    let
+      base = builtins.readFile ../../niri/config.kdl;
+      laptopInput = ''
+        input {
+            touchpad {
+                tap
+                natural-scroll
+                dwt
+            }
+      '';
+      laptopBinds = ''
+        binds {
+            XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "+5%"; }
+            XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
+      '';
+      withLaptop = builtins.replaceStrings
+        [ "input {" "binds {" ]
+        [ laptopInput laptopBinds ]
+        base
+        + ''
 
-      // Laptop overrides (Ninkear A15 Pro)
-      input {
-          touchpad {
-              tap
-              natural-scroll
-              dwt
+          output "eDP-1" {
+              mode "1920x1080@60"
+              scale 1.0
           }
-      }
-      output "eDP-1" {
-          mode "1920x1080@60"
-          scale 1.0
-      }
-      binds {
-          XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "+5%"; }
-          XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
-      }
-    '';
+        '';
+    in
+      if hostName == "ninkear" then withLaptop else base;
 
   home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then
