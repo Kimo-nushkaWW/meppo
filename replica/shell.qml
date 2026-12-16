@@ -180,26 +180,26 @@ ShellRoot {
 
     function runScreenOverlay(ovMode) {
         screenOverlayProc.running = false;
-        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", ovMode];
+        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", ovMode];
         screenOverlayProc.running = true;
     }
 
     function clearScreenOverlays() {
         root.screenOverlays = [];
-        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "clear"];
+        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "clear"];
         screenOverlayProc.running = false;
         screenOverlayProc.running = true;
     }
 
     function removeScreenOverlay(ovId) {
         root.screenOverlays = root.screenOverlays.filter(i => i.id !== ovId);
-        screenOverlayProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "remove", ovId];
+        screenOverlayProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "remove", ovId];
         screenOverlayProc.running = false;
         screenOverlayProc.running = true;
     }
 
     function copyScreenOverlay(txt) {
-        overlayClipProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/screen_overlay_helper.py", "copy", txt];
+        overlayClipProc.command = ["python3", "/home/kimo/meppo/replica/screen_overlay_helper.py", "copy", txt];
         overlayClipProc.running = false;
         overlayClipProc.running = true;
     }
