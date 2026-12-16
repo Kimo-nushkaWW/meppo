@@ -11,6 +11,28 @@ ShellRoot {
     property real globalX: 2400
     property real globalY: 40
 
+    function ensureReplicaOnScreen() {
+        if (!Quickshell.screens || Quickshell.screens.length === 0) return;
+        const cx = root.globalX + 43;
+        const cy = root.globalY + 38;
+        const inside = Quickshell.screens.find(s =>
+            cx >= s.x && cx < (s.x + s.width) &&
+            cy >= s.y && cy < (s.y + s.height)
+        );
+        if (!inside) {
+            const s0 = Quickshell.screens[0];
+            root.globalX = s0.x + Math.max(40, s0.width - 150);
+            root.globalY = s0.y + 40;
+            root.activeScreenName = s0.name;
+        }
+    }
+
+    Component.onCompleted: ensureReplicaOnScreen()
+    Connections {
+        target: Quickshell
+        function onScreensChanged() { root.ensureReplicaOnScreen(); }
+    }
+
     property var modulesRegistry: [
         {
             id: "llm",

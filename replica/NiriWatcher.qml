@@ -111,7 +111,11 @@ QtObject {
                     };
 
                     // 3. Проверяем, накрыта ли сейчас Реплика
-                    const covered = isOverlapping(watcher.replicaX, watcher.replicaY, watcher.replicaWidth, watcher.replicaHeight);
+                    const onAnyScreen = Quickshell.screens.some(s =>
+                        (watcher.replicaX + 43) >= s.x && (watcher.replicaX + 43) < (s.x + s.width) &&
+                        (watcher.replicaY + 38) >= s.y && (watcher.replicaY + 38) < (s.y + s.height)
+                    );
+                    const covered = !onAnyScreen || isOverlapping(watcher.replicaX, watcher.replicaY, watcher.replicaWidth, watcher.replicaHeight);
 
                     if (!covered) return;
 
