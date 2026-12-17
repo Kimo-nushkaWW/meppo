@@ -43,11 +43,11 @@ def get_brightness():
             pass
     return 100
 
-def _ppctl() -> str | None:
+def _ppctl():
     found = shutil.which("powerprofilesctl")
     if found:
         return found
-    for d in os.environ.get("REPLICA_BIN_PATH", "").split(":"):
+    for d in os.environ.get("REPLICA_BIN_PATH", "").split(":") + ["/run/current-system/sw/bin"]:
         cand = os.path.join(d, "powerprofilesctl")
         if d and os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
@@ -85,7 +85,9 @@ if __name__ == "__main__":
             subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     elif cmd == "set-profile" and len(sys.argv) > 2:
         prof = sys.argv[2]
-        if prof in ("power-saver", "balanced", "performance") and shutil.which("powerprofilesctl"):
-            res = subprocess.run(["powerprofilesctl", "set", prof], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-            if res.returncode != 0:
-                sys.stderr.write(f"Failed to set power profile to {prof}\n")
+        pp = _ppctl()
+        if prof in ("power-saver", "balanced", "performance") and pp:
+            subprocess.run([pp, "set", prof], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        status()
+    else:
+        status()
