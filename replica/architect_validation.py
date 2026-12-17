@@ -199,7 +199,7 @@ def validate_hosts(snapshot, cancel=None):
         "--no-update-lock-file", "--no-write-lock-file", "--offline",
         "--option", "allow-import-from-derivation", "false",
         f"path:{snapshot}#nixosConfigurations", "--apply", HOST_EXPRESSION,
-    ], cancel, timeout=90, check="NixOS sicily/ninkear")
+    ], cancel, timeout=180, check="NixOS sicily/ninkear")
     hosts = json.loads(stdout)
     with tempfile.TemporaryDirectory(prefix="replica-niri-") as directory:
         root = Path(directory)
