@@ -31,7 +31,12 @@ in {
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
-      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"discord\"\n"] [""] base else base;
+      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"discord\"
+" "spawn-at-startup \"Telegram\"
+" "spawn-at-startup \"Throne\"
+"] ["" "spawn-at-startup \"Telegram\" \"-startintray\"
+" "spawn-at-startup \"Throne\" \"-tray\"
+"] base else base;
       configuredBase = builtins.replaceStrings
         [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
         [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
@@ -79,11 +84,6 @@ in {
           output "eDP-1" {
               mode "1920x1080@60"
               scale 1.0
-          }
-
-          window-rule {
-              match app-id=r#"(?i)(telegram|throne)"#
-              open-on-workspace "chats"
           }
         '';
     in
