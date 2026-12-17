@@ -710,6 +710,14 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed["_continuation_plan"] = continuation_plan or []
                 parsed["_applied_steps"] = applied_steps
                 parsed["_continuation_depth"] = _continuation_depth
+            if intent == "reply":
+                rep_txt = str(parsed.get("text", ""))
+                if not applied_steps and re.search(r"(?:я\s+)?(?:исправил|настроил|обновил|добавил|изменил|починил|переключил|внедрил|создал|удалил)", rep_txt, re.IGNORECASE):
+                    messages += [
+                        {"role": "assistant", "content": raw},
+                        {"role": "user", "content": "ОШИБКА: ты ещё НЕ внёс никаких изменений в файлы (propose_config не вызывался и не подтверждался). Запрещено отвечать через reply, что ты что-то исправил или настроил! Сформируй реальный propose_config (или propose_shell) для изменения файлов."}
+                    ]
+                    continue
             return parsed, dialog_history[-4:] + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
         prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Правка отклонена"
         return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
