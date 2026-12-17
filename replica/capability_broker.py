@@ -265,7 +265,7 @@ class CapabilityBroker:
             if not isinstance(text, str) or not text:
                 return True, ""
             return self._spawn(("notify-send", "REPLICA", text[:1000]))
-        if kind in {"none", "ui", "search"}:
+        if kind in {"none", "ui", "search", "computer_use"}:
             return True, ""
         return False, f"Intent '{kind}' не имеет разрешённой возможности."
 
