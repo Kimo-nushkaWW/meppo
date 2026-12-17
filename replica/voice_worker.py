@@ -244,18 +244,39 @@ def calc_rms(pcm_bytes: bytes) -> float:
 
 
 def check_custom_skills(text: str) -> dict | None:
-    t = re.sub(r"[^\w\s]", "", text.lower()).strip()
-    if not t or any(w in t for w in ["запомни", "научи", "создай", "новый навык"]):
+    t = re.sub(r"[^\w\s]", " ", text.lower())
+    t = re.sub(r"\s+", " ", t).strip()
+    if not t or any(w in t for w in ["запомни", "научи", "создай", "новый навык", "измени триггер", "обнови навык"]):
         return None
 
+    t_words = t.split()
     for skill in load_skills():
-        trig = re.sub(r"[^\w\s]", "", skill.get("trigger", "").lower()).strip()
-        if not trig:
-            continue
-        words = [w[:5] for w in trig.split() if len(w) > 2]
-        if trig in t or (words and all(w in t for w in words)):
+        raw_triggers = []
+        if isinstance(skill.get("triggers"), list):
+            raw_triggers.extend(str(x) for x in skill["triggers"])
+        if skill.get("trigger"):
+            raw_triggers.append(str(skill["trigger"]))
+        desc_str = str(skill.get("desc", ""))
+        for alias_m in re.findall(r"\(([a-zA-Z0-9_-]{3,})\)", desc_str):
+            raw_triggers.append(alias_m)
+
+        matched = False
+        for raw_tr in raw_triggers:
+            trig = re.sub(r"[^\w\s]", " ", raw_tr.lower())
+            trig = re.sub(r"\s+", " ", trig).strip()
+            if not trig:
+                continue
+            if trig in t:
+                matched = True
+                break
+            stems = [w[:4] if len(w) > 2 else w for w in trig.split()]
+            if stems and all(any(tw.startswith(st) for tw in t_words) for st in stems):
+                matched = True
+                break
+
+        if matched:
             actions = skill.get("actions", [])
-            desc = skill.get("desc") or trig
+            desc = skill.get("desc") or skill.get("trigger") or "навык"
             if any(isinstance(a, dict) and a.get("intent") == "run_command" for a in actions):
                 global pending_item
                 pending_item = {"intent": "macro_confirmed", "actions": actions, "desc": desc}
