@@ -177,8 +177,12 @@ def save_skill(skill_obj: dict):
     skills = load_skills()
     trig = skill_obj["trigger"].lower().strip()
     skills = [s for s in skills if s.get("trigger", "").lower().strip() != trig]
+    trigs = [str(x).lower().strip() for x in (skill_obj.get("triggers") or []) if str(x).strip()]
+    if trig not in trigs:
+        trigs.insert(0, trig)
     skills.append({
         "trigger": trig,
+        "triggers": trigs,
         "desc": skill_obj.get("desc", ""),
         "actions": skill_obj["actions"],
     })
@@ -614,7 +618,7 @@ def process_with_ai(text: str) -> dict:
                 for step in item.get("actions", []):
                     if isinstance(step, dict) and step.get("intent") == "run_command":
                         cmd_str = str(step.get("cmd", ""))
-                        ok_c, tok_or_err = broker.request_run_command_confirmation(cmd_str)
+                        ok_c, tok_or_err = capability_broker.request_run_command_confirmation(cmd_str)
                         if not ok_c:
                             return {"intent": "reply", "text": f"Навык заблокирован: {tok_or_err}"}
                         prepared.append({"intent": "run_command", "cmd": cmd_str, "command_hash": tok_or_err})
