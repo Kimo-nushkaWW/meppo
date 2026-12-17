@@ -31,7 +31,7 @@ in {
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
-      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"Telegram\"\n" "spawn-at-startup \"Throne\"\n"] ["spawn-at-startup \"telegram-desktop\" \"-autostart\"\n" "spawn-at-startup \"throne\" \"--minimized\"\n"] base else base;
+      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"discord\"\n"] [""] base else base;
       configuredBase = builtins.replaceStrings
         [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
         [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
