@@ -11,7 +11,7 @@
 
   boot.kernelParams = [
     "amdgpu.ppfeaturemask=0xffffffff"
-  ] ++ lib.optional (hostName == "ninkear") "amd_pstate=passive";
+  ] ++ lib.optional (hostName == "ninkear") "amd_pstate=disable";
 
   services.xserver.videoDrivers = ["amdgpu"];
 
