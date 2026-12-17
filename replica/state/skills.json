@@ -1,16 +1,31 @@
 [
   {
     "trigger": "режим работы",
+    "triggers": ["режим работы", "рабочий режим"],
     "desc": "запуск kitty и codium",
     "actions": [
-      {
-        "intent": "app",
-        "target": "kitty"
-      },
-      {
-        "intent": "app",
-        "target": "codium"
-      }
+      {"intent": "app", "target": "kitty"},
+      {"intent": "app", "target": "codium"}
+    ]
+  },
+  {
+    "trigger": "обнови конфиг",
+    "triggers": ["обнови конфиг", "обновить конфигурацию", "эм пул", "подтяни конфиг", "mpull"],
+    "desc": "подтянуть изменения из репозитория (mpull)",
+    "actions": [
+      {"intent": "run_command", "cmd": "git -C /home/kimo/meppo pull --ff-only"},
+      {"intent": "reply", "text": "Конфигурация обновлена из облака."}
+    ]
+  },
+  {
+    "trigger": "отправь конфиг",
+    "triggers": ["отправь конфиг", "запуш конфиг", "эм пуш", "отправь изменения", "mpush"],
+    "desc": "закоммитить и отправить изменения (mpush)",
+    "actions": [
+      {"intent": "run_command", "cmd": "git -C /home/kimo/meppo add -A"},
+      {"intent": "run_command", "cmd": "git -C /home/kimo/meppo commit -m 'chore: update meppo'"},
+      {"intent": "run_command", "cmd": "git -C /home/kimo/meppo push"},
+      {"intent": "reply", "text": "Изменения отправлены в репозиторий."}
     ]
   }
 ]
