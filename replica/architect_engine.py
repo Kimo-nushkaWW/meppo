@@ -626,6 +626,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed["_applied_steps"] = applied_steps
                 parsed["_continuation_depth"] = _continuation_depth
             return parsed, dialog_history[-4:] + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
-        return {"intent": "reply", "text": f"Правка отклонена ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
+        prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Правка отклонена"
+        return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
     except Exception as error:
         return {"intent": "reply", "text": f"Ошибка архитектора: {error}"}, dialog_history
