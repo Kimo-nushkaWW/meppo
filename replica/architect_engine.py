@@ -459,7 +459,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         read_calls = inspect_calls = 0
         search_repo = False
         clean_history_len = None
-        for step in range(15):
+        for step in range(22):
             if active_cancel.is_set():
                 return {"intent": "cancelled"}, dialog_history
             raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel)

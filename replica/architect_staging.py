@@ -214,7 +214,7 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
     elif content.count(old_text) == 1:
         updated = content.replace(old_text, new_text, 1)
     else:
-        return False, f"Фрагмент в {rel_path} должен встречаться ровно один раз. Прочитай файл и укажи точные строки.", "", ""
+        return False, f"Фрагмент в {rel_path} встречается несколько раз — используй start_line и end_line (или insert_after_line) из вывода read_file вместо old_text.", "", ""
     import_pattern = r"^\s*(?:import\s+|from\s+.+\s+import\s+)"
     if len(re.findall(import_pattern, replaced, re.MULTILINE)) > len(re.findall(import_pattern, new_text, re.MULTILINE)):
         return False, destructive, "", ""
