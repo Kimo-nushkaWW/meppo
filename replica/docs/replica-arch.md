@@ -93,6 +93,24 @@ The architect must inspect `replica/docs/` for unfamiliar stack APIs. It uses pl
 before inspection and never assumes a third-party Python package exists in the Nix
 runtime.
 
+### Root-cause investigation contract
+
+Bug reports that describe a failed, reverting, or non-switching action follow a
+three-layer investigation before a proposal is accepted. The architect reads the
+complete target file, including status reads, writes or transitions, and its callers.
+It then searches the whole repository for consumers, replaced commands, and
+`modules/system/*.nix` declarations. For hardware, power, network, or service bugs it
+also runs the read-only environment diagnostic. That diagnostic records active
+daemons and utilities, the CPU policy, the current uid, and available polkit or
+non-interactive sudo permissions.
+
+The proposal carries this evidence into local pre-validation and the staged-diff
+review. A `try/except` that only hides an error, a getter-only change for a broken
+write path, and a patch that ignores the active daemon or user privilege boundary
+are rejected with a concrete missing-context message. Replacing a system daemon
+requires checking every old CLI consumer in `replica/`, QML, Python, and the NixOS
+modules for both `sicily` and `ninkear`.
+
 ### Architect-only intents and exact staging rule
 
 `ARCHITECT_PROMPT` additionally permits `web_search`, `read_file`, `search_code`,

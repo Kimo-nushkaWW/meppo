@@ -1,6 +1,7 @@
 """Validate a complete proposal in a disposable copy of its source tree."""
 
 from collections import Counter
+import difflib
 import hashlib
 import json
 import os
@@ -44,6 +45,56 @@ class ValidationError(Exception):
     def __init__(self, check, detail):
         self.check = check
         super().__init__(detail)
+
+
+_BUG_MARKERS = re.compile(
+    r"не\s+(?:работа\w*|переключа\w*|включа\w*)|откатыва|перестал|сломал|ошибк|fails?|broken|regress",
+    re.IGNORECASE,
+)
+_SYSTEM_MARKERS = re.compile(
+    r"питан|power.?profile|tlp|amd[_-]pstate|daemon|демон|сервис|systemd|sysfs|драйвер|governor|epp|polkit|sudo|привилег|hardware|желез",
+    re.IGNORECASE,
+)
+_MUTATION_MARKERS = re.compile(
+    r"\b(?:set_[a-z_]\w*|write|write_text|open\([^\n]*['\"]w|subprocess|systemctl|pkexec|sudo|tlp|powerprofilesctl|power-profiles|/sys/|echo\s+[^\n]*>)\b",
+    re.IGNORECASE,
+)
+_READ_MARKERS = re.compile(r"\b(?:get_[a-z_]\w*|read|status|profile|query|read_text|cat)\b", re.IGNORECASE)
+
+
+def validate_investigation(user_text, changes, evidence=None):
+    """Reject patches whose shape disproves the requested root-cause work."""
+    task = str(user_text or "")
+    if not _BUG_MARKERS.search(task):
+        return ""
+    evidence = evidence if isinstance(evidence, dict) else {}
+    added_parts = []
+    new_parts = []
+    for _, path, content, source_hash in changes:
+        try:
+            old = Path(path).read_text(encoding="utf-8") if source_hash else ""
+        except OSError:
+            old = ""
+        new_parts.append(content)
+        diff_lines = difflib.ndiff(old.splitlines(), content.splitlines())
+        added_parts.extend(line[2:] for line in diff_lines if line.startswith("+ "))
+    added = "\n".join(added_parts)
+    new_text = "\n".join(new_parts)
+    system_task = bool(_SYSTEM_MARKERS.search(task))
+    if re.search(r"\btry\s*:", added, re.IGNORECASE) and re.search(r"\bexcept\b", added, re.IGNORECASE) and not _MUTATION_MARKERS.search(added):
+        return "Анти-костыль: добавлен try/except без изменения операции записи, переключения или системного вызова. Исправь первопричину и сохрани рабочую ветку обработки."
+    if system_task and _READ_MARKERS.search(added) and not _MUTATION_MARKERS.search(added):
+        return "Анти-костыль: при системной неисправности изменена только логика чтения/статуса. Проверь и исправь путь записи, вызов утилиты и права процесса."
+    if system_task and not evidence.get("environment"):
+        return "Расследование неполное: перед патчем нужна read-only диагностика target='environment' с активными демонами, утилитами, uid и правами polkit/sudo."
+    environment_output = str(evidence.get("environment_output") or "").casefold()
+    if system_task and not any(marker in environment_output for marker in ("power-profiles-daemon", "powerprofilesctl", "tlp", "amd_pstate", "uid=")):
+        return "Расследование неполное: результат target='environment' не содержит фактов о демоне, утилите или uid целевого хоста. Повтори диагностику и учти её вывод."
+    if system_task and not evidence.get("service_search"):
+        return "Расследование неполное: выполни поиск по репозиторию активных демонов и прежних CLI в modules/system и replica, затем проверь всех потребителей."
+    if system_task and not _MUTATION_MARKERS.search(new_text) and _READ_MARKERS.search(new_text):
+        return "Патч не содержит исполняемого пути изменения системного состояния. Добавь согласованную запись/переключение и декларативные права доступа."
+    return ""
 
 
 def hardware_context():

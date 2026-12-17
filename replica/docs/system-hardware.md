@@ -30,3 +30,10 @@ and QML files. Thresholds and quiet mode persist in:
 Default alerts: 85 °C, 90% RAM, less than 3 GiB disk; deduplication is 30 minutes.
 The runtime can request `status`, `quiet_on` or `quiet_off`; do not add hardware
 control commands without a broker validator and an explicit user-confirmed design.
+
+Power-control investigations must distinguish the two hosts. `sicily` enables
+`power-profiles-daemon`, while `ninkear` enables `services.tlp` and boots with
+`amd_pstate=active`. A user-session QML process and `replica-runtime` do not inherit
+root access to TLP or `/sys/devices/system/cpu/cpufreq`. Any new control path must
+therefore trace the write operation and declare the required `security.polkit` or
+`security.sudo` rule in the host-appropriate NixOS module before it is proposed.

@@ -28,7 +28,7 @@ _INSPECT_DEFAULT_BINARIES = (
     "pactl", "wpctl", "pw-cli", "pw-loopback", "pw-cat", "pw-dump", "nmcli",
     "bluetoothctl", "qmllint", "niri", "piper", "whisper-cli",
 )
-_INSPECT_TARGETS = {"logs", "which", "audio", "network", "windows", "test_import"}
+_INSPECT_TARGETS = {"logs", "which", "audio", "network", "windows", "environment", "test_import"}
 
 
 def _inspect_command(args: list[str]) -> str:
@@ -93,6 +93,54 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
         return ("$ niri msg -j windows\n" + _inspect_command(["niri", "msg", "-j", "windows"]) +
                 "\n\n$ niri msg -j workspaces\n" +
                 _inspect_command(["niri", "msg", "-j", "workspaces"]))[:3500]
+
+    if target == "environment":
+        requested = [item for item in re.split(r"[\s,]+", str(query or "")) if item]
+        services = list(dict.fromkeys(requested or [
+            "power-profiles-daemon", "tlp", "upower", "replica-runtime.service",
+        ]))
+        services = [re.sub(r"[^a-zA-Z0-9_.@-]", "", item) for item in services]
+        services = [item for item in services if item]
+        binaries = "\n".join(
+            f"{binary}: {shutil.which(binary) or 'не найден'}"
+            for binary in ("powerprofilesctl", "tlp", "tlp-stat", "systemctl", "pkexec", "sudo")
+        )
+        lines = [
+            "$ hostname",
+            _inspect_command(["hostname"]),
+            "$ id",
+            _inspect_command(["id"]),
+            "$ id -nG",
+            _inspect_command(["id", "-nG"]),
+            "$ command -v",
+            binaries,
+            "$ systemctl --system is-active",
+        ]
+        for service in services:
+            lines.append(f"{service}: {_inspect_command(['systemctl', '--system', 'is-active', service])}")
+        lines.extend([
+            "$ systemctl --user is-active replica-runtime.service",
+            _inspect_command(["systemctl", "--user", "is-active", "replica-runtime.service"]),
+        ])
+        for label, path in (
+            ("amd_pstate", "/sys/devices/system/cpu/amd_pstate/status"),
+            ("scaling_driver", "/sys/devices/system/cpu/cpufreq/policy0/scaling_driver"),
+            ("scaling_governor", "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"),
+            ("energy_performance_preference", "/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference"),
+        ):
+            try:
+                with open(path, encoding="utf-8") as source:
+                    value = source.read().strip()
+            except OSError:
+                value = "не доступно"
+            lines.append(f"{label}: {value}")
+        lines.extend([
+            "$ sudo -n -l",
+            _inspect_command(["sudo", "-n", "-l"]),
+            "$ pkcheck --version",
+            _inspect_command(["pkcheck", "--version"]) if shutil.which("pkcheck") else "pkcheck: не найден",
+        ])
+        return "\n".join(lines)[:5000]
 
     clean_query = str(query or "").strip()
     if not clean_query:
