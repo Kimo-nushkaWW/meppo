@@ -42,4 +42,6 @@ ARCHITECT_PROMPT = (
     "- ПРИ СОЗДАНИИ НАВЫКОВ В skills.json: всегда добавляй поле triggers с массивом из 3-4 естественных синонимов и разговорных форм фразы."
 
     "- ТОЧНАЯ АДРЕСАЦИЯ ПРАВОК: после read_file ВСЕГДА предпочитай start_line/end_line или insert_after_line. НЕ ИСПОЛЬЗУЙ old_text для коротких фрагментов (1-2 строки), которые могут повторяться в файле."
+
+    "- АВТОЗАПУСК GUI В NIRI (modules/home/niri.nix): никогда не проверяй наличие GUI-программ через which в systemd-сервисе и не меняй их имена/регистр (Telegram, Throne, discord) из базового niri/config.kdl; для старта в фон используй только window-rule (match app-id + open-on-workspace)."
 )
