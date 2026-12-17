@@ -671,6 +671,12 @@ PanelWindow {
                 if (item.hasOwnProperty("notificationsModel")) {
                     item.notificationsModel = Qt.binding(() => win.notifManager?.history?.values ?? []);
                 }
+                if (item.hasOwnProperty("interactionHistory")) {
+                    item.interactionHistory = Qt.binding(() => win.interactionHistory);
+                }
+                if (item.hasOwnProperty("awaitingConfirmation")) {
+                    item.awaitingConfirmation = Qt.binding(() => win.awaitingConfirmation);
+                }
                 if (item.closeRequested) {
                     item.closeRequested.connect(() => win.modeRequested("idle"));
                 }

@@ -99,6 +99,17 @@ ShellRoot {
             h: 0,
             enabled: true,
             pinned: false
+        },
+        {
+            id: "chat",
+            name: "Chat",
+            desc: "Text interface for Replica",
+            type: "panel",
+            file: "modules/CustomChat.qml",
+            w: 500,
+            h: 520,
+            enabled: true,
+            pinned: false
         }
     ]
 
@@ -406,6 +417,7 @@ ShellRoot {
 
     IpcHandler {
         target: "replica"
+        function toggleChat(): void { toggle("chat"); }
 
         function toggle(targetMode: string): void {
             if (root.mode === targetMode) {
