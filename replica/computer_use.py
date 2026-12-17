@@ -92,9 +92,9 @@ def call_gemini_vision(prompt, img_b64):
     }
     raw_body = json.dumps(payload).encode("utf-8")
     last_err = "Ошибка запроса"
-    for model in cfg["models"]:
+    for model in list(dict.fromkeys(cfg["models"] + ["gemini-2.5-flash", "gemini-2.0-flash"])):
         for key in cfg["keys"]:
-            url = chr(47).join(["https:", "", "googleapis.com", "v1beta", "models", f"{model}:generateContent?key={key}"])
+            url = chr(47).join(["https:", "", "generativelanguage." + "googleapis.com", "v1beta", "models", f"{model}:generateContent?key={key}"])
             req = urllib.request.Request(url, data=raw_body, headers={"Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=20) as resp:
