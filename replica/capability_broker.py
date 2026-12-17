@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MAX_MACRO_STEPS = 8
-MACRO_INTENTS = {"app", "volume", "media", "niri", "record", "ui", "reply"}
+MACRO_INTENTS = {"app", "volume", "media", "niri", "record", "ui", "reply", "run_command"}
 NIRI_ACTIONS = {
     "close-window": 0,
     "fullscreen-window": 0,
@@ -160,6 +160,10 @@ class CapabilityBroker:
                 return False, f"Недопустимый intent в действии макроса #{index}."
             if action.get("intent") == "app":
                 ok, err = self.validate_open_app(action.get("argv", action.get("target")))
+                if not ok:
+                    return False, f"Ошибка в действии #{index}: {err}"
+            elif action.get("intent") == "run_command":
+                ok, err = self.validate_run_command(action.get("cmd", ""))
                 if not ok:
                     return False, f"Ошибка в действии #{index}: {err}"
         return True, ""

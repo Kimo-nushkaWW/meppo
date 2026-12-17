@@ -254,10 +254,17 @@ def check_custom_skills(text: str) -> dict | None:
             continue
         words = [w[:5] for w in trig.split() if len(w) > 2]
         if trig in t or (words and all(w in t for w in words)):
+            actions = skill.get("actions", [])
+            desc = skill.get("desc") or trig
+            if any(isinstance(a, dict) and a.get("intent") == "run_command" for a in actions):
+                global pending_item
+                pending_item = {"intent": "macro_confirmed", "actions": actions, "desc": desc}
+                send_event("confirmation_required", awaiting_confirmation=True)
+                return {"intent": "reply", "text": f"Подтверди запуск навыка: {desc}?"}
             return {
                 "intent": "macro",
-                "actions": skill.get("actions", []),
-                "text": f"Выполняю: {skill.get('desc') or trig}",
+                "actions": actions,
+                "text": f"Выполняю: {desc}",
             }
     return None
 
@@ -581,6 +588,18 @@ def process_with_ai(text: str) -> dict:
                         _continuation_depth=depth + 1,
                     )
                 return {"intent": "reply", "text": output[:400]}
+            if p_intent == "macro_confirmed":
+                prepared = []
+                for step in item.get("actions", []):
+                    if isinstance(step, dict) and step.get("intent") == "run_command":
+                        cmd_str = str(step.get("cmd", ""))
+                        ok_c, tok_or_err = broker.request_run_command_confirmation(cmd_str)
+                        if not ok_c:
+                            return {"intent": "reply", "text": f"Навык заблокирован: {tok_or_err}"}
+                        prepared.append({"intent": "run_command", "cmd": cmd_str, "command_hash": tok_or_err})
+                    else:
+                        prepared.append(step)
+                return {"intent": "macro", "actions": prepared, "text": f"Выполняю: {item.get('desc', 'навык')}"}
             if p_intent == "power":
                 operation = {
                     "reboot": "Перезагружаю систему.",

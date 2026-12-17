@@ -203,8 +203,7 @@ screen placement, focus behavior, size, and close routing.
 4. Publish it through `ReplicaRuntime.voice_event()`.
 5. Test rejection cases as well as the happy path.
 
-## Разграничение skills, plugins и propose_shell
-- `skills.json` (макросы) допускает ТОЛЬКО детерминированные цепочки из `app`, `volume`, `media`, `niri`, `record`, `ui`, `reply`. Никогда не используй `skills.json` для CLI-утилит, скриптов или интерактивных алиасов `fish` (`mpush`, `mpull`, `nrs`, `git`).
-- Если пользователь просит выполнить разовое действие в терминале/Git/системе — используй `propose_shell`.
-- Если пользователь просит добавить постоянный навык/команду для CLI, Git или системной автоматизации — создавай полноценный Python-плагин через `propose_plugin`.
-- Интерактивные функции/алиасы `fish` (`mpush`, `mpull`, `nrs`) недоступны в неинтерактивном окружении `CapabilityBroker` / `/bin/sh`: всегда разворачивай их в явные команды (`git -C /home/kimo/meppo ...`, `sudo nixos-rebuild switch --flake /home/kimo/meppo#sicily`).
+## Универсальные навыки (skills.json) и окружение пользователя
+- `skills.json` поддерживает как GUI/медиа-действия (`app`, `volume`, `media`, `niri`, `record`, `ui`, `reply`), так и безопасные шаги `run_command` (одиночные команды без shell-операторов `|`, `&&`, `;`, `>`, которые при вызове навыка автоматически проходят через подтверждение пользователя).
+- Для сложной логики с ветвлениями, парсингом вывода или сетевыми запросами используй `propose_plugin`.
+- Перед генерацией любого навыка или команды проверяй `modules/home/*.nix`: интерактивные функции и алиасы `fish` не являются исполняемыми файлами в `PATH` и должны разворачиваться в явные бинарники с аргументами.
