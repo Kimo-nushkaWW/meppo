@@ -94,7 +94,7 @@ def call_gemini_vision(prompt, img_b64):
     last_err = "Ошибка запроса"
     for model in cfg["models"]:
         for key in cfg["keys"]:
-            url = f"https://googleapis.com{model}:generateContent?key={key}"
+            url = "https://" + "googleapis.com" + f"{model}:generateContent?key={key}"
             req = urllib.request.Request(url, data=raw_body, headers={"Content-Type": "application/json"})
             try:
                 with urllib.request.urlopen(req, timeout=20) as resp:

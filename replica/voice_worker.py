@@ -266,6 +266,15 @@ def parse_fast_intent(text: str) -> dict | None:
     global pending_item, chat_history
     t_early = re.sub(r"[^\w\s]", "", text.lower()).strip()
     if t_early and not pending_item:
+        m_qa = re.match(r"^(?:протестируй|проверь)\s+виджет\s+(.+)$", t_early)
+        if m_qa:
+            w_raw = m_qa.group(1).strip()
+            w_map = {"чат": "chat", "чата": "chat", "часы": "clock", "таймер": "clock", "уведомления": "notifications", "лаунчер": "launcher", "модули": "modules"}
+            return {"intent": "computer_use", "mode": "qa", "target": w_map.get(w_raw, w_raw)}
+        if t_early.startswith(("покажи на экране ", "где на экране ")):
+            return {"intent": "computer_use", "mode": "guide", "target": text}
+        if t_early.startswith(("нажми на экране ", "кликни на ")):
+            return {"intent": "computer_use", "mode": "live", "target": text}
         if any(k in t_early for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
             pending_item = {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"}
             send_event("confirmation_required", awaiting_confirmation=True)
