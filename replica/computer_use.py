@@ -77,32 +77,31 @@ def capture_screen_b64(out_name):
         if os.path.exists(path):
             os.remove(path)
 
-def call_gemini_vision(prompt, img_b64):
+def call_gemini_vision(prompt, images_b64, max_tokens=2048):
     cfg = load_api_config()
     if not cfg["keys"]:
         return "", "Нет ключей REPLICA_GEMINI_API_KEYS в coder_api.env"
+    parts = [{"text": prompt}]
+    for img in images_b64:
+        parts.append({"inline_data": {"mime_type": "image/png", "data": img}})
     payload = {
-        "contents": [{
-            "parts": [
-                {"text": prompt},
-                {"inline_data": {"mime_type": "image/png", "data": img_b64}}
-            ]
-        }],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 450}
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.15, "maxOutputTokens": max_tokens}
     }
     raw_body = json.dumps(payload).encode("utf-8")
     last_err = "Ошибка запроса"
-    for model in list(dict.fromkeys(cfg["models"] + ["gemini-2.5-flash", "gemini-2.0-flash"])):
+    models = list(dict.fromkeys(cfg["models"] + ["gemini-2.5-flash", "gemini-2.0-flash"]))
+    for model in models:
         for key in cfg["keys"]:
             url = chr(47).join(["https:", "", "generativelanguage." + "googleapis.com", "v1beta", "models", f"{model}:generateContent?key={key}"])
             req = urllib.request.Request(url, data=raw_body, headers={"Content-Type": "application/json"})
             try:
-                with urllib.request.urlopen(req, timeout=20) as resp:
+                with urllib.request.urlopen(req, timeout=25) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     cands = data.get("candidates") or []
                     if cands:
-                        parts = cands[0].get("content", {}).get("parts") or []
-                        txt = "".join(p.get("text", "") for p in parts).strip()
+                        res_parts = cands[0].get("content", {}).get("parts") or []
+                        txt = "".join(p.get("text", "") for p in res_parts).strip()
                         if txt:
                             return txt, ""
             except urllib.error.HTTPError as e:
@@ -137,7 +136,7 @@ def perform_type(text):
         return True
     return False
 
-def run_task(goal, live=False, max_steps=5):
+def run_task(goal, live=False, max_steps=6):
     if socket.gethostname() != "sicily":
         return "Computer Use включён только на домашнем ПК sicily."
     out = focused_output()
@@ -160,7 +159,7 @@ def run_task(goal, live=False, max_steps=5):
                 "- done \"краткий отчёт на русском\"\n"
                 "Без markdown и без лишних строк."
             )
-            reply, err = call_gemini_vision(prompt, img_b64)
+            reply, err = call_gemini_vision(prompt, [img_b64], max_tokens=1024)
             if err or not reply:
                 return f"Не удалось проанализировать экран: {err}"
             cmd_line = reply.splitlines()[0].strip()
@@ -205,41 +204,55 @@ def qa_widget(widget_id):
     out = focused_output()
     try:
         subprocess.run([qs, "ipc", "call", "replica", "toggle", widget_id], check=False, timeout=3)
-        time.sleep(0.55)
+        time.sleep(0.6)
         b64_before = capture_screen_b64(out["name"])
-        audit_prompt = (
-            f"Ты UX-тестировщик интерфейса. На экране открыт виджет Реплики \x27{widget_id}\x27.\n"
-            "1) Оцени глазами пользователя: нет ли обрезанного текста, наложения элементов, проблем с контрастом или отступами.\n"
-            "2) Найди одну главную безопасную интерактивную кнопку внутри этого виджета и укажи её координаты 0..1000.\n"
-            "Верни ответ строго в 2 строки:\n"
-            "TEST_CLICK X Y \"название кнопки\" (или NONE если кнопок нет)\n"
-            "REPORT: краткий понятный вердикт на русском (2-3 предложения)."
+        plan_prompt = (
+            f"Ты опытный UX/UI-тестировщик. На экране открыт виджет \x27{widget_id}\x27.\n"
+            "Найди в нём безопасный интерактивный сценарий проверки (например, поле ввода или кнопку переключателя, НО НЕ кнопку закрытия крестик и НЕ сброс всей истории).\n"
+            "Верни ТОЛЬКО JSON без markdown:\n"
+            "{\"input_xy\": [x, y] или null, \"sample_text\": \"тестовый ввод\" или \"\", \"button_xy\": [x, y] или null, \"button_name\": \"название кнопки\"}"
         )
-        reply, err = call_gemini_vision(audit_prompt, b64_before)
-        if err or not reply:
+        plan_raw, err = call_gemini_vision(plan_prompt, [b64_before], max_tokens=1024)
+        if err or not plan_raw:
             return f"Не удалось провести визуальный тест: {err}"
-        lines = [l.strip() for l in reply.splitlines() if l.strip()]
-        report = ""
-        click_info = None
-        for ln in lines:
-            if ln.startswith("TEST_CLICK"):
-                m = re.match(r"^TEST_CLICK\s+(\d+)\s+(\d+)(?:\s+[\"']?(.*?)[\"']?)?$", ln)
-                if m:
-                    click_info = (int(m.group(1)), int(m.group(2)), m.group(3) or "Кнопка")
-            elif ln.startswith("REPORT:"):
-                report = ln[7:].strip()
-        if not report:
-            report = " ".join(lines)
-        if click_info:
-            gx, gy = grid_to_global(click_info[0], click_info[1], out)
-            set_pointer_marker(gx, gy, f"QA тест: {click_info[2]}")
+        plan = {}
+        m_json = re.search(r"\{.*\}", plan_raw, flags=re.S)
+        if m_json:
+            try:
+                plan = json.loads(m_json.group(0))
+            except Exception:
+                plan = {}
+        actions_done = []
+        inp = plan.get("input_xy")
+        sample_txt = str(plan.get("sample_text") or "").strip()
+        if isinstance(inp, list) and len(inp) == 2 and sample_txt:
+            gx, gy = grid_to_global(int(inp[0]), int(inp[1]), out)
+            set_pointer_marker(gx, gy, f"QA ввод: {sample_txt}")
             perform_click(gx, gy, "left", 1)
-            time.sleep(0.5)
-            b64_after = capture_screen_b64(out["name"])
-            changed = (b64_before != b64_after)
-            state_word = "отреагировал" if changed else "не изменился"
-            report += f" Тестовый клик по {click_info[2]}: интерфейс {state_word}."
-        return report
+            time.sleep(0.2)
+            perform_type(sample_txt)
+            actions_done.append(f"ввёл \x27{sample_txt}\x27 в поле")
+            time.sleep(0.35)
+        btn = plan.get("button_xy")
+        btn_name = str(plan.get("button_name") or "кнопка").strip()
+        if isinstance(btn, list) and len(btn) == 2:
+            gx, gy = grid_to_global(int(btn[0]), int(btn[1]), out)
+            set_pointer_marker(gx, gy, f"QA клик: {btn_name}")
+            perform_click(gx, gy, "left", 1)
+            actions_done.append(f"нажал \x27{btn_name}\x27")
+            time.sleep(0.6)
+        b64_after = capture_screen_b64(out["name"])
+        review_prompt = (
+            f"Ты UX-тестировщик. Сравни виджет \x27{widget_id}\x27 на двух скриншотах (ДО и ПОСЛЕ действий: {actions_done}).\n"
+            "Дай краткий, деловой отчёт на русском языке (3-5 предложений без служебных кодов):\n"
+            "1. Качество вёрстки (отступы, контраст, обрезание текста, наложение элементов).\n"
+            "2. Как отреагировал интерфейс на тестовое действие.\n"
+            "3. Что можно улучшить для удобства пользователя."
+        )
+        verdict, err2 = call_gemini_vision(review_prompt, [b64_before, b64_after], max_tokens=2048)
+        if verdict:
+            return verdict
+        return f"Тест завершён ({actions_done}), но итоговый отчёт не получен: {err2}"
     finally:
         set_pointer_marker(None, None)
 
