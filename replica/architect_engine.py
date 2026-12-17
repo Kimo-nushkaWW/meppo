@@ -471,6 +471,18 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 listing = _list_directory(str(parsed.get("path", "")))
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
                 continue
+            if intent in {"inspect_screen", "qa_widget"}:
+                try:
+                    try:
+                        from . import computer_use as _cu
+                    except ImportError:
+                        import computer_use as _cu
+                    vis_res = _cu.qa_widget(str(parsed.get("widget", "chat"))) if intent == "qa_widget" else _cu.inspect_screen(str(parsed.get("question", "")))
+                except Exception as _ve:
+                    vis_res = f"Ошибка визуальной проверки: {_ve}"
+                msg_txt = "Результат визуального анализа экрана (VLM):" + chr(10) + vis_res + chr(10) + "Теперь прочитай нужный QML-файл через read_file и предложи точное исправление через propose_config (или ответь пользователю)."
+                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": msg_txt}]
+                continue
             if intent in {"search_code", "file_outline", "web_search"}:
                 if intent == "search_code":
                     result = search_code(str(parsed.get("query", "")), str(parsed.get("path", "")), parsed.get("context_lines", 3), read_in_session)

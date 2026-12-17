@@ -197,6 +197,21 @@ def run_task(goal, live=False, max_steps=6):
     finally:
         set_pointer_marker(None, None)
 
+def inspect_screen(question="Опиши интерфейс на экране и найди визуальные баги"):
+    if socket.gethostname() != "sicily":
+        return "Осмотр экрана VLM доступен только на ПК sicily."
+    out = focused_output()
+    b64 = capture_screen_b64(out["name"])
+    prompt = chr(10).join([
+        f"Ты UX/UI-инженер, который смотрит на экран Linux Wayland (Niri + Quickshell). Вопрос/жалоба пользователя: {question}",
+        "Внимательно рассмотри скриншот и кратко опиши по-русски (3-5 предложений):",
+        "1. Что реально видно на экране (особенно в виджетах Реплики/Quickshell).",
+        "2. Есть ли серые/пустые прямоугольники, обрезанный текст, наложение элементов, проблемы с контрастом или скрытые кнопки.",
+        "3. В чём вероятная визуальная причина проблемы."
+    ])
+    txt, err = call_gemini_vision(prompt, [b64], max_tokens=1536)
+    return txt if txt else f"Не удалось осмотреть экран: {err}"
+
 def qa_widget(widget_id):
     if socket.gethostname() != "sicily":
         return "Визуальный QA-тест виджетов доступен только на ПК sicily."
