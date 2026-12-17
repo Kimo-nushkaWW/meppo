@@ -14,12 +14,23 @@ ColumnLayout {
         searchInput.text = "";
         updateFilter();
         searchInput.forceActiveFocus();
+        focusTimer.restart();
     }
 
     onVisibleChanged: {
         if (visible) {
             searchInput.text = "";
             updateFilter();
+            searchInput.forceActiveFocus();
+            focusTimer.restart();
+        }
+    }
+
+    Timer {
+        id: focusTimer
+        interval: 20
+        repeat: false
+        onTriggered: {
             searchInput.forceActiveFocus();
         }
     }

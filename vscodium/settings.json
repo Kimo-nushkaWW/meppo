@@ -106,5 +106,9 @@
   "workbench.enableExperiments": false,
   "workbench.list.openMode": "doubleClick",
   "workbench.quickOpen.closeOnFocusLost": false,
-  "workbench.startupEditor": "none"
+  "workbench.startupEditor": "none",
+  "workbench.editorAssociations": {
+    "{git,gitlens,chat-editing-snapshot-text-model,copilot,git-graph,git-graph-3}:/**/*.qrc": "default",
+    "*.qrc": "qt-core.qrcEditor"
+  }
 }

@@ -108,7 +108,7 @@ PanelWindow {
     color: "transparent"
 
     WlrLayershell.keyboardFocus: (win.isTargetScreen && (win.isExpanded || orbitalTray.menuOpen || win.historyVisible))
-        ? WlrKeyboardFocus.OnDemand
+        ? ((win.mode === "launcher" || win.mode === "chat") ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand)
         : WlrKeyboardFocus.None
 
     mask: win.isTargetScreen ? activeScreenInputMask : secondaryOverlayMask
