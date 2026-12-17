@@ -202,3 +202,9 @@ screen placement, focus behavior, size, and close routing.
 3. Validate it in the broker before process/UI effects.
 4. Publish it through `ReplicaRuntime.voice_event()`.
 5. Test rejection cases as well as the happy path.
+
+## Разграничение skills, plugins и propose_shell
+- `skills.json` (макросы) допускает ТОЛЬКО детерминированные цепочки из `app`, `volume`, `media`, `niri`, `record`, `ui`, `reply`. Никогда не используй `skills.json` для CLI-утилит, скриптов или интерактивных алиасов `fish` (`mpush`, `mpull`, `nrs`, `git`).
+- Если пользователь просит выполнить разовое действие в терминале/Git/системе — используй `propose_shell`.
+- Если пользователь просит добавить постоянный навык/команду для CLI, Git или системной автоматизации — создавай полноценный Python-плагин через `propose_plugin`.
+- Интерактивные функции/алиасы `fish` (`mpush`, `mpull`, `nrs`) недоступны в неинтерактивном окружении `CapabilityBroker` / `/bin/sh`: всегда разворачивай их в явные команды (`git -C /home/kimo/meppo ...`, `sudo nixos-rebuild switch --flake /home/kimo/meppo#sicily`).

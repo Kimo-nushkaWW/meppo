@@ -11,7 +11,7 @@
 
   boot.kernelParams = [
     "amdgpu.ppfeaturemask=0xffffffff"
-  ];
+  ] ++ lib.optional (hostName == "ninkear") "amd_pstate=active";
 
   services.xserver.videoDrivers = ["amdgpu"];
 
@@ -72,8 +72,43 @@
   nixpkgs.config.allowUnfree = true;
   security.rtkit.enable = true;
   hardware.i2c.enable = true;
-  powerManagement.cpuFreqGovernor = if hostName == "sicily" then "performance" else "ondemand";
+  powerManagement.cpuFreqGovernor = lib.mkIf (hostName == "sicily") "performance";
   zramSwap.enable = (hostName == "ninkear");
+  powerManagement.powertop.enable = lib.mkIf (hostName == "ninkear") true;
+  services.tlp = lib.mkIf (hostName == "ninkear") {
+    enable = true;
+    settings = {
+      CPU_SCALING_GOVERNOR_ON_AC = "performance";
+      CPU_SCALING_GOVERNOR_ON_BAT = "powersave";
+
+      CPU_ENERGY_PERF_POLICY_ON_AC = "performance";
+      CPU_ENERGY_PERF_POLICY_ON_BAT = "power";
+
+      CPU_MIN_PERF_ON_AC = 0;
+      CPU_MAX_PERF_ON_AC = 100;
+      CPU_MIN_PERF_ON_BAT = 0;
+      CPU_MAX_PERF_ON_BAT = 60;
+
+      CPU_BOOST_ON_AC = 1;
+      CPU_BOOST_ON_BAT = 0;
+
+      # Power saving for Intel/AMD chips
+      PCIE_ASPM_ON_AC = "performance";
+        PCIE_ASPM_ON_BAT = "powersave";
+
+        # Дополнительная экономия
+        WIFI_PWR_ON_AC = "off";
+        WIFI_PWR_ON_BAT = "on";
+
+        SATA_LINKPWR_ON_AC = "max_performance";
+        SATA_LINKPWR_ON_BAT = "min_power";
+
+        USB_AUTOSUSPEND = 1;
+        RUNTIME_PM_ON_AC = "on";
+        RUNTIME_PM_ON_BAT = "auto";
+        USB_AUTOSUSPEND_DEVICE_TYPE_EXCLUDE = "bluetooth";
+      };
+  };
 
   systemd.services.ninkear-mic-fix = lib.mkIf (hostName == "ninkear") {
     description = "Set clean ALSA capture gain on Ninkear A15 Pro";

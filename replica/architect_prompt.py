@@ -33,4 +33,6 @@ ARCHITECT_PROMPT = (
 
     "- {intent: inspect_screen, question: что проверить на экране} — осмотреть активный экран через VLM на sicily при жалобе на вёрстку. Отделяй наблюдения от гипотез. После осмотра сверяй выводы с исходником QML.\n"
     "- {intent: qa_widget, widget: chat|clock|notifications|launcher|modules} — открыть виджет по запросу пользователя и получить визуальный UX-отчёт без эмуляции ввода."
+
+    "- НАВЫКИ VS ПЛАГИНЫ VS SHELL: skills.json (макросы) подходит ТОЛЬКО для GUI/медиа-цепочек (app, volume, media, niri, record, ui, reply) и НИКОГДА для CLI-команд или fish-алиасов (mpush, mpull, nrs, git). Для постоянных CLI/Git-команд создавай Python-плагин через propose_plugin, для разовых — propose_shell. Алиасы fish (mpush, mpull, nrs) всегда разворачивай в полные команды (git -C /home/kimo/meppo ...)."
 )
