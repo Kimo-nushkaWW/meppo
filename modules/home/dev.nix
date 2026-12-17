@@ -1,4 +1,4 @@
-{pkgs, ...}: let
+{ config, pkgs, ...}: let
   flakePath = toString ../..;
 in {
   programs.git = {
@@ -57,128 +57,6 @@ in {
         pkief.material-icon-theme
       ];
 
-     userSettings = {
-        "explorer.confirmDelete" = false;
-        "security.workspace.trust.untrustedFiles" = "open";
-        "editor.fontFamily" = "Monocraft";
-        "editor.cursorBlinking" = "expand";
-        "editor.cursorSmoothCaretAnimation" = "on";
-        "editor.fontLigatures" = true;
-        "workbench.editor.empty.hint" = "hidden";
-
-        "terminal.integrated.fontFamily" = "Monocraft";
-        "diffEditor.renderSideBySide" = false;
-        "diffEditor.ignoreTrimWhitespace" = false;
-        "emmet.triggerExpansionOnTab" = true;
-
-        "files.autoSave" = "afterDelay";
-        "files.autoSaveDelay" = 1000;
-        "workbench.colorTheme" = "Monokai Pro";
-        "explorer.fileNesting.patterns" = {
-          "*.ts" = "\${capture}.js";
-          "*.js" = "\${capture}.js.map, \${capture}.min.js, \${capture}.d.ts";
-          "*.jsx" = "\${capture}.js";
-          "*.tsx" = "\${capture}.ts";
-          "tsconfig.json" = "tsconfig.*.json";
-          "package.json" = "package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lockb, bun.lock";
-          "*.sqlite" = "\${capture}.\${extname}-*";
-          "*.db" = "\${capture}.\${extname}-*";
-          "*.sqlite3" = "\${capture}.\${extname}-*";
-          "*.db3" = "\${capture}.\${extname}-*";
-          "*.sdb" = "\${capture}.\${extname}-*";
-          "*.s3db" = "\${capture}.\${extname}-*";
-        };
-
-        # Настройки редактора
-        "editor.minimap.enabled" = true;
-        "editor.fontSize" = 17;
-        "editor.find.seedSearchStringFromSelection" = "selection";
-        "editor.autoClosingComments" = "always";
-        "editor.autoClosingQuotes" = "always";
-        "editor.definitionLinkOpensInPeek" = true;
-        "explorer.autoReveal" = false;
-        "workbench.list.openMode" = "doubleClick";
-        "editor.hover.delay" = 1000;
-        "editor.stickyScroll.enabled" = false;
-        "editor.scrollbar.horizontal" = "visible";
-        "editor.scrollbar.vertical" = "visible";
-        "editor.scrollbar.scrollByPage" = true;
-        "editor.selectionHighlight" = false;
-        "editor.unicodeHighlight.ambiguousCharacters" = false;
-        "editor.unicodeHighlight.includeStrings" = false;
-        "search.defaultViewMode" = "tree";
-        "debug.inlineValues" = "on";
-        "debug.terminal.clearBeforeReusing" = true;
-        "workbench.editor.enablePreview" = false;
-
-        # Настройки терминала
-        "terminal.integrated.cursorStyle" = "line";
-        "terminal.integrated.cursorBlinking" = true;
-        "terminal.integrated.cursorWidth" = 2;
-        "terminal.integrated.fontSize" = 19;
-        "terminal.integrated.allowedLinkSchemes" = [
-          "file"
-          "http"
-          "https"
-          "mailto"
-          "vscode"
-          "vscode-insiders"
-          "docker-desktop"
-        ];
-
-        # Отключение ненужных функций
-        "editor.accessibilitySupport" = "off";
-        "editor.roundedSelection" = false;
-        "window.density.editorTabHeight" = "compact";
-        "window.commandCenter" = false;
-        "explorer.compactFolders" = false;
-        "workbench.startupEditor" = "none";
-        "workbench.cloudChanges.autoResume" = "off";
-        "workbench.cloudChanges.continueOn" = "off";
-        "workbench.enableExperiments" = false;
-        "workbench.quickOpen.closeOnFocusLost" = false;
-
-        # Настройки Go и Python
-        "gopls" = {
-          "ui.navigation.expandWorkspaceToModule" = true;
-        };
-        "python.languageServer" = "Jedi";
-        "python.analysis.typeCheckingMode" = "off";
-        "python.analysis.diagnosticMode" = "workspace";
-        "python.analysis.autoSearchPaths" = true;
-        "python.analysis.autoImportCompletions" = true;
-        "python.analysis.importFormat" = "absolute";
-        "python.analysis.completeFunctionParens" = true;
-        "python.analysis.autoFormatStrings" = true;
-        "python.analysis.indexing" = true;
-
-        # Настройки Nix
-        "nix.enableLanguageServer" = true;
-        "nix.formatterPath" = "alejandra";
-        "nix.serverPath" = "nixd";
-        "nix.serverSettings" = {
-          "nixd" = {
-            "formatting" = {
-              "command" = [ "alejandra" ];
-            };
-            "nixpkgs" = {
-              "expr" = "import <nixpkgs> { }";
-            };
-            "options" = {
-              "home-manager" = {
-                "expr" = ''(builtins.getFlake "/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []'';
-              };
-              "nixos" = {
-                "expr" = ''(builtins.getFlake "/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source").nixosConfigurations.sicily.options'';
-              };
-            };
-          };
-        };
-
-        # Дополнительные настройки
-        "editor.inlineSuggest.showToolbar" = "always";
-        "roo-cline.debug" = false;
-      };
     };
   };
 
@@ -257,4 +135,6 @@ in {
     Install.WantedBy = [ "timers.target" ];
   };
 
+
+  xdg.configFile."VSCodium/User/settings.json".source = config.lib.file.mkOutOfStoreSymlink "/home/kimo/meppo/vscodium/settings.json";
 }

@@ -1,0 +1,110 @@
+{
+  "debug.inlineValues": "on",
+  "debug.terminal.clearBeforeReusing": true,
+  "diffEditor.ignoreTrimWhitespace": false,
+  "diffEditor.renderSideBySide": false,
+  "editor.accessibilitySupport": "off",
+  "editor.autoClosingComments": "always",
+  "editor.autoClosingQuotes": "always",
+  "editor.cursorBlinking": "expand",
+  "editor.cursorSmoothCaretAnimation": "on",
+  "editor.definitionLinkOpensInPeek": true,
+  "editor.find.seedSearchStringFromSelection": "selection",
+  "editor.fontFamily": "Monocraft",
+  "editor.fontLigatures": true,
+  "editor.fontSize": 17,
+  "editor.hover.delay": 1000,
+  "editor.inlineSuggest.showToolbar": "always",
+  "editor.minimap.enabled": true,
+  "editor.roundedSelection": false,
+  "editor.scrollbar.horizontal": "visible",
+  "editor.scrollbar.scrollByPage": true,
+  "editor.scrollbar.vertical": "visible",
+  "editor.selectionHighlight": false,
+  "editor.stickyScroll.enabled": false,
+  "editor.unicodeHighlight.ambiguousCharacters": false,
+  "editor.unicodeHighlight.includeStrings": false,
+  "emmet.triggerExpansionOnTab": true,
+  "explorer.autoReveal": false,
+  "explorer.compactFolders": false,
+  "explorer.confirmDelete": false,
+  "explorer.fileNesting.patterns": {
+    "*.db": "${capture}.${extname}-*",
+    "*.db3": "${capture}.${extname}-*",
+    "*.js": "${capture}.js.map, ${capture}.min.js, ${capture}.d.ts",
+    "*.jsx": "${capture}.js",
+    "*.s3db": "${capture}.${extname}-*",
+    "*.sdb": "${capture}.${extname}-*",
+    "*.sqlite": "${capture}.${extname}-*",
+    "*.sqlite3": "${capture}.${extname}-*",
+    "*.ts": "${capture}.js",
+    "*.tsx": "${capture}.ts",
+    "package.json": "package-lock.json, yarn.lock, pnpm-lock.yaml, bun.lockb, bun.lock",
+    "tsconfig.json": "tsconfig.*.json"
+  },
+  "files.autoSave": "afterDelay",
+  "files.autoSaveDelay": 1000,
+  "gopls": {
+    "ui.navigation.expandWorkspaceToModule": true
+  },
+  "nix.enableLanguageServer": true,
+  "nix.formatterPath": "alejandra",
+  "nix.serverPath": "nixd",
+  "nix.serverSettings": {
+    "nixd": {
+      "formatting": {
+        "command": [
+          "alejandra"
+        ]
+      },
+      "nixpkgs": {
+        "expr": "import <nixpkgs> { }"
+      },
+      "options": {
+        "home-manager": {
+          "expr": "(builtins.getFlake \"/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source\").nixosConfigurations.sicily.options.home-manager.users.type.getSubOptions []"
+        },
+        "nixos": {
+          "expr": "(builtins.getFlake \"/nix/store/cvadpmpw2v6wjzicfpgbbcw0aav36dh2-source\").nixosConfigurations.sicily.options"
+        }
+      }
+    }
+  },
+  "python.analysis.autoFormatStrings": true,
+  "python.analysis.autoImportCompletions": true,
+  "python.analysis.autoSearchPaths": true,
+  "python.analysis.completeFunctionParens": true,
+  "python.analysis.diagnosticMode": "workspace",
+  "python.analysis.importFormat": "absolute",
+  "python.analysis.indexing": true,
+  "python.analysis.typeCheckingMode": "off",
+  "python.languageServer": "Jedi",
+  "roo-cline.debug": false,
+  "search.defaultViewMode": "tree",
+  "security.workspace.trust.untrustedFiles": "open",
+  "terminal.integrated.allowedLinkSchemes": [
+    "file",
+    "http",
+    "https",
+    "mailto",
+    "vscode",
+    "vscode-insiders",
+    "docker-desktop"
+  ],
+  "terminal.integrated.cursorBlinking": true,
+  "terminal.integrated.cursorStyle": "line",
+  "terminal.integrated.cursorWidth": 2,
+  "terminal.integrated.fontFamily": "Monocraft",
+  "terminal.integrated.fontSize": 19,
+  "window.commandCenter": false,
+  "window.density.editorTabHeight": "compact",
+  "workbench.cloudChanges.autoResume": "off",
+  "workbench.cloudChanges.continueOn": "off",
+  "workbench.colorTheme": "Monokai Pro",
+  "workbench.editor.empty.hint": "hidden",
+  "workbench.editor.enablePreview": false,
+  "workbench.enableExperiments": false,
+  "workbench.list.openMode": "doubleClick",
+  "workbench.quickOpen.closeOnFocusLost": false,
+  "workbench.startupEditor": "none"
+}
