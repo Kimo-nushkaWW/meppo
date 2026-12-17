@@ -12,9 +12,8 @@
   services.dbus.enable = true;
   services.udisks2.enable = true;
   services.flatpak.enable = true;
-  services.blueman.enable = true;
   services.upower.enable = true;
-  services.power-profiles-daemon.enable = (hostName == "sicily");
+  services.power-profiles-daemon.enable = true;
   services.jellyfin = {
     enable = (hostName == "sicily");
     openFirewall = false;
