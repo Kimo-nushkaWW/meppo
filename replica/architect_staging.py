@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,12 +14,15 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 
 from capability_broker import run_installed_plugins as _run_installed_plugins
 try:
+    from .architect_validation import ValidationError, source_snapshot, validate_proposal
     from .architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
 except ImportError:
+    from architect_validation import ValidationError, source_snapshot, validate_proposal
     from architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
 
 
@@ -26,6 +30,7 @@ BACKUPS_DIR = os.path.join(STATE_DIR, "backups")
 EVOLUTION_LOG_FILE = os.path.join(STATE_DIR, "evolution_log.json")
 PLUGINS_DIR = os.path.join(STATE_DIR, "plugins")
 CUSTOM_MODULES_FILE = os.path.join(STATE_DIR, "custom_modules.json")
+_CHANGE_LOCK = threading.RLock()
 
 
 def _engine_module():
@@ -64,7 +69,7 @@ def _write_error(path: str) -> str:
     relative = Path(os.path.relpath(resolved, base))
     if not relative.parts or relative.parts[0] in {"..", ".git", ".aws", ".codex", ".agents"}:
         return "Путь выходит за пределы доступных для правки файлов."
-    if relative.name in {"configuration.nix", "hardware-configuration.nix", "flake.lock"}:
+    if relative.name in {"configuration.nix", "hardware-configuration.nix", "flake.lock", "architect_validation.py"}:
         return f"Файл {relative.name} защищён от правок Replica."
     return ""
 
@@ -115,7 +120,8 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
                               start_line: int | None = None, end_line: int | None = None,
                               insert_after_line: int | None = None,
                               create_file: bool = False,
-                              source_override: str | None = None) -> tuple[bool, str, str, str]:
+                              source_override: str | None = None,
+                              *, defer_validation: bool = False) -> tuple[bool, str, str, str]:
     if not all(isinstance(value, str) for value in (rel_path, old_text, new_text)) or not rel_path.strip():
         return False, "Путь и содержимое правки должны быть строками.", "", ""
     if "..." in old_text or "existing code" in old_text:
@@ -142,7 +148,7 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
             return False, f"Файл '{rel_path}' уже существует; create_file допускается только для нового файла.", "", ""
         if Path(candidate).suffix not in {".py", ".qml", ".nix", ".kdl", ".md", ".txt", ".json"}:
             return False, f"Файл '{rel_path}' не является поддерживаемым текстовым файлом.", "", ""
-        if error := _validate_source(candidate, new_text):
+        if not defer_validation and (error := _validate_source(candidate, new_text)):
             return False, error, "", ""
         return True, candidate, new_text, ""
     full_path = _resolve_repo_file(rel_path)
@@ -152,12 +158,13 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return False, error, "", ""
     if _is_binary_file(full_path):
         return False, f"Файл '{rel_path}' бинарный и не может быть отредактирован как текст.", "", ""
-    if source_override is not None:
-        content = source_override
-    else:
-        with open(full_path, "r", encoding="utf-8", errors="replace") as source:
-            content = source.read()
-    source_hash, replaced = _file_sha256(full_path), old_text
+    try:
+        source_bytes = Path(full_path).read_bytes()
+        content = source_override if source_override is not None else source_bytes.decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        return False, f"Не удалось прочитать {rel_path}: {error}", "", ""
+    source_hash = hashlib.sha256(source_bytes).hexdigest()
+    replaced = old_text
     lines = content.splitlines(keepends=True)
     line_mode = start_line is not None or end_line is not None
     if insert_after_line is not None and line_mode:
@@ -204,47 +211,49 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return True, full_path, content.rstrip() + "\n\n" + new_text.strip() + "\n", source_hash
     elif len(old_text.strip()) < 6:
         return False, f"Ошибка в {rel_path}: поле old_text пустое! В коде запрещено вставлять через пустой old_text. Скопируй в old_text 1–2 реальные существующие строки из прочитанного файла (например, соседний блок 'if' или начало функции), а в new_text верни эти же строки вместе с твоим новым кодом!", "", ""
-    elif old_text in content:
+    elif content.count(old_text) == 1:
         updated = content.replace(old_text, new_text, 1)
     else:
-        normalize = lambda value: " ".join(value.strip().replace('"', "'").split())
-        old_lines = [normalize(line) for line in old_text.strip().splitlines() if line.strip() and not line.strip().startswith(("//", "#"))]
-        updated = content
-        for index in range(len(lines) - len(old_lines) + 1):
-            if old_lines and [normalize(lines[index + offset]) for offset in range(len(old_lines))] == old_lines:
-                indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
-                lines[index:index + len(old_lines)] = [textwrap.indent(textwrap.dedent(new_text).strip("\n"), indent) + "\n"]
-                updated = "".join(lines)
-                break
-        else:
-            return False, f"Не найден исходный фрагмент '{' '.join(old_text.split())[:60]}' в {rel_path}. ВНИМАНИЕ: Текст пользователя мог содержать опечатку голосового ввода (STT)! Копируй old_text БУКВА В БУКВУ из прочитанного файла, а не из слов пользователя.", "", ""
+        return False, f"Фрагмент в {rel_path} должен встречаться ровно один раз. Прочитай файл и укажи точные строки.", "", ""
     import_pattern = r"^\s*(?:import\s+|from\s+.+\s+import\s+)"
     if len(re.findall(import_pattern, replaced, re.MULTILINE)) > len(re.findall(import_pattern, new_text, re.MULTILINE)):
         return False, destructive, "", ""
-    if error := _validate_source(full_path, updated):
+    if not defer_validation and (error := _validate_source(full_path, updated)):
         return False, error, "", ""
     return True, full_path, updated, source_hash
 
 
-def _append_evolution_log(full_path: str, backup_path: str, source_sha256: str) -> None:
-    state_dir, log_file = _cfg("STATE_DIR", STATE_DIR), _cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE)
-    os.makedirs(state_dir, exist_ok=True)
+def _read_evolution_log() -> list:
+    log_path = Path(_cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE))
     try:
-        with open(log_file, "r", encoding="utf-8", errors="replace") as source:
-            entries = json.load(source)
-    except (OSError, json.JSONDecodeError):
-        entries = []
-    entries = entries if isinstance(entries, list) else []
-    entries.append({"timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "file": full_path, "backup_path": backup_path, "source_sha256": source_sha256, "rollback_command": f"cp -- {shlex.quote(backup_path)} {shlex.quote(full_path)}"})
-    temp_path = log_file + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as target:
-        json.dump(entries[-100:], target, ensure_ascii=False, indent=2)
-    os.replace(temp_path, log_file)
+        entries = json.loads(log_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+        raise ValueError("Некорректный журнал изменений.")
+    return entries
+
+
+def _write_evolution_log(entries: list) -> None:
+    log_path = Path(_cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE))
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    # The evolution journal has no FileView reader.
+    with tempfile.NamedTemporaryFile(dir=log_path.parent, mode="w", encoding="utf-8", delete=False) as target:
+        temp_path = Path(target.name)
+        try:
+            json.dump(entries, target, ensure_ascii=False, indent=2)
+            target.flush()
+            os.fsync(target.fileno())
+            os.replace(temp_path, log_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
 
 
 def check_staged_source(full_path: str, source_sha256: str) -> str:
     if error := _write_error(full_path):
         return error
+    if os.path.realpath(full_path) != full_path:
+        return f"Путь {os.path.basename(full_path)} изменился после проверки."
     if source_sha256 == "" and not os.path.lexists(full_path):
         return ""
     if isinstance(source_sha256, str) and source_sha256 and os.path.isfile(full_path):
@@ -253,34 +262,112 @@ def check_staged_source(full_path: str, source_sha256: str) -> str:
                 return ""
         except OSError:
             pass
-    return f"Файл {os.path.basename(full_path)} изменился после проверки"
+    return f"Файл {os.path.basename(full_path)} изменился после проверки."
 
+
+def validate_staged_changes(staged, cancel=None):
+    root = Path(_cfg("REPO_DIR", REPO_DIR)).resolve()
+    for _, path, _, source_hash in staged:
+        if error := check_staged_source(path, source_hash):
+            raise ValidationError("Исходники", error)
+    return validate_proposal(root, staged, _validate_source, cancel)
+
+
+def _restore_entries(entries, verified=()):
+    completed = {entry["file"] for entry in verified}
+    failures = []
+    for entry in reversed(entries):
+        path = Path(entry["file"])
+        try:
+            if path.resolve() != path:
+                raise OSError(f"путь {path.name} изменился")
+            if entry["file"] in completed and _file_sha256(path) != entry["installed_sha256"]:
+                raise OSError(f"{path.name} изменён после записи")
+            if entry["backup_path"]:
+                shutil.copyfile(entry["backup_path"], path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as error:
+            failures.append(str(error))
+    if failures:
+        raise OSError(", ".join(failures))
+
+
+def apply_staged_changes(staged, fingerprint=None, cancel=None) -> tuple[bool, str]:
+    """Apply all files as one operation and verify the installed bytes."""
+    if not staged:
+        return False, "Нет правок для применения."
+    with _CHANGE_LOCK:
+        written = []
+        touched = []
+        backups = Path(_cfg("BACKUPS_DIR", BACKUPS_DIR))
+        try:
+            for _, path, _, source_hash in staged:
+                if error := check_staged_source(path, source_hash):
+                    raise ValidationError("Исходники", error)
+            root = Path(_cfg("REPO_DIR", REPO_DIR)).resolve()
+            if fingerprint is None:
+                fingerprint, _ = validate_staged_changes(staged, cancel)
+            if fingerprint != source_snapshot(root, staged, cancel):
+                raise ValidationError("Исходники", "Зависимости изменились после проверки. Нужна новая проверка патча.")
+
+            history = _read_evolution_log()
+            batch = str(time.time_ns())
+            for index, (_, path, content, source_hash) in enumerate(staged):
+                if cancel is not None and cancel.is_set():
+                    raise ValidationError("cancelled", "Применение отменено пользователем.")
+                if error := check_staged_source(path, source_hash):
+                    raise ValidationError("Исходники", error)
+                data = content.encode("utf-8")
+                backup = ""
+                if source_hash:
+                    backups.mkdir(parents=True, exist_ok=True)
+                    backup = str(backups / f"{Path(path).name}.{batch}.{index}.bak")
+                    shutil.copy2(path, backup)
+                    if _file_sha256(backup) != source_hash:
+                        raise ValidationError("Исходники", f"{Path(path).name} изменился при создании бэкапа.")
+                else:
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                entry = {
+                    "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                    "batch": batch, "file": path, "backup_path": backup,
+                    "source_sha256": source_hash, "installed_sha256": hashlib.sha256(data).hexdigest(),
+                    "rollback_command": f"cp -- {shlex.quote(backup)} {shlex.quote(path)}" if backup else "",
+                }
+                with open(path, "r+b" if source_hash else "xb") as target:
+                    if source_hash and hashlib.sha256(target.read()).hexdigest() != source_hash:
+                        raise ValidationError("Исходники", f"{Path(path).name} изменился перед записью.")
+                    touched.append(entry)
+                    target.seek(0)
+                    target.write(data)
+                    target.truncate()
+                    target.flush()
+                    os.fsync(target.fileno())
+                written.append(entry)
+
+            for entry in written:
+                if _file_sha256(entry["file"]) != entry["installed_sha256"]:
+                    raise ValidationError("Проверка записи", f"Контрольная сумма не совпала: {entry['file']}")
+            if fingerprint != source_snapshot(root, staged, cancel):
+                raise ValidationError("Исходники", "Зависимости изменились во время записи.")
+            entries = history + written
+            start = max(0, len(entries) - max(100, len(written)))
+            while start and entries[start].get("batch") and entries[start - 1].get("batch") == entries[start]["batch"]:
+                start += 1
+            _write_evolution_log(entries[start:])
+        except (ValidationError, OSError, ValueError) as error:
+            try:
+                _restore_entries(touched, written)
+            except OSError as restore_error:
+                return False, f"Сбой применения: {error}. Не удалось завершить откат: {restore_error}. Бэкапы: {backups}."
+            return False, f"{error} Применение отменено." + (" Правки откатились." if touched else "")
+
+    names = ", ".join(Path(entry["file"]).name for entry in written)
+    return True, f"Записано и проверено: {names}."
 
 
 def apply_staged_config(full_path: str, updated_content: str, source_sha256: str) -> str:
-    if error := check_staged_source(full_path, source_sha256):
-        return f"{error.rstrip('.')}; применение отменено."
-    if source_sha256 == "":
-        os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        try:
-            with open(full_path, "x", encoding="utf-8") as target:
-                target.write(updated_content)
-        except FileExistsError:
-            return f"Файл {os.path.basename(full_path)} уже создан; применение отменено."
-        return f"Файл {os.path.basename(full_path)} создан."
-    backups_dir = _cfg("BACKUPS_DIR", BACKUPS_DIR)
-    os.makedirs(backups_dir, exist_ok=True)
-    backup_path = os.path.join(backups_dir, f"{os.path.basename(full_path)}.{time.time_ns()}.bak")
-    shutil.copy2(full_path, backup_path)
-    try:
-        with open(full_path, "r+", encoding="utf-8") as target:
-            target.write(updated_content)
-            target.truncate()
-        _append_evolution_log(full_path, backup_path, source_sha256)
-    except OSError as error:
-        shutil.copy2(backup_path, full_path)
-        return f"Сбой записи {os.path.basename(full_path)}: {error}; применение отменено."
-    return f"Файл {os.path.basename(full_path)} обновлён! Бэкап сохранён в {backup_path}"
+    return apply_staged_changes([(full_path, full_path, updated_content, source_sha256)])[1]
 
 
 def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
@@ -366,18 +453,29 @@ def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code
 
 
 def rollback_last_change() -> tuple[bool, str]:
-    log_file = _cfg("EVOLUTION_LOG_FILE", EVOLUTION_LOG_FILE)
-    try:
-        entries = json.loads(open(log_file, encoding="utf-8").read())
-    except Exception:
-        return False, "Журнал изменений пуст."
-    if not isinstance(entries, list) or not entries:
-        return False, "Нет изменений для отката."
-    last = entries.pop()
-    target, backup = last.get("file", ""), last.get("backup_path", "")
-    if not target or _write_error(target) or not backup or not os.path.isfile(backup):
-        return False, "Файл бэкапа не найден."
-    shutil.copy2(backup, target)
-    with open(log_file, "w", encoding="utf-8") as f:
-        json.dump(entries, f, ensure_ascii=False, indent=2)
-    return True, f"Откатил последнее изменение в {os.path.basename(target)}."
+    with _CHANGE_LOCK:
+        try:
+            entries = _read_evolution_log()
+            if not entries:
+                return False, "Нет изменений для отката."
+            last = entries[-1]
+            batch = last.get("batch")
+            split = len(entries) - 1
+            while batch and split and entries[split - 1].get("batch") == batch:
+                split -= 1
+            previous, rollback = entries[:split], entries[split:]
+            backups = Path(_cfg("BACKUPS_DIR", BACKUPS_DIR)).resolve()
+            for entry in rollback:
+                target, backup = entry["file"], entry["backup_path"]
+                if error := _write_error(target):
+                    return False, error
+                if backup and (Path(backup).resolve().parent != backups or _file_sha256(backup) != entry["source_sha256"]):
+                    return False, "Бэкап отсутствует или изменён."
+                installed = entry.get("installed_sha256")
+                if not installed or _file_sha256(target) != installed:
+                    return False, f"Нельзя подтвердить версию {Path(target).name} для отката."
+            _restore_entries(rollback, rollback)
+            _write_evolution_log(previous)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return False, f"Сбой отката: {error}"
+    return True, "Откатил последнее изменение."

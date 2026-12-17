@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -93,13 +94,13 @@ def test_config_continuation_starts_next_stage_and_stops_at_depth_limit() -> Non
     old_pending = voice_worker.pending_item
     old_history = voice_worker.chat_history
     old_run_session = architect_engine.run_architect_session
-    old_apply = architect_engine.apply_staged_config
+    old_apply = architect_engine.apply_staged_changes
     old_send_event = voice_worker.send_event
     calls = []
     try:
         voice_worker.chat_history = []
         voice_worker.send_event = lambda *args, **kwargs: None
-        architect_engine.apply_staged_config = lambda *_args: "applied"
+        architect_engine.apply_staged_changes = lambda *_args: (True, "applied")
 
         def run_session(text, *_args, **kwargs):
             calls.append((text, kwargs))
@@ -145,7 +146,7 @@ def test_config_continuation_starts_next_stage_and_stops_at_depth_limit() -> Non
         voice_worker.pending_item = old_pending
         voice_worker.chat_history = old_history
         architect_engine.run_architect_session = old_run_session
-        architect_engine.apply_staged_config = old_apply
+        architect_engine.apply_staged_changes = old_apply
         voice_worker.send_event = old_send_event
 
 
@@ -334,7 +335,7 @@ def test_code_navigation_and_range_editing(temp_dir: Path) -> None:
     project = temp_dir / "project"
     source_dir = project / "src"
     source_dir.mkdir(parents=True)
-    (project / ".git").mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
     target = source_dir / "sample.py"
     target.write_text("first = 1\nneedle = 2\nthird = 3\n", encoding="utf-8")
     insertion_target = source_dir / "insertion.py"
@@ -563,7 +564,7 @@ def test_cloud_plan_revalidates_and_reviews_revisions(temp_dir: Path) -> None:
         {"ok": True},
     ])
 
-    def request_pool(*_args):
+    def request_pool(*_args, **_kwargs):
         return json.dumps(next(responses)), {}, ""
 
     with patch.object(architect_engine, "REPO_DIR", str(project)), patch.object(
@@ -575,6 +576,47 @@ def test_cloud_plan_revalidates_and_reviews_revisions(temp_dir: Path) -> None:
     assert result["intent"] == "propose_config"
     assert result["_staged_list"][0][2] == "value = 3\n"
     assert source.read_text() == "value = 1\n"
+
+
+def test_staged_batch_rejects_drift_and_rolls_back(temp_dir: Path) -> None:
+    project = temp_dir / "project"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    first, second, dependency = (project / name for name in ("first.py", "second.py", "dependency.py"))
+    first.write_text("value = 1\n")
+    dependency.write_text("value = 1\n")
+    subprocess.run(["git", "-C", str(project), "add", "first.py", "dependency.py"], check=True)
+    changes = [
+        (first.name, str(first), "value = 2\n", architect_staging._file_sha256(first)),
+        (second.name, str(second), "value = 3\n", ""),
+    ]
+    backups = temp_dir / "backups"
+    with patch.object(architect_engine, "REPO_DIR", str(project)), patch.object(
+        architect_engine, "BACKUPS_DIR", str(backups),
+    ), patch.object(architect_engine, "EVOLUTION_LOG_FILE", str(temp_dir / "journal.json")):
+        fingerprint, _ = architect_staging.validate_staged_changes(changes)
+        dependency.write_text("value = 2\n")
+        assert not architect_staging.apply_staged_changes(changes, fingerprint)[0]
+        assert first.read_text() == "value = 1\n" and not second.exists()
+
+        fingerprint, _ = architect_staging.validate_staged_changes(changes)
+        with patch.object(architect_staging, "_write_evolution_log", side_effect=OSError("disk full")):
+            assert not architect_staging.apply_staged_changes(changes, fingerprint)[0]
+        assert first.read_text() == "value = 1\n" and not second.exists()
+        assert architect_staging.apply_staged_changes(changes, fingerprint)[0]
+        assert first.read_text() == "value = 2\n" and second.read_text() == "value = 3\n"
+        second.write_text("value = 4\n")
+        assert not architect_staging.rollback_last_change()[0]
+        assert first.read_text() == "value = 2\n"
+        second.write_text("value = 3\n")
+        assert architect_staging.rollback_last_change()[0]
+        assert first.read_text() == "value = 1\n" and not second.exists()
+
+
+def test_reviewer_requires_affirmative_verdict() -> None:
+    for response in ("", "{}", '{"ok":"false"}', '[]', '{"ok":false}'):
+        with patch.object(architect_engine, "_request_cloud_pool", return_value=(response, {}, "")):
+            assert not architect_engine._review_staged_diff("task", "file", "diff", providers=[{}])[0]
 
 
 def test_cloud_interview_limit_and_cancellation() -> None:
@@ -637,7 +679,10 @@ def _run_smoke_tests() -> None:
     test_cloud_interview_limit_and_cancellation()
     with tempfile.TemporaryDirectory() as temp:
         test_cloud_plan_revalidates_and_reviews_revisions(Path(temp))
+    with tempfile.TemporaryDirectory() as temp:
+        test_staged_batch_rejects_drift_and_rolls_back(Path(temp))
         test_screen_geometry_and_in_place_state(Path(temp))
+    test_reviewer_requires_affirmative_verdict()
     print("capability/evolution smoke test: OK")
 
 

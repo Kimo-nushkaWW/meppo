@@ -18,22 +18,6 @@ cursor {
     xcursor-size 24
 }
 
-//monitors
-output "DP-1" {
-    mode "2560x1440@164.835"
-    scale 1
-    transform "normal"
-    position x=0 y=0
-    variable-refresh-rate on-demand=true
-    focus-at-startup
-}
-output "DP-2" {
-    mode "1920x1080@239.760"
-    scale 1
-    transform "normal"
-    position x=2560 y=180
-}
-
 //autostart
 spawn-at-startup "awww-daemon"
 spawn-at-startup "quickshell"

@@ -1,0 +1,254 @@
+"""Validate a complete proposal in a disposable copy of its source tree."""
+
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+
+HOST_OUTPUTS = {"sicily": {"DP-1", "DP-2"}, "ninkear": {"eDP-1"}}
+HOST_CONTEXT = (
+    "sicily: стационарный ПК, DP-1/DP-2. ninkear: AMD Ryzen 5 5500U, eDP-1, "
+    "приоритет автономности. Сравни настройки обоих хостов. Для питания проверь "
+    "modules/system/services.nix и modules/system/hardware.nix. Не выводи поддержку "
+    "драйвера, governor или EPP из одного названия CPU. Используй наблюдения целевого "
+    "хоста или документацию для точного ядра и драйвера."
+)
+HOST_EXPRESSION = """
+hosts: builtins.mapAttrs (name: host:
+  let
+    c = host.config;
+    tlp = c.services.tlp.enable;
+    ppd = c.services.power-profiles-daemon.enable;
+  in if tlp && ppd then
+    throw ("${name}: services.tlp.enable conflicts with services.power-profiles-daemon.enable")
+  else {
+    system = c.system.build.toplevel.drvPath;
+    inherit tlp ppd;
+    inherit (c.boot) kernelParams;
+    governor = c.powerManagement.cpuFreqGovernor;
+    niri = c.home-manager.users.kimo.xdg.configFile."niri/config.kdl".text;
+  }
+) { inherit (hosts) sicily ninkear; }
+"""
+
+
+class ValidationError(Exception):
+    def __init__(self, check, detail):
+        self.check = check
+        super().__init__(detail)
+
+
+def hardware_context():
+    fields = {"хост": socket.gethostname()}
+    sources = {
+        "драйвер CPU": "/sys/devices/system/cpu/cpufreq/policy0/scaling_driver",
+        "доступные governor": "/sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors",
+        "режим amd_pstate": "/sys/devices/system/cpu/amd_pstate/status",
+        "профили EPP": "/sys/devices/system/cpu/cpufreq/policy0/energy_performance_available_preferences",
+    }
+    for label, path in sources.items():
+        try:
+            fields[label] = Path(path).read_text().strip()
+        except OSError:
+            pass
+    return "; ".join(f"{label}={value}" for label, value in fields.items())
+
+
+def _run(argv, cancel=None, timeout=10, check=None, accepted_codes=(0,)):
+    check = check or argv[0]
+    if cancel is not None and cancel.is_set():
+        raise ValidationError("cancelled", "Проверка отменена.")
+    try:
+        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              encoding="utf-8", errors="replace") as proc:
+            deadline = time.monotonic() + timeout
+            try:
+                while True:
+                    if cancel is not None and cancel.is_set():
+                        raise ValidationError("cancelled", "Проверка отменена.")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValidationError(check, f"{check}: превышено время проверки ({timeout} с).")
+                    try:
+                        stdout, stderr = proc.communicate(timeout=min(0.2, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            if proc.returncode not in accepted_codes:
+                detail = re.sub(r"\x1b\[[0-9;]*m", "", stderr or stdout).strip()
+                raise ValidationError(check, f"{check}: {detail[-2200:] or proc.returncode}")
+            return stdout
+    except OSError as error:
+        raise ValidationError(check, f"{check}: {error}") from error
+
+
+def _scope(root, changes):
+    paths = [Path(path).relative_to(root) for _, path, _, _ in changes]
+    nix = any(path.suffix == ".nix" or path.parts[0] == "niri" for path in paths)
+    qml = any(path.suffix == ".qml" for path in paths)
+    return paths, nix, qml
+
+
+def source_snapshot(root, changes, cancel=None, destination=None):
+    """Hash the same paths that validators read, including local Git edits."""
+    paths, nix, qml = _scope(root, changes)
+    python = any(path.suffix == ".py" for path in paths)
+    tracked = ""
+    if nix or qml or (python and (root / ".git").exists()):
+        tracked = _run(["git", "-C", str(root), "ls-files", "-z"], cancel, check="Снимок Git")
+    files = set(paths)
+    for name in filter(None, tracked.split("\0")):
+        path = Path(name)
+        if path.parts[:2] == ("replica", "state"):
+            continue
+        if nix or (qml and path.parts[0] == "replica") or (python and path.suffix == ".py"):
+            files.add(path)
+
+    digest = hashlib.sha256()
+    for path, (_, _, content, source_hash) in zip(paths, changes):
+        digest.update(os.fsencode(path) + b"\0" + source_hash.encode("ascii") + b"\0")
+        digest.update(hashlib.sha256(content.encode("utf-8")).digest())
+    for path in sorted(files):
+        if cancel is not None and cancel.is_set():
+            raise ValidationError("cancelled", "Проверка отменена.")
+        original = root / path
+        if original.resolve() != original:
+            raise ValidationError("Снимок Git", f"Символическая ссылка в дереве проверки: {path}")
+        try:
+            data = original.read_bytes()
+            exists = True
+        except FileNotFoundError:
+            data = b""
+            exists = False
+        if path not in paths:
+            digest.update(os.fsencode(path) + b"\0")
+            digest.update(bytes([exists]) + hashlib.sha256(data).digest())
+        if destination is not None and exists:
+            target = destination / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            shutil.copymode(original, target)
+    return digest.hexdigest()
+
+
+def validate_hosts(snapshot, cancel=None):
+    stdout = _run([
+        "nix", "--extra-experimental-features", "nix-command flakes", "eval", "--json",
+        "--no-update-lock-file", "--no-write-lock-file", "--offline",
+        "--option", "allow-import-from-derivation", "false",
+        f"path:{snapshot}#nixosConfigurations", "--apply", HOST_EXPRESSION,
+    ], cancel, timeout=90, check="NixOS sicily/ninkear")
+    hosts = json.loads(stdout)
+    with tempfile.TemporaryDirectory(prefix="replica-niri-") as directory:
+        root = Path(directory)
+        niri_source = snapshot / "niri"
+        if niri_source.is_dir():
+            shutil.copytree(niri_source, root, dirs_exist_ok=True)
+        (root / "colors.kdl").touch()
+        for name, outputs in HOST_OUTPUTS.items():
+            _validate_cpu_policy(name, hosts[name])
+            config = hosts[name]["niri"]
+            _validate_outputs(name, config, outputs)
+            rendered = root / "config.kdl"
+            rendered.write_text(config, encoding="utf-8")
+            _run(["niri", "validate", "-c", str(rendered)], cancel, check=f"Niri {name}")
+            del hosts[name]["niri"]
+    return hosts
+
+
+def _validate_cpu_policy(name, config):
+    # Active amd-pstate exposes the performance and powersave governors.
+    modes = {arg.partition("=")[2] for arg in config["kernelParams"] if arg.startswith("amd_pstate=")}
+    if len(modes) > 1:
+        raise ValidationError("Политика CPU", f"{name}: конфликт параметров amd_pstate {sorted(modes)}.")
+    governor = config["governor"]
+    if modes == {"active"} and governor and governor not in {"performance", "powersave"}:
+        raise ValidationError("Политика CPU", f"{name}: amd_pstate=active несовместим с governor={governor}.")
+
+
+def _validate_outputs(name, config, expected):
+    declared = set(re.findall(r'(?m)^\s*output\s+"([^"]+)"', config))
+    routed = set(re.findall(r'(?m)^\s*open-on-output\s+"([^"]+)"', config))
+    if declared != expected or routed - expected:
+        raise ValidationError("Niri outputs", f"{name}: ожидаются {sorted(expected)}, "
+                              f"объявлены {sorted(declared)}, направления окон {sorted(routed)}.")
+
+
+def _qml_dependents(snapshot, changed):
+    """Find QML consumers of the changed component names in the local tree."""
+    files = {path.relative_to(snapshot): path.read_text(encoding="utf-8")
+             for path in (snapshot / "replica").rglob("*.qml")}
+    affected = set(changed)
+    frontier = set(changed)
+    while frontier:
+        names = "|".join(re.escape(path.stem) for path in sorted(frontier))
+        pattern = re.compile(r"\b(?:" + names + r")\s*\{")
+        frontier = {path for path, text in files.items() if path not in affected and pattern.search(text)}
+        affected.update(frontier)
+    return sorted(affected)
+
+
+def _qml_diagnostics(snapshot, paths, cancel):
+    if not paths:
+        return Counter()
+    stdout = _run(
+        ["qmllint", "-E", "--ignore-settings", "--json", "-", *[str(snapshot / path) for path in paths]],
+        cancel, timeout=20, check="qmllint", accepted_codes=(0, 1, 2, 255),
+    )
+    diagnostics = Counter()
+    results = json.loads(stdout)["files"]
+    if len(results) != len(paths):
+        raise ValidationError("qmllint", "Не все QML-компоненты проверены.")
+    for result in results:
+        path = Path(result["filename"]).relative_to(snapshot)
+        for warning in result["warnings"]:
+            message = warning["message"].replace(str(snapshot) + "/", "")
+            diagnostics[path, warning["id"], message] += 1
+    return diagnostics
+
+
+def validate_proposal(root, changes, validate_source, cancel=None):
+    """Run local checks against the final versions of all proposed files."""
+    paths, nix, qml = _scope(root, changes)
+    try:
+        with tempfile.TemporaryDirectory(prefix="replica-proposal-") as directory:
+            snapshot = Path(directory)
+            fingerprint = source_snapshot(root, changes, cancel, snapshot)
+            qml_paths = [path for path in paths if path.suffix == ".qml"]
+            affected = _qml_dependents(snapshot, qml_paths) if qml else []
+            baseline = _qml_diagnostics(snapshot, [path for path in affected if (snapshot / path).is_file()], cancel)
+            for path, (_, _, content, _) in zip(paths, changes):
+                candidate = snapshot / path
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                candidate.write_text(content, encoding="utf-8")
+            for path, (_, _, content, _) in zip(paths, changes):
+                if cancel is not None and cancel.is_set():
+                    raise ValidationError("cancelled", "Проверка отменена.")
+                if path.suffix == ".qml":
+                    continue
+                if path.suffix == ".kdl":
+                    _run(["niri", "validate", "-c", str(snapshot / path)], cancel, check=f"KDL {path}")
+                elif error := validate_source(str(snapshot / path), content):
+                    raise ValidationError(f"Синтаксис {path.suffix}", f"{path}: {error}")
+            if qml:
+                diagnostics = _qml_diagnostics(snapshot, affected, cancel)
+                regressions = diagnostics - baseline
+                syntax = [f"{path}: {message}" for path, code, message in diagnostics if code == "syntax"]
+                invalid = syntax or [f"{path}: {message}" for path, _, message in regressions]
+                if invalid:
+                    raise ValidationError("qmllint", "\n".join(invalid)[:2200])
+            hosts = validate_hosts(snapshot, cancel) if nix else {}
+            return fingerprint, hosts
+    except (OSError, ValueError, KeyError) as error:
+        raise ValidationError("Снимок конфигурации", str(error)) from error

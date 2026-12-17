@@ -35,6 +35,22 @@ in {
         [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
         [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
         base;
+      desktopOutputs = ''
+        output "DP-1" {
+            mode "2560x1440@164.835"
+            scale 1
+            transform "normal"
+            position x=0 y=0
+            variable-refresh-rate on-demand=true
+            focus-at-startup
+        }
+        output "DP-2" {
+            mode "1920x1080@239.760"
+            scale 1
+            transform "normal"
+            position x=2560 y=180
+        }
+      '';
       laptopInput = ''
         input {
             touchpad {
@@ -54,8 +70,8 @@ in {
             XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
       '';
       withLaptop = builtins.replaceStrings
-        [ "input {" "binds {" ]
-        [ laptopInput laptopBinds ]
+        [ "input {" "binds {" ''open-on-output "DP-2"'' ]
+        [ laptopInput laptopBinds ''open-on-output "eDP-1"'' ]
         configuredBase
         + ''
 
@@ -65,7 +81,7 @@ in {
           }
         '';
     in
-      if hostName == "ninkear" then withLaptop else configuredBase;
+      if hostName == "ninkear" then withLaptop else configuredBase + desktopOutputs;
 
   home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then
@@ -93,7 +109,7 @@ in {
         "PATH=${lib.concatStringsSep ":" ([
           (lib.makeBinPath ((with pkgs; [
             pulseaudio whisper-cpp-vulkan llama-cpp-vulkan procps piper-tts sox
-            kdePackages.qtdeclarative nix
+            kdePackages.qtdeclarative nix git
           ]) ++ lib.optionals (hostName == "sicily") [ pkgs.ydotool ]))
           desktopPath
         ])}"

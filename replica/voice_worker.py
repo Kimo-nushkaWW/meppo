@@ -16,7 +16,6 @@ import wave
 
 import architect_engine
 from capability_broker import CapabilityBroker
-from architect_staging import check_staged_source
 
 context_broker = None
 
@@ -448,7 +447,9 @@ def delegate_to_architect(text: str, request_context: str | None = None,
     if intent == "propose_config":
         if not parsed.get("_staged_list"):
             return {"intent": "reply", "text": "Правка не прошла проверку безопасности."}
-        base_confirm = parsed.get("confirm_text", "Применить предложенные правки? Скажи 'да'.")
+        base_confirm = "Применить проверенные правки в репозитории? Скажи «да»."
+        if hosts := parsed.get("_validated_hosts"):
+            base_confirm += f" Проверены конфигурации NixOS и Niri для {', '.join(hosts)}."
         previews = []
         for ch in parsed.get("_changes", [])[:3]:
             diff = ch.get("_diff_preview")
@@ -520,40 +521,29 @@ def process_with_ai(text: str) -> dict:
                 ok, msg = architect_engine.save_validated_plugin(item["name"], item["code"])
                 return {"intent": "reply", "text": msg}
             if p_intent == "propose_config":
-                msgs = []
-                reload_arch = False
-                restart_voice = False
                 staged = item.get("_staged_list", [])
-                if len(staged) > 1:
-                    for _, path, _, source_hash in staged:
-                        if error := check_staged_source(path, source_hash):
-                            return {"intent": "reply", "text": f"{error.rstrip('.')}; применение отменено."}
-                applied_successfully = True
-                for _, full_p, staged_c, source_sha256 in staged:
-                    message = architect_engine.apply_staged_config(full_p, staged_c, source_sha256)
-                    msgs.append(message)
-                    if "применение отменено" in message:
-                        applied_successfully = False
-                        break
-                    if full_p.endswith("architect_engine.py"):
-                        reload_arch = True
-                    if full_p.endswith("voice_worker.py"):
-                        restart_voice = True
-
-                summary = " | ".join(msgs)
+                applied_successfully, summary = architect_engine.apply_staged_changes(
+                    staged, item.get("_validation_fingerprint"), cancel_event,
+                )
+                if not applied_successfully:
+                    return {"intent": "reply", "text": summary}
+                reload_arch = any(os.path.basename(path) == "architect_engine.py" for _, path, _, _ in staged)
+                restart_voice = any(os.path.basename(path) == "voice_worker.py" for _, path, _, _ in staged)
+                if item.get("_validated_hosts"):
+                    summary += " Изменения NixOS вступят в силу после развёртывания конфигурации."
                 if reload_arch:
                     import importlib
                     importlib.reload(architect_engine)
                     summary += " Модуль архитектора перезагружен!"
                 task = item.get("_continuation_task")
                 depth = item.get("_continuation_depth", 0)
-                if applied_successfully and task and isinstance(depth, int) and depth < 3:
+                if task and isinstance(depth, int) and depth < 3:
                     applied_steps = list(item.get("_applied_steps") or [])
                     if item.get("desc"):
                         applied_steps.append(item["desc"])
                     plan = item.get("_continuation_plan") or []
                     continuation_request = (
-                        f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\n"
+                        f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\nРезультат проверок и записи: {summary}\n"
                         "Проверь, полностью ли задача интегрирована в код (включая вызов новых функций и обработку команд). "
                         "Если остались следующие файлы — прочитай их через read_file и предложи следующий propose_config. "
                         "Если вся задача полностью завершена — ответь обычным reply, что всё готово."

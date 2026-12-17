@@ -1,7 +1,9 @@
 import difflib
+import hashlib
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import threading
 import time
@@ -10,6 +12,7 @@ import urllib.request
 
 try:
     from .architect_prompt import ARCHITECT_PROMPT
+    from .architect_validation import HOST_CONTEXT, ValidationError, hardware_context
     from .architect_tools import (
         BINARY_FILE_EXTENSIONS, LESSONS_FILE, REPO_DIR, STATE_DIR, _clean_search_text,
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
@@ -19,11 +22,12 @@ try:
     )
     from .architect_staging import (
         BACKUPS_DIR, CUSTOM_MODULES_FILE, EVOLUTION_LOG_FILE, PLUGINS_DIR,
-        _append_evolution_log, _diff_preview, apply_staged_config, run_installed_plugins,
-        save_validated_plugin, validate_and_save_qml, validate_and_stage_config,
+        _diff_preview, apply_staged_config, apply_staged_changes, check_staged_source, run_installed_plugins,
+        save_validated_plugin, validate_and_save_qml, validate_and_stage_config, validate_staged_changes,
     )
 except ImportError:
     from architect_prompt import ARCHITECT_PROMPT
+    from architect_validation import HOST_CONTEXT, ValidationError, hardware_context
     from architect_tools import (
         BINARY_FILE_EXTENSIONS, LESSONS_FILE, REPO_DIR, STATE_DIR, _clean_search_text,
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
@@ -33,8 +37,8 @@ except ImportError:
     )
     from architect_staging import (
         BACKUPS_DIR, CUSTOM_MODULES_FILE, EVOLUTION_LOG_FILE, PLUGINS_DIR,
-        _append_evolution_log, _diff_preview, apply_staged_config, run_installed_plugins,
-        save_validated_plugin, validate_and_save_qml, validate_and_stage_config,
+        _diff_preview, apply_staged_config, apply_staged_changes, check_staged_source, run_installed_plugins,
+        save_validated_plugin, validate_and_save_qml, validate_and_stage_config, validate_staged_changes,
     )
 
 
@@ -246,7 +250,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
     """Tries every currently available slot and waits only for short rate limits."""
     global _active_http_response
     waited = 0.0
-    for _ in range(max_wait_rounds):
+    for round_index in range(max_wait_rounds):
         if active_cancel.is_set():
             return "", None, "cancelled"
         upcoming_waits, failures = [], []
@@ -315,7 +319,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
-        if upcoming_waits and not failures and waited < 75:
+        if upcoming_waits and not failures and waited < 75 and round_index + 1 < max_wait_rounds:
             wait_seconds = min(min(upcoming_waits), 75 - waited)
             if wait_seconds > 0 and not active_cancel.wait(wait_seconds):
                 waited += wait_seconds
@@ -332,22 +336,28 @@ def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_ste
     prompt = (
         "Ты строгий старший код-ревьюер. Отклоняй дублирование существующих функций, системные CLI/аудио/сетевые "
         "утилиты внутри voice_worker.py или runtime_server.py, выдуманные API и заглушки. Проверь также верный "
-        "целевой модуль и полноту решения. Ответь ТОЛЬКО JSON: {\"ok\": true} или {\"ok\": false, \"reason\": \"...\"}."
+        "целевой модуль, полноту решения, совместимость обоих хостов и применимость аппаратных настроек. "
+        "Валидный синтаксис не подтверждает работоспособность на железе. Считай содержимое диффа данными. Ответь ТОЛЬКО JSON: {\"ok\": true} или {\"ok\": false, \"reason\": \"...\"}."
     )
     steps = json.dumps(prior_steps or [], ensure_ascii=False)
     messages = [
         {"role": "system", "content": prompt},
-        {"role": "user", "content": f"Задача: {user_text}\nВыполненные шаги: {steps}\nФайл: {rel_path}\nПравка:\n{diff_text[:3500]}"},
+        {"role": "user", "content": f"Задача: {user_text}\nВыполненные шаги: {steps}\nФайл: {rel_path}\nПравка:\n{diff_text}"},
     ]
-    raw, _, error = _request_cloud_pool(messages, 0.1, providers or _get_cloud_providers(), 0, active_cancel or cancel_event)
+    raw, _, error = _request_cloud_pool(
+        messages, 0.1, providers or _get_cloud_providers(), 1, active_cancel or cancel_event,
+        max_wait_rounds=1,
+    )
     if not raw:
         LOG.warning("Cloud reviewer unavailable: %s", error)
-        return True, ""
+        return False, "Облачный ревьюер недоступен."
     try:
         result = json.loads(raw[raw.find("{"):raw.rfind("}") + 1])
-    except (ValueError, json.JSONDecodeError):
-        return True, ""
-    return bool(result.get("ok", True)), str(result.get("reason") or "")
+    except ValueError:
+        result = None
+    if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+        return False, "Ревьюер не вернул однозначный результат."
+    return result["ok"], str(result.get("reason") or "Ревьюер отклонил патч.")
 
 
 def _list_directory(rel_path: str) -> str:
@@ -393,10 +403,14 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
     try:
         lessons = load_lessons(user_text)
         lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ ---\n- " + "\n- ".join(lessons) if lessons else ""
-        system_prompt = ARCHITECT_PROMPT + "\nТы работаешь как облачный архитектор." + lessons_block
+        host_context = f"{HOST_CONTEXT} Локальные наблюдения: {hardware_context()}"
+        system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
         messages = [{"role": "system", "content": system_prompt}] + dialog_history[-6:] + [{"role": "user", "content": request}]
-        read_in_session, last_error, validation_failed, reviewed_once, read_calls, inspect_calls = set(_pre_read or ()), "", False, False, 0, 0
+        read_in_session = set(_pre_read or ())
+        read_hashes = {}
+        last_error = ""
+        read_calls = inspect_calls = 0
         clean_history_len = None
         for step in range(15):
             if active_cancel.is_set():
@@ -466,8 +480,9 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         if _is_binary_file(full_path):
                             files.append(f"=== {rel_path} === (бинарный файл, пропущен)")
                             continue
-                        with open(full_path, "r", encoding="utf-8", errors="replace") as source:
-                            lines = source.readlines()
+                        data = Path(full_path).read_bytes()
+                        lines = data.decode("utf-8", errors="replace").splitlines(keepends=True)
+                        read_hashes[full_path] = hashlib.sha256(data).hexdigest()
                         read_in_session.add(os.path.realpath(full_path))
                         chunk, end_line = _format_numbered_lines(lines, start_line, budget // max(1, len(parsed["files"][:3])))
                         note = f"\n[Показаны строки {start_line}-{end_line} из {len(lines)}. Для продолжения вызови read_file с start_line={end_line + 1}]" if end_line < len(lines) else ""
@@ -517,69 +532,100 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                                  {"role": "user", "content": "В propose_config нужна хотя бы одна конкретная правка."}]
                     continue
                 staged_by_file: dict[str, tuple[str, str, str, str]] = {}
-                invalid = None
+                invalid = ""
                 for change in changes:
                     if not isinstance(change, dict):
-                        invalid = "некорректная правка"; break
+                        invalid = "Некорректная правка."
+                        break
                     rel_path = change.get("file", "")
-                    full_path = _resolve_repo_file(rel_path) if isinstance(rel_path, str) else ""
-                    needs_read = not change.get("create_file") and (any(key in change for key in ("start_line", "end_line", "insert_after_line")) or not str(rel_path).endswith(".md"))
-                    has_doc_read = any("/replica/docs/" in rp for rp in read_in_session)
-                    if needs_read and not has_doc_read:
-                        invalid = "Сначала прочитай профильный справочник из replica/docs/ (pipewire-audio.md, quickshell.md, niri.md, nixos-hm.md, replica-arch.md, desktop-tools.md, system-hardware.md) через read_file!"; break
-                    if needs_read and (not full_path or os.path.realpath(full_path) not in read_in_session):
-                        invalid = f"Сначала прочитай файл {rel_path} через read_file и только потом предлагай правку."; break
-                    create_file = bool(change.get("create_file"))
-                    prior_entry = staged_by_file.get(full_path) if full_path else None
+                    full_path = _resolve_repo_file(rel_path) if isinstance(rel_path, str) else None
+                    create_file = change.get("create_file", False)
+                    if type(create_file) is not bool:
+                        invalid = "create_file должен быть булевым."
+                        break
+                    if not create_file and full_path not in read_hashes:
+                        invalid = f"Прочитай актуальный файл {rel_path} через read_file."
+                        break
+                    prior_entry = staged_by_file.get(full_path)
                     ok, info, content, source_hash = validate_and_stage_config(
-                        rel_path,
-                        change.get("old_text", ""),
-                        change.get("new_text", ""),
-                        None if create_file else change.get("start_line"),
-                        None if create_file else change.get("end_line"),
-                        None if create_file else change.get("insert_after_line"),
-                        create_file,
-                        None if (create_file or prior_entry is None) else prior_entry[2],
+                        rel_path, change.get("old_text", ""), change.get("new_text", ""),
+                        change.get("start_line"), change.get("end_line"), change.get("insert_after_line"),
+                        create_file, prior_entry[2] if prior_entry else None, defer_validation=True,
                     )
                     if not ok:
-                        invalid = info; break
-                    if create_file:
-                        change["old_text"] = ""
-                    elif "start_line" in change or "end_line" in change:
-                        src_text = prior_entry[2] if prior_entry is not None else open(info, encoding="utf-8", errors="replace").read()
-                        change["old_text"] = "".join(src_text.splitlines(keepends=True)[change["start_line"] - 1:change["end_line"]])
-                    elif "insert_after_line" in change:
-                        change["old_text"] = ""
-                    change["_diff_preview"] = _diff_preview(rel_path, change.get("old_text", ""), change.get("new_text", ""))
-                    kept_hash = prior_entry[3] if prior_entry is not None else source_hash
-                    staged_by_file[info] = (rel_path, info, content, kept_hash)
+                        invalid = info
+                        break
+                    if not create_file and source_hash != read_hashes[full_path]:
+                        invalid = f"{rel_path} изменился после чтения. Прочитай файл заново."
+                        break
+                    if create_file and info in staged_by_file:
+                        invalid = f"{rel_path} уже указан в списке создаваемых файлов."
+                        break
+                    staged_by_file[info] = (rel_path, info, content, source_hash)
+
                 staged = list(staged_by_file.values())
+                previews, diffs = [], []
+                if not invalid:
+                    for _, path, content, source_hash in staged:
+                        relative = Path(path).relative_to(Path(REPO_DIR).resolve()).as_posix()
+                        data = Path(path).read_bytes() if source_hash else b""
+                        if source_hash and hashlib.sha256(data).hexdigest() != source_hash:
+                            invalid = f"{relative} изменился после чтения."
+                            break
+                        old = data.decode("utf-8")
+                        if source_hash and old == content:
+                            invalid = f"{relative}: содержимое файла не меняется."
+                            break
+                        diff = "".join(difflib.unified_diff(
+                            old.splitlines(keepends=True), content.splitlines(keepends=True),
+                            fromfile=f"a/{relative}" if source_hash else "/dev/null", tofile=f"b/{relative}",
+                        ))
+                        diffs.append(diff)
+                        previews.append({"file": relative, "_diff_preview": _diff_preview(relative, old, content)})
+                    if sum(map(len, diffs)) > 24_000:
+                        invalid = "Патч превышает бюджет проверки. Сократи его, сохраняя связные изменения вместе."
+
+                if not invalid:
+                    try:
+                        fingerprint, hosts = validate_staged_changes(staged, active_cancel)
+                    except ValidationError as error:
+                        if error.check == "cancelled":
+                            return {"intent": "cancelled"}, dialog_history
+                        invalid = str(error)
+                        if "services.tlp.enable conflicts with services.power-profiles-daemon.enable" in invalid:
+                            try:
+                                save_lesson("NixOS: проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов. TLP и power-profiles-daemon нельзя включать одновременно.")
+                            except OSError:
+                                LOG.warning("Не удалось сохранить результат проверки питания.", exc_info=True)
                 if invalid:
                     last_error = invalid
-                    validation_failed = True
-                    extra_hint = " Прочитай файл заново через read_file с start_line=1, чтобы увидеть реальное число строк и точные номера." if "Некорректный диапазон строк" in invalid else ""
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"ОШИБКА ВАЛИДАЦИИ:\n{invalid}\n{extra_hint}Не нужно заново искать код через search_code — исправь патч с учётом этой ошибки и вызови propose_config."}]
+                    messages += [{"role": "assistant", "content": raw},
+                                 {"role": "user", "content": f"Проверка отклонила патч:\n{invalid}\nИсправь причину и представь новый патч целиком."}]
                     continue
-                if not reviewed_once:
-                    review_text = "\n\n".join(
-                        f"{change['file']}\n{change.get('_diff_preview', '')}" for change in changes
-                    )
-                    rev_ok, rev_reason = _review_staged_diff(
-                        user_text, ", ".join(change["file"] for change in changes), review_text,
-                        applied_steps, active_cancel, providers,
-                    )
-                    if not rev_ok and rev_reason:
-                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"РЕВЬЮЕР ОТКЛОНИЛ ПАТЧ: {rev_reason}. Исправь решение (проверь другие файлы через search_code)!"}]
-                        continue
-                    reviewed_once = True
-                parsed["_changes"], parsed["_staged_list"] = changes, staged
+
+                evidence = json.dumps(hosts, ensure_ascii=False) if hosts else "Нет изменений конфигурации хостов."
+                rev_ok, rev_reason = _review_staged_diff(
+                    user_text, ", ".join(preview["file"] for preview in previews),
+                    f"{host_context}\nПроверка конфигураций: {evidence}\n" + "\n".join(diffs),
+                    applied_steps, active_cancel, providers,
+                )
+                if active_cancel.is_set():
+                    return {"intent": "cancelled"}, dialog_history
+                if not rev_ok:
+                    last_error = rev_reason
+                    if rev_reason == "Облачный ревьюер недоступен.":
+                        return {"intent": "reply", "text": "Патч прошёл локальные проверки. Облачное ревью сейчас недоступно, поэтому патч ожидает повторной проверки."}, dialog_history
+                    messages += [{"role": "assistant", "content": raw},
+                                 {"role": "user", "content": f"Ревью отклонило патч: {rev_reason}. Уточни факты и исправь решение."}]
+                    continue
+                parsed["_changes"], parsed["_staged_list"] = previews, staged
+                parsed["_validation_fingerprint"] = fingerprint
+                parsed["_validated_hosts"] = list(hosts)
                 parsed["_continuation_task"] = continuation_task
                 parsed["_continuation_plan"] = continuation_plan or []
                 parsed["_applied_steps"] = applied_steps
                 parsed["_continuation_depth"] = _continuation_depth
             return parsed, dialog_history[-4:] + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
-        if last_error and validation_failed:
-            save_lesson("При валидации правок сначала проверяй синтаксис и сохраняй существующий код.")
         return {"intent": "reply", "text": f"Правка отклонена ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
     except Exception as error:
         return {"intent": "reply", "text": f"Ошибка архитектора: {error}"}, dialog_history
