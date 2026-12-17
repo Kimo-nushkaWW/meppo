@@ -18,6 +18,8 @@
     tesseract
     translate-shell
     wl-clipboard
+  ] ++ lib.optionals (hostName == "sicily") [
+    pkgs.wtype
     (pkgs.writeShellScriptBin "replica-overlay" ''
       export REPLICA_BIN_PATH="${lib.makeBinPath [
         pkgs.coreutils

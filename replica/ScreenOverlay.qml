@@ -812,7 +812,8 @@ PanelWindow {
             property bool copiedFlash: false
 
             readonly property var lineList: (itemData && itemData.lines && itemData.lines.length !== undefined) ? itemData.lines : []
-            readonly property bool isInline: itemData && itemData.kind === "translate" && lineList.length > 0
+            readonly property bool isPoint: itemData && itemData.kind === "point"
+            readonly property bool isInline: !isPoint && itemData && itemData.kind === "translate" && lineList.length > 0
             readonly property string displayBody: (showSource && itemData && itemData.source) ? itemData.source : ((itemData && itemData.text) || "")
             readonly property string badgeText: (itemData && itemData.kind === "explain") ? "AI EXPLAIN" : ((itemData && itemData.kind === "ocr") ? "OCR COPY" : "TRANSLATE")
             readonly property real localX: ((itemData && itemData.x) || 0) - win.targetScreen.x
@@ -916,9 +917,57 @@ PanelWindow {
                 }
             }
 
+
+            // Визуальный прицел / маркер действия ИИ (стиль Freefall Guide/Drive)
+            Item {
+                visible: ovCard.isPoint
+                x: -22
+                y: -22
+                width: 44
+                height: 44
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 38; height: 38; radius: 19
+                    color: "transparent"
+                    border.color: win.theme.primary || "#7aa2f7"
+                    border.width: 2.5
+                    opacity: 0.9
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 10; height: 10; radius: 5
+                    color: win.theme.tertiary || "#9ece6a"
+                }
+
+                Rectangle {
+                    visible: Boolean(ovCard.displayBody)
+                    anchors.left: parent.right
+                    anchors.leftMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 26
+                    width: pointLbl.implicitWidth + 16
+                    radius: 8
+                    color: Qt.rgba(Qt.color(win.theme.surface_container || "#161821").r, Qt.color(win.theme.surface_container || "#161821").g, Qt.color(win.theme.surface_container || "#161821").b, 0.95)
+                    border.color: win.theme.primary || "#7aa2f7"
+                    border.width: 1
+
+                    Text {
+                        id: pointLbl
+                        anchors.centerIn: parent
+                        text: ovCard.displayBody
+                        color: win.theme.foreground || "#e6e8ef"
+                        font.family: "Monocraft"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
+                }
+            }
+
             // Карточка для AI Explain и OCR Copy (без обрезания текста)
             Rectangle {
-                visible: !ovCard.isInline
+                visible: !ovCard.isInline && !ovCard.isPoint
                 anchors.fill: parent
                 radius: 14
                 color: Qt.rgba(Qt.color(win.theme.surface_container || "#161821").r, Qt.color(win.theme.surface_container || "#161821").g, Qt.color(win.theme.surface_container || "#161821").b, 0.96)

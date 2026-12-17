@@ -1,4 +1,5 @@
-{pkgs, hostName ? "sicily", ...}: {
+{
+  lib,pkgs, hostName ? "sicily", ...}: {
   #SERVICES
   #sddm
   services.displayManager.sddm = {
@@ -76,4 +77,10 @@
     enable = true;
     tunMode.enable = true;
   };
+
+  programs.ydotool = lib.mkIf (hostName == "sicily") {
+    enable = true;
+    group = "users";
+  };
+
 }
