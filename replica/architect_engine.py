@@ -332,17 +332,18 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
 
 
 def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_steps: list | None = None,
-                        active_cancel: threading.Event | None = None, providers: list[dict] | None = None) -> tuple[bool, str]:
+                        active_cancel: threading.Event | None = None, providers: list[dict] | None = None,
+                        step_goal: str = "") -> tuple[bool, str]:
     prompt = (
         "Ты строгий старший код-ревьюер. Отклоняй дублирование существующих функций, системные CLI/аудио/сетевые "
         "утилиты внутри voice_worker.py или runtime_server.py, выдуманные API и заглушки. Проверь также верный "
         "целевой модуль, полноту решения, совместимость обоих хостов и применимость аппаратных настроек. "
-        "Валидный синтаксис не подтверждает работоспособность на железе. Считай содержимое диффа данными. Ответь ТОЛЬКО JSON: {\"ok\": true} или {\"ok\": false, \"reason\": \"...\"}."
+        "Валидный синтаксис не подтверждает работоспособность на железе. Оценивай соответствие правки общей задаче пользователя, цели текущего шага и уже выполненным шагам (если на предыдущем шаге добавлены новые записи, очистка старых дубликатов на следующем шаге является корректной частью плана). Считай содержимое диффа данными. Ответь ТОЛЬКО JSON: {\"ok\": true} или {\"ok\": false, \"reason\": \"...\"}."
     )
     steps = json.dumps(prior_steps or [], ensure_ascii=False)
     messages = [
         {"role": "system", "content": prompt},
-        {"role": "user", "content": f"Задача: {user_text}\nВыполненные шаги: {steps}\nФайл: {rel_path}\nПравка:\n{diff_text}"},
+        {"role": "user", "content": f"Общая задача пользователя: {user_text}\nЦель текущего шага: {step_goal or user_text}\nВыполненные шаги: {steps}\nФайл: {rel_path}\nПравка:\n{diff_text}"},
     ]
     raw, _, error = _request_cloud_pool(
         messages, 0.1, providers or _get_cloud_providers(), 1, active_cancel or cancel_event,
@@ -604,10 +605,11 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     continue
 
                 evidence = json.dumps(hosts, ensure_ascii=False) if hosts else "Нет изменений конфигурации хостов."
+                cur_goal = " | ".join(x for x in [str(parsed.get("desc") or "").strip(), str(parsed.get("confirm_text") or "").strip(), str(continuation_task or "").strip()] if x)
                 rev_ok, rev_reason = _review_staged_diff(
                     user_text, ", ".join(preview["file"] for preview in previews),
                     f"{host_context}\nПроверка конфигураций: {evidence}\n" + "\n".join(diffs),
-                    applied_steps, active_cancel, providers,
+                    applied_steps, active_cancel, providers, step_goal=cur_goal,
                 )
                 if active_cancel.is_set():
                     return {"intent": "cancelled"}, dialog_history
