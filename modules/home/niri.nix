@@ -31,7 +31,7 @@ in {
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
-      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"discord\"\n" "spawn-at-startup \"Telegram\"\n" "spawn-at-startup \"Throne\"\n"] ["" "spawn-at-startup \"telegram-desktop\" \"-autostart\"\n" "spawn-at-startup \"throne\" \"--minimized\"\n"] base else base;
+      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"Telegram\"\n" "spawn-at-startup \"Throne\"\n"] ["spawn-at-startup \"telegram-desktop\" \"-autostart\"\n" "spawn-at-startup \"throne\" \"--minimized\"\n"] base else base;
       configuredBase = builtins.replaceStrings
         [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
         [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
@@ -80,10 +80,14 @@ in {
               mode "1920x1080@60"
               scale 1.0
           }
+
+          window-rule {
+              match app-id=r#"(?i)(telegram|throne)"#
+              open-on-workspace "chats"
+          }
         '';
     in
       if hostName == "ninkear" then withLaptop else configuredBase + desktopOutputs;
-
   home.activation.ensureNiriColors = lib.hm.dag.entryAfter ["writeBoundary"] ''
     if [ ! -e "$HOME/.config/niri/colors.kdl" ]; then
       install -Dm644 /dev/null "$HOME/.config/niri/colors.kdl"
