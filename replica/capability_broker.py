@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -135,7 +136,9 @@ class CapabilityBroker:
         if not valid:
             return False, str(detail)
         command_hash = self.command_hash(str(command))
-        self._confirmations[command_hash] = time.monotonic() + self.confirmation_ttl
+        now = time.monotonic()
+        self._confirmations = {key: expiry for key, expiry in self._confirmations.items() if expiry >= now}
+        self._confirmations[command_hash] = now + self.confirmation_ttl
         return True, command_hash
 
     def _consume_confirmation(self, operation: RunCommand) -> tuple[bool, str]:
@@ -153,7 +156,7 @@ class CapabilityBroker:
         if len(actions) > MAX_MACRO_STEPS:
             return False, f"Макрос ограничен {MAX_MACRO_STEPS} действиями."
         for index, action in enumerate(actions, start=1):
-            if not isinstance(action, dict) or action.get("intent") not in MACRO_INTENTS:
+            if not isinstance(action, dict) or not isinstance(action.get("intent"), str) or action["intent"] not in MACRO_INTENTS:
                 return False, f"Недопустимый intent в действии макроса #{index}."
             if action.get("intent") == "app":
                 ok, err = self.validate_open_app(action.get("argv", action.get("target")))
@@ -201,6 +204,8 @@ class CapabilityBroker:
         if not isinstance(intent, dict):
             return False, "Intent должен быть объектом."
         kind = intent.get("intent")
+        if not isinstance(kind, str):
+            return False, "Неверный тип intent."
         if kind == "app":
             valid, operation = self.validate_open_app(intent.get("argv", intent.get("target")))
             if not valid:
@@ -221,14 +226,11 @@ class CapabilityBroker:
             valid, detail = self.validate_run_command(operation.command)
             if not valid:
                 return False, str(detail)
-            confirmed, detail = self._consume_confirmation(operation)
+            confirmed, error = self._consume_confirmation(operation)
             if not confirmed:
-                return False, detail
-            assert isinstance(detail, str)
-            assert isinstance(self.validate_run_command(operation.command)[1], tuple)
-            _, argv = self.validate_run_command(operation.command)
-            assert isinstance(argv, tuple)
-            return self._spawn(argv)
+                return False, error
+            assert isinstance(detail, tuple)
+            return self._spawn(detail)
         if kind == "macro":
             valid, detail = self.validate_macro_actions(intent.get("actions"))
             if not valid:
@@ -241,23 +243,29 @@ class CapabilityBroker:
         if kind == "volume":
             action = intent.get("action")
             volume_args = {"up": ("5%+",), "down": ("5%-",), "mute": ("1",), "unmute": ("0",)}
-            if action in volume_args:
+            if isinstance(action, str) and action in volume_args:
                 return self._spawn(("wpctl", "set-volume" if action in {"up", "down"} else "set-mute", "@DEFAULT_AUDIO_SINK@", *volume_args[action]))
-            if action == "set" and isinstance(intent.get("value"), (int, float)):
-                value = max(0, min(100, float(intent["value"]))) / 100
+            raw_value = intent.get("value")
+            if action == "set" and type(raw_value) in (int, float):
+                if isinstance(raw_value, float) and not math.isfinite(raw_value):
+                    return False, "Громкость должна быть конечным числом."
+                value = max(0, min(100, raw_value)) / 100
                 return self._spawn(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{value:.2f}"))
             return False, "Недопустимое действие громкости."
         if kind == "media":
             action = intent.get("action", "play-pause")
-            if action not in {"play-pause", "next", "previous"}:
+            if action not in ("play-pause", "next", "previous"):
                 return False, "Недопустимое действие медиаплеера."
             return self._spawn(("playerctl", action))
         if kind == "record":
-            return self._spawn(("niri-record-mic" if intent.get("mode") == "mic" else "niri-record",))
+            mode = intent.get("mode", "screen")
+            if mode not in ("screen", "mic"):
+                return False, "Недопустимый режим записи."
+            return self._spawn(("niri-record-mic" if mode == "mic" else "niri-record",))
         if kind == "power":
             action = intent.get("action")
             power_units = {"shutdown": "poweroff", "reboot": "reboot", "suspend": "suspend"}
-            if action not in power_units:
+            if not isinstance(action, str) or action not in power_units:
                 return False, "Недопустимое действие питания."
             return self._spawn(("systemctl", power_units[action]))
         if kind == "reply":
@@ -277,7 +285,7 @@ def run_installed_plugins(text: str, plugins_dir: str, timeout: float = 2.0) -> 
         return None
     runner_path = Path(__file__).with_name("plugin_runner.py")
     for plugin in sorted(plugins_path.glob("*.py")):
-        if plugin.name.startswith("_") or plugin.parent.resolve() != plugins_path.resolve():
+        if plugin.name.startswith("_") or plugin.resolve().parent != plugins_path.resolve():
             continue
         try:
             completed = subprocess.run(
@@ -293,7 +301,7 @@ def run_installed_plugins(text: str, plugins_dir: str, timeout: float = 2.0) -> 
                 continue
             payload = json.loads(completed.stdout)
             result = payload.get("result")
-            if isinstance(result, dict) and result.get("intent") in MACRO_INTENTS:
+            if isinstance(result, dict) and isinstance(result.get("intent"), str) and result["intent"] in MACRO_INTENTS:
                 return result
         except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
             continue

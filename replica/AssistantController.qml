@@ -13,18 +13,20 @@ QtObject {
     property bool awaiting_confirmation: false
     property string lastUserUtterance: ""
     property var interactionHistory: []
-    property string historyPath: Quickshell.env("HOME") + "/.local/state/replica/history.json"
-    property string socketPath: Quickshell.env("REPLICA_RUNTIME_SOCKET") || Quickshell.env("HOME") + "/.local/state/replica/runtime.sock"
+    required property string stateDirectory
+    readonly property string historyPath: stateDirectory + "/history.json"
+    readonly property string socketPath: Quickshell.env("REPLICA_RUNTIME_SOCKET") || stateDirectory + "/runtime.sock"
     property bool runtimeConnected: false
     property int requestSequence: 0
     property var pendingCommands: []
 
     signal openPanelRequested(string panelId)
+    signal messageReceived(string role, string text, string kind)
 
     property FileView historyFile: FileView {
         path: assistant.historyPath
+        atomicWrites: false
         blockLoading: true
-        watchChanges: true
 
         onLoaded: {
             try {
@@ -40,7 +42,6 @@ QtObject {
                 }
             } catch (e) {}
         }
-        onFileChanged: reload()
     }
 
     property Process runtime: Process {
@@ -55,9 +56,9 @@ QtObject {
                     assistant.runtimeConnected = true;
                     if (msg.event === "error") {
                         const errText = msg.error || msg.message || "Voice engine error";
-                        assistant.runCmd(["notify-send", "REPLICA // ERROR", errText]);
-                        assistant.micLevel = 0.0;
+                        assistant.messageReceived("error", errText, "error");
                         if (errText !== "Runtime is busy") {
+                            assistant.micLevel = 0.0;
                             assistant.appendHistory("error", errText);
                         }
                     } else if (msg.event === "state") {
@@ -77,15 +78,17 @@ QtObject {
                     } else if (msg.event === "debug") {
                         if (msg.stage === "whisper") {
                             const utterance = msg.transcript || msg.user_text || msg.text;
-                            if (utterance) assistant.lastUserUtterance = String(utterance).trim();
+                            if (utterance) {
+                                assistant.lastUserUtterance = String(utterance).trim();
+                                assistant.messageReceived("user", assistant.lastUserUtterance, "request");
+                            }
                         }
-                        console.log("[Replica DEBUG]:", JSON.stringify(msg));
                     } else if (msg.event === "proactive") {
+                        assistant.messageReceived("assistant", msg.text || "", "proactive");
                         assistant.lastText = msg.text || "";
                         assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "Системное предупреждение"]);
                         assistant.appendHistory("proactive", msg.text || "Системное предупреждение");
                     } else if (msg.event === "result") {
-                        console.log("[Replica AI]:", JSON.stringify(msg));
                         const result = msg.result || msg;
                         const utterance = result.transcript || result.user_text || msg.transcript || msg.user_text;
                         if (utterance) assistant.lastUserUtterance = String(utterance).trim();
@@ -93,8 +96,11 @@ QtObject {
                         if (result.observer && result.text) {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
-                        assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
-                        assistant.executeIntent(result);
+                        if (result.intent || result.text) {
+                            assistant.messageReceived("assistant", result.text || "", result.intent || "reply");
+                            assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
+                            assistant.executeIntent(result);
+                        }
                     } else if (msg.event === "interview") {
                         const utterance = msg.user_text || msg.transcript || msg.text;
                         if (utterance) assistant.lastUserUtterance = String(utterance).trim();
@@ -108,6 +114,9 @@ QtObject {
 
         onExited: (exitCode, exitStatus) => {
             assistant.runtimeConnected = false;
+            assistant.state = "idle";
+            assistant.awaiting_confirmation = false;
+            assistant.micLevel = 0;
             reconnectTimer.restart();
         }
     }
@@ -149,14 +158,16 @@ QtObject {
         for (let i = 0; i < commands.length; i++) runtime.write(commands[i]);
     }
 
-    function sendCommand(cmd: string): void {
+    function sendCommand(cmd: string, text: string): void {
         requestSequence += 1;
         const message = JSON.stringify({
             id: "quickshell-" + Date.now() + "-" + requestSequence,
-            cmd: cmd
+            cmd: cmd,
+            text: text
         }) + "\n";
         if (!runtimeConnected) {
-            pendingCommands = pendingCommands.concat([message]);
+            if (cmd === "cancel") pendingCommands = [];
+            pendingCommands = pendingCommands.concat([message]).slice(-8);
             startRuntimeClient();
             return;
         }
@@ -164,17 +175,17 @@ QtObject {
     }
 
     function toggleListening(): void {
-        if (assistant.state === "idle") {
-            sendCommand("start");
+        if (["idle", "awaiting_confirmation", "speaking"].includes(assistant.state)) {
+            sendCommand("start", "");
         } else if (assistant.state === "listening") {
-            sendCommand("stop");
+            sendCommand("stop", "");
         } else if (assistant.state === "processing" || assistant.state === "thinking_hard") {
-            sendCommand("cancel");
+            sendCommand("cancel", "");
         }
     }
 
     function setLlmEnabled(enabled: bool): void {
-        sendCommand(enabled ? "llm_on" : "llm_off");
+        sendCommand(enabled ? "llm_on" : "llm_off", "");
     }
 
     function runCmd(cmdList): void {

@@ -38,7 +38,7 @@ ColumnLayout {
                 (app.genericName && app.genericName.toLowerCase().includes(query))
             );
         }
-        appList.currentIndex = 0;
+        appList.currentIndex = filteredApps.length ? 0 : -1;
     }
 
     function launchCurrent(): void {
@@ -53,7 +53,7 @@ ColumnLayout {
 
     Rectangle {
         Layout.fillWidth: true
-        height: 40
+        implicitHeight: 40
         radius: 10
         color: (launcher.theme.surface_container || "#1e2230")
         border.color: (launcher.theme.primary || "#78689d")
@@ -97,6 +97,9 @@ ColumnLayout {
         model: launcher.filteredApps
 
         delegate: Rectangle {
+            id: appRow
+            required property var modelData
+            required property int index
             width: appList.width
             height: 42
             radius: 8
@@ -115,13 +118,13 @@ ColumnLayout {
                 IconImage {
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 24
-                    source: Quickshell.iconPath(modelData.icon, true)
-                    visible: modelData.icon !== ""
+                    source: Quickshell.iconPath(appRow.modelData.icon, true)
+                    visible: appRow.modelData.icon !== ""
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    text: modelData.name
+                    text: appRow.modelData.name
                     color: isSelected ? "#ffffff" : (launcher.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
                     font.pixelSize: 13
@@ -132,7 +135,7 @@ ColumnLayout {
             MouseArea {
                 anchors.fill : parent
                 hoverEnabled: true
-                onEntered: appList.currentIndex = index
+                onEntered: appList.currentIndex = appRow.index
                 onClicked: {
                     modelData.execute();
                     launcher.closeRequested();

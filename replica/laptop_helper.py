@@ -1,7 +1,5 @@
 import glob, json, os, shutil, subprocess, sys
 
-os.environ["PATH"] = "/run/current-system/sw/bin:/etc/profiles/per-user/kimo/bin:" + os.environ.get("PATH", "")
-
 def get_battery():
     bats = sorted(glob.glob("/sys/class/power_supply/BAT*"))
     if not bats:
@@ -38,7 +36,7 @@ def get_brightness():
             pass
     if shutil.which("brightnessctl"):
         try:
-            out = subprocess.check_output(["brightnessctl", "-m"], text=True).strip().splitlines()[0]
+            out = subprocess.check_output(["brightnessctl", "-m"], text=True, timeout=3).strip().splitlines()[0]
             pct = int(out.split(",")[3].rstrip("%"))
             return max(1, min(100, pct))
         except Exception:
@@ -49,7 +47,7 @@ def get_profile():
     if not shutil.which("powerprofilesctl"):
         return "balanced"
     try:
-        return subprocess.check_output(["powerprofilesctl", "get"], text=True).strip()
+        return subprocess.check_output(["powerprofilesctl", "get"], text=True, timeout=3).strip()
     except Exception:
         return "balanced"
 
@@ -73,9 +71,9 @@ if __name__ == "__main__":
             if bl:
                 args += ["-d", os.path.basename(bl)]
             args += ["set", f"{val}%"]
-            subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     elif cmd == "set-profile" and len(sys.argv) > 2:
         prof = sys.argv[2]
         if prof in ("power-saver", "balanced", "performance") and shutil.which("powerprofilesctl"):
-            subprocess.run(["powerprofilesctl", "set", prof], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["powerprofilesctl", "set", prof], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     status()

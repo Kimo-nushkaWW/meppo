@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import logging
 import math
+import os
 from pathlib import Path
 import py_compile
 import shutil
@@ -17,9 +18,12 @@ from typing import Callable
 
 
 LOG = logging.getLogger(__name__)
-DEFAULT_STATE_DIR = Path("~/.local/state/replica").expanduser()
+DEFAULT_STATE_DIR = Path(
+    os.environ.get("REPLICA_STATE_DIR")
+    or Path(os.environ.get("XDG_STATE_HOME") or "~/.local/state") / "replica"
+).expanduser()
 DEFAULT_REPOSITORY = Path("~/meppo/replica").expanduser()
-ACTIVE_STATES = {"listening", "processing"}
+ACTIVE_STATES = {"listening", "processing", "thinking_hard", "speaking", "awaiting_confirmation"}
 
 
 @dataclass
@@ -104,6 +108,7 @@ class SystemObserver:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._file_snapshot: dict[str, tuple[int, int]] | None = None
+        self._syntax_issues: dict[str, dict] = {}
         self._active: dict[str, float] = {}
         self._last_proactive = -float("inf")
         self._lock = threading.Lock()
@@ -347,18 +352,21 @@ class SystemObserver:
             path for path, stamp in snapshot.items() if self._file_snapshot.get(path) != stamp
         }
         self._file_snapshot = snapshot
-        if initial_snapshot or not changed:
+        for filename in self._syntax_issues.keys() - snapshot.keys():
+            self._syntax_issues.pop(filename)
+        if initial_snapshot:
             return []
-        issues = []
         for filename in sorted(changed):
             error = self._syntax_error(Path(filename))
             if error:
-                issues.append({
+                self._syntax_issues[filename] = {
                     "key": f"syntax:{filename}",
-                    "text": f"Ошибка синтаксиса в {Path(filename).name}: {error}. Предлагаю исправить.",
+                    "text": f"Ошибка синтаксиса в {Path(filename).name}: {error}",
                     "severity": "error",
-                })
-        return issues
+                }
+            else:
+                self._syntax_issues.pop(filename, None)
+        return list(self._syntax_issues.values())
 
     @staticmethod
     def _syntax_error(path: Path) -> str | None:
@@ -373,11 +381,11 @@ class SystemObserver:
         if not qmllint:
             return None
         try:
-            result = subprocess.run([qmllint, str(path)], capture_output=True, text=True, timeout=10)
+            result = subprocess.run([qmllint, "-E", "--unqualified", "info", "--uncreatable-type", "info", str(path)], capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError) as error:
             return str(error)
         if result.returncode:
-            return (result.stderr or result.stdout).strip().splitlines()[0][:180]
+            return ((result.stderr or result.stdout).strip() or f"qmllint: {result.returncode}").splitlines()[0][:180]
         return None
 
 

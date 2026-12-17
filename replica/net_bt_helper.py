@@ -1,9 +1,10 @@
-import json, os, shutil, subprocess, sys
-
-os.environ["PATH"] = "/run/current-system/sw/bin:/etc/profiles/per-user/kimo/bin:" + os.environ.get("PATH", "")
+import json, shutil, subprocess, sys
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True).stdout
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 def status():
     res = {"wifi_on": False, "wifi_name": "Off", "wifi_list": [], "bt_on": False, "bt_name": "Off", "bt_list": []}
@@ -17,7 +18,7 @@ def status():
             if len(parts) == 3 and parts[0] == "wifi" and parts[1] == "connected" and parts[2]:
                 active_ssid = parts[2]
                 break
-        out = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi"])
+        out = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi", "list", "--rescan", "no"])
         seen = set()
         for l in out.splitlines():
             p = l.split(":")
@@ -58,7 +59,7 @@ if __name__ == "__main__":
         run(["nmcli", "radio", "wifi", "off" if st == "enabled" else "on"])
     elif cmd == "wifi-connect" and len(sys.argv) > 2:
         ssid = sys.argv[2]
-        r = subprocess.run(["nmcli", "connection", "up", ssid], capture_output=True, text=True)
+        r = subprocess.run(["nmcli", "connection", "up", ssid], capture_output=True, text=True, timeout=15)
         if r.returncode != 0:
             run(["nmcli", "dev", "wifi", "connect", ssid])
     elif cmd == "bt-toggle":

@@ -61,7 +61,13 @@ class ContextBroker:
                 for line in process.stdout:
                     if self._stop_event.is_set():
                         break
-                    if line.strip():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict) and event.keys() & {
+                        "WindowsChanged", "WindowOpenedOrChanged", "WindowClosed", "WindowFocusChanged",
+                    }:
                         self._refresh_focused_window()
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -80,25 +86,24 @@ class ContextBroker:
     def _refresh_focused_window(self) -> None:
         try:
             result = subprocess.run(
-                ["niri", "msg", "-j", "windows"],
+                ["niri", "msg", "-j", "focused-window"],
                 capture_output=True,
                 text=True, errors="replace",
                 timeout=1,
                 check=True,
             )
-            windows = json.loads(result.stdout)
+            focused = json.loads(result.stdout)
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-            return
+            focused = None
 
-        focused = next((window for window in windows if window.get("is_focused")), None)
-        if focused is None:
-            return
-        window = {
-            "app_id": str(focused.get("app_id") or ""),
-            "title": str(focused.get("title") or ""),
-            "workspace_id": focused.get("workspace_id"),
-            "is_focused": True,
-        }
+        window = self._empty_window()
+        if isinstance(focused, dict):
+            window.update(
+                app_id=str(focused.get("app_id") or ""),
+                title=str(focused.get("title") or ""),
+                workspace_id=focused.get("workspace_id"),
+                is_focused=True,
+            )
         with self._lock:
             if window != self._window:
                 self._window = window
@@ -107,8 +112,8 @@ class ContextBroker:
 
     def _read_selections(self) -> tuple[str, str]:
         commands = {
-            "clipboard": ["wl-paste", "--no-newline"],
-            "primary": ["wl-paste", "--primary", "--no-newline"],
+            "clipboard": ["wl-paste", "--type", "text", "--no-newline"],
+            "primary": ["wl-paste", "--primary", "--type", "text", "--no-newline"],
         }
         processes = {}
         for name, command in commands.items():
@@ -144,20 +149,9 @@ class ContextBroker:
     def request_needs_selection(request_text: str) -> bool:
         """Return whether the request explicitly refers to visible or copied text."""
         normalized = " ".join(re.sub(r"[^\w\s]", " ", request_text.lower()).split())
-        indicators = (
-            "это",
-            "этот",
-            "эта",
-            "эту",
-            "эти",
-            "выделенн",
-            "буфер",
-            "ошибк",
-            "перевед",
-            "объясн",
-            "код на экране",
-        )
-        return any(indicator in normalized for indicator in indicators)
+        if re.search(r"\b(?:выделенн\w*|буфер\w*|скопированн\w*|clipboard|selection)\b", normalized):
+            return True
+        return bool(re.search(r"\b(?:перевед\w*|объясн\w*|поясн\w*)\s+(?:это|этот текст|эту ошибку)\b", normalized))
 
     def get_context_snapshot(self, include_clipboard: bool = False, request_text: str = "") -> dict:
         """Return cached window data and, when requested, current Wayland selections."""
@@ -174,8 +168,8 @@ class ContextBroker:
         with self._lock:
             return {
                 "window": dict(self._window),
-                "clipboard": self._clipboard if include_selections else "",
-                "primary_selection": self._primary_selection if include_selections else "",
+                "clipboard": clipboard if include_selections else "",
+                "primary_selection": primary_selection if include_selections else "",
                 "context_rev": self._context_rev,
                 "age_sec": round(max(0.0, time.monotonic() - self._updated_at), 3),
             }

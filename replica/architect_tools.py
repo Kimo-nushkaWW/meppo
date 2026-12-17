@@ -15,7 +15,9 @@ import urllib.request
 
 
 REPO_DIR = os.path.expanduser("~/meppo")
-STATE_DIR = os.path.expanduser("~/.local/state/replica")
+STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
+)
 LESSONS_FILE = os.path.join(STATE_DIR, "lessons.json")
 BINARY_FILE_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".xz",
@@ -136,7 +138,8 @@ def _resolve_repo_file(rel_path: str) -> str | None:
     raw = str(rel_path or "").strip()
     if not raw:
         return None
-    state_real = os.path.realpath(STATE_DIR)
+    repo_dir = _cfg("REPO_DIR", REPO_DIR)
+    state_real = os.path.realpath(_cfg("STATE_DIR", STATE_DIR))
     config_real = os.path.realpath(os.path.expanduser("~/.config"))
     blocked_cfg = os.path.realpath(os.path.expanduser("~/.config/replica"))
 
@@ -163,13 +166,13 @@ def _resolve_repo_file(rel_path: str) -> str | None:
     clean = raw
     if clean.startswith("~/meppo/"):
         clean = clean[len("~/meppo/"):]
-    elif clean.startswith(str(REPO_DIR) + "/"):
-        clean = clean[len(str(REPO_DIR)) + 1:]
+    elif clean.startswith(str(repo_dir) + "/"):
+        clean = clean[len(str(repo_dir)) + 1:]
     clean = clean.lstrip("/")
     if not clean:
         return None
-    full_path = os.path.realpath(os.path.join(REPO_DIR, clean))
-    repo_real = os.path.realpath(REPO_DIR)
+    full_path = os.path.realpath(os.path.join(repo_dir, clean))
+    repo_real = os.path.realpath(repo_dir)
     if not (full_path == repo_real or full_path.startswith(repo_real + os.sep)):
         return None
     if os.path.isfile(full_path):
@@ -177,10 +180,12 @@ def _resolve_repo_file(rel_path: str) -> str | None:
     base = os.path.basename(clean)
     if base == clean and base:
         matches = []
-        for root, dirs, files in os.walk(REPO_DIR):
+        for root, dirs, files in os.walk(repo_dir):
             dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "graphify-out"}]
             if base in files:
-                matches.append(os.path.join(root, base))
+                candidate = os.path.realpath(os.path.join(root, base))
+                if candidate.startswith(repo_real + os.sep) and os.path.isfile(candidate):
+                    matches.append(candidate)
         if len(matches) == 1:
             return matches[0]
     return None
@@ -380,9 +385,17 @@ def _read_lessons() -> list:
 
 def load_lessons(task: str = "", max_lessons: int = 6) -> list:
     lessons = _read_lessons()
-    keywords = set(re.findall(r"[\w.-]+", task.lower()))
-    extensions = {word for word in keywords if word in {".py", ".qml", ".kdl", ".nix"}}
-    return sorted(lessons, key=lambda item: (sum(3 for extension in extensions if extension in item.lower()) + sum(1 for word in keywords if len(word) >= 4 and word in item.lower()), lessons.index(item)), reverse=True)[:max_lessons]
+    keywords = set(re.findall(r"[\w]+", task.casefold()))
+    extensions = set(re.findall(r"\.(?:py|qml|kdl|nix)\b", task.casefold()))
+
+    def relevance(item: str) -> int:
+        content = item.casefold()
+        words = set(re.findall(r"[\w]+", content))
+        return sum(3 for extension in extensions if extension in content) + sum(
+            1 for word in keywords & words if len(word) >= 4
+        )
+
+    return sorted(reversed(lessons), key=relevance, reverse=True)[:max(0, max_lessons)]
 
 
 def save_lesson(lesson_text: str) -> None:

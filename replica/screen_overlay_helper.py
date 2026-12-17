@@ -1,38 +1,41 @@
+import fcntl
 import re
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
-_extra_paths = [
-    os.environ.get("REPLICA_BIN_PATH", ""),
-    os.path.expanduser("~/.local/state/nix/profiles/home-manager/home-path/bin"),
-    os.path.expanduser("~/.nix-profile/bin"),
-    "/etc/profiles/per-user/kimo/bin",
-    "/run/current-system/sw/bin",
-    os.environ.get("PATH", ""),
-]
-os.environ["PATH"] = ":".join([p for p in _extra_paths if p])
-STATE_DIR = os.environ.get("REPLICA_STATE_DIR", "") or os.path.expanduser("~/.local/state/replica")
+STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
+)
 STATE_FILE = os.path.join(STATE_DIR, "screen_overlays.json")
 
+
 def executable(name):
-    return shutil.which(name)
+    return shutil.which(name, path=os.environ.get("REPLICA_BIN_PATH") or None)
 
 def load_items():
     try:
-        data = json.load(open(STATE_FILE, encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
+        with open(STATE_FILE, encoding="utf-8") as source:
+            data = json.load(source)
+        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+    except (OSError, ValueError):
         return []
 
-def save_items(items):
-    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
-    with open(STATE_FILE, "w", encoding="utf-8") as f:
-        json.dump(items, f, ensure_ascii=False, indent=2)
-        f.flush()
+
+def update_items(update):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(STATE_FILE + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        items = update(load_items())[-10:]
+        payload = json.dumps(items, ensure_ascii=False, indent=2) + "\n"
+        with open(STATE_FILE, "a+", encoding="utf-8") as state:
+            state.truncate(0)
+            state.write(payload)
+        return items
+
 
 def copy_clip(text):
     command = executable("wl-copy")
     if text and command:
-        subprocess.run([command], input=text, text=True)
+        subprocess.run([command], input=text, text=True, timeout=3)
 
 def sample_bg_color(ppm_path, x, y, w, h):
     try:
@@ -68,11 +71,11 @@ def sample_bg_color(ppm_path, x, y, w, h):
     except Exception:
         return "#ffffff", "#111318"
 
-def ocr_lines_with_boxes(png_path, ppm_path, scale=3, langs="eng"):
+def ocr_lines_with_boxes(ppm_path, scale=2, langs="eng"):
     command = executable("tesseract")
     if not command:
         return []
-    r = subprocess.run([command, png_path, "stdout", "-l", langs, "--psm", "6", "tsv"], capture_output=True, text=True)
+    r = subprocess.run([command, ppm_path, "stdout", "-l", langs, "--psm", "6", "tsv"], capture_output=True, text=True, check=True, timeout=20)
     groups = {}
     order = []
     for row in r.stdout.splitlines()[1:]:
@@ -100,7 +103,7 @@ def ocr_lines_with_boxes(png_path, ppm_path, scale=3, langs="eng"):
     lines = []
     for k in order:
         g = groups[k]
-        txt = re.sub(r"(^|\s)\|(?=\s|$)", r"I", " ".join(g["words"]))
+        txt = re.sub(r"(^|\s)\|(?=\s|$)", r"\1I", " ".join(g["words"]))
         lx = int(g["x1"] / scale)
         ly = int(g["y1"] / scale)
         lw = max(20, int((g["x2"] - g["x1"]) / scale))
@@ -183,26 +186,51 @@ def read_primary_selection():
     except Exception:
         return ""
 
-def focused_output():
+def _niri_json(action):
     command = executable("niri")
     if not command:
-        return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
+        return None
     try:
-        result = subprocess.run([command, "msg", "-j", "focused-output"], capture_output=True, text=True, timeout=2)
-        data = json.loads(result.stdout)
-        logical = data.get("logical", data)
-        return {
-            "name": str(data.get("name", "")),
-            "x": int(logical.get("x", 0)),
-            "y": int(logical.get("y", 0)),
-            "width": int(logical.get("width", 1920)),
-            "height": int(logical.get("height", 1080)),
-        }
-    except Exception:
-        return {"name": "", "x": 0, "y": 0, "width": 1920, "height": 1080}
+        result = subprocess.run(
+            [command, "msg", "-j", action], capture_output=True, text=True, check=True, timeout=2,
+        )
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
-def selection_overlay(mode, text):
-    output = focused_output()
+
+def _logical_output(data, name=""):
+    if not isinstance(data, dict) or not isinstance(data.get("logical"), dict):
+        return None
+    logical = data["logical"]
+    try:
+        output = {"name": data.get("name") or name, **{key: int(logical[key]) for key in ("x", "y", "width", "height")}}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return output if output["name"] and output["width"] > 0 and output["height"] > 0 else None
+
+
+def focused_output():
+    return _logical_output(_niri_json("focused-output"))
+
+
+def output_selection(x, y, w, h):
+    outputs = _niri_json("outputs")
+    matches = []
+    if isinstance(outputs, dict):
+        for name, data in outputs.items():
+            output = _logical_output(data, name)
+            if not output:
+                continue
+            left, top = max(x, output["x"]), max(y, output["y"])
+            width = min(x + w, output["x"] + output["width"]) - left
+            height = min(y + h, output["y"] + output["height"]) - top
+            if width >= 8 and height >= 8:
+                matches.append((width * height, (left, top, width, height, name)))
+    return max(matches, default=(0, None))[1]
+
+
+def selection_overlay(mode, text, output):
     if mode == "translate":
         body = translate_whole_paragraph(" ".join(text.split()))
     elif mode == "explain":
@@ -225,10 +253,10 @@ def selection_overlay(mode, text):
 
 def capture_selection(mode="translate"):
     selection = read_primary_selection()
-    if not selection:
-        return
-    items = (load_items() + [selection_overlay(mode, selection)])[-10:]
-    save_items(items)
+    output = focused_output()
+    if selection and output:
+        item = selection_overlay(mode, selection, output)
+        update_items(lambda items: items + [item])
 
 def capture(mode="translate"):
     slurp = executable("slurp")
@@ -241,17 +269,16 @@ def capture(mode="translate"):
     parts = sel.stdout.strip().split()
     if len(parts) != 4:
         return
-    x, y, w, h = map(int, parts)
-    if w < 8 or h < 8:
+    selection = output_selection(*map(int, parts))
+    if selection is None:
         return
-    fd1, tmp_png = tempfile.mkstemp(suffix=".png")
-    fd2, tmp_ppm = tempfile.mkstemp(suffix=".ppm")
-    os.close(fd1); os.close(fd2)
-    try:
-        subprocess.run([grim, "-s", "3", "-g", f"{x},{y} {w}x{h}", tmp_png], check=True)
-        subprocess.run([grim, "-t", "ppm", "-s", "3", "-g", f"{x},{y} {w}x{h}", tmp_ppm], check=True)
+    x, y, w, h, screen = selection
+    with tempfile.TemporaryDirectory(prefix="replica-overlay-") as directory:
+        ppm_path = os.path.join(directory, "capture.ppm")
+        scale = 2
+        subprocess.run([grim, "-t", "ppm", "-s", str(scale), "-g", f"{x},{y} {w}x{h}", ppm_path], check=True, timeout=5)
         langs = "eng" if mode == "translate" else "eng+rus"
-        lines = ocr_lines_with_boxes(tmp_png, tmp_ppm, scale=3, langs=langs)
+        lines = ocr_lines_with_boxes(ppm_path, scale=scale, langs=langs)
         raw_text = "\n".join(ln["text"] for ln in lines)
         if mode == "translate":
             joined_src = " ".join(ln["text"] for ln in lines)
@@ -264,32 +291,20 @@ def capture(mode="translate"):
         else:
             tr_lines = []
             full_tr = explain_text(raw_text)
-        items = load_items()
-        item_id = f"ov_{os.getpid()}_{int(time.time() * 1000)}"
-        items.append({
-            "id": item_id,
-            "x": x,
-            "y": y,
-            "w": w,
-            "h": h,
-            "source": raw_text,
-            "text": full_tr,
-            "lines": tr_lines,
-            "kind": mode
-        })
-        save_items(items[-10:])
-    finally:
-        for f in (tmp_png, tmp_ppm):
-            if os.path.exists(f):
-                os.remove(f)
+        item = {
+            "id": f"ov_{os.getpid()}_{time.time_ns()}",
+            "x": x, "y": y, "w": w, "h": h, "screen": screen,
+            "source": raw_text, "text": full_tr, "lines": tr_lines, "kind": mode,
+        }
+        update_items(lambda items: items + [item])
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "translate"
     if cmd == "clear":
-        save_items([])
+        update_items(lambda items: [])
     elif cmd == "remove" and len(sys.argv) > 2:
         target = sys.argv[2]
-        save_items([i for i in load_items() if i.get("id") != target])
+        update_items(lambda items: [i for i in items if i.get("id") != target])
     elif cmd == "copy" and len(sys.argv) > 2:
         copy_clip(sys.argv[2])
     elif cmd == "sel_translate":

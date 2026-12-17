@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import ast
 import difflib
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 
@@ -57,18 +58,73 @@ def _format_python_syntax_error(source_code: str, error: SyntaxError) -> str:
     return f"Ошибка синтаксиса Python на строке {line_no}: {error.msg}\nФрагмент с ошибкой:\n{snippet}"
 
 
+def _write_error(path: str) -> str:
+    base = os.path.realpath(_cfg("REPO_DIR", REPO_DIR))
+    resolved = os.path.realpath(path)
+    relative = Path(os.path.relpath(resolved, base))
+    if not relative.parts or relative.parts[0] in {"..", ".git", ".aws", ".codex", ".agents"}:
+        return "Путь выходит за пределы доступных для правки файлов."
+    if relative.name in {"configuration.nix", "hardware-configuration.nix", "flake.lock"}:
+        return f"Файл {relative.name} защищён от правок Replica."
+    return ""
+
+
+def _validate_source(path: str, content: str) -> str:
+    extension = Path(path).suffix
+    if extension == ".py":
+        try:
+            compile(content, path, "exec")
+        except SyntaxError as error:
+            return _format_python_syntax_error(content, error)
+        return ""
+    if extension == ".json":
+        try:
+            json.loads(content)
+        except ValueError as error:
+            return f"Ошибка JSON: {error}"
+        return ""
+    commands = {
+        ".qml": ("qmllint", "-E"),
+        ".kdl": ("niri", "validate", "-c"),
+        ".nix": ("nix-instantiate", "--parse"),
+    }
+    argv = commands.get(extension)
+    if argv is None:
+        return ""
+    if not shutil.which(argv[0]):
+        return f"Валидатор {argv[0]} недоступен в PATH Replica."
+    parent = Path(path).parent
+    # Preserve relative imports and KDL includes for existing directories.
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=extension,
+            prefix=".replica-check-", dir=parent if parent.is_dir() else None,
+        ) as candidate:
+            candidate.write(content)
+            candidate.flush()
+            result = subprocess.run([*argv, candidate.name], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Сбой валидатора {argv[0]}: {error}"
+    if result.returncode:
+        output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or result.stdout).strip()
+        return f"Ошибка {argv[0]}:\n{output[:1200] or result.returncode}"
+    return ""
+
+
 def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str = "",
                               start_line: int | None = None, end_line: int | None = None,
                               insert_after_line: int | None = None,
                               create_file: bool = False,
                               source_override: str | None = None) -> tuple[bool, str, str, str]:
+    if not all(isinstance(value, str) for value in (rel_path, old_text, new_text)) or not rel_path.strip():
+        return False, "Путь и содержимое правки должны быть строками.", "", ""
     if "..." in old_text or "existing code" in old_text:
         return False, "Запрещено использовать заглушки '...' в old_text! Укажи реальную строку или ключевое слово (например 'Mod+D').", "", ""
     destructive = "Запрещено удалять существующие импорты и писать заглушки; вставь новый код рядом с опорной строкой"
     if any(marker in new_text for marker in ("# Ваш код", "# TODO", "# Здесь", "pass  #")):
         return False, destructive, "", ""
     if os.path.basename(rel_path) in {"architect_engine.py", "architect_staging.py"} and any(
-        name in old_text for name in ("def validate_and_stage_config", "def apply_staged_config")
+        name in old_text for name in ("def validate_and_stage_config", "def apply_staged_config", "def check_staged_source")
     ):
         return False, "Запрещено изменять функции ядра безопасности (валидатор и бэкапы)!", "", ""
     repo_root = os.path.abspath(_cfg("REPO_DIR", REPO_DIR))
@@ -80,21 +136,20 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         candidate = os.path.abspath(os.path.join(repo_root, rel_path))
         if not isinstance(rel_path, str) or os.path.isabs(rel_path) or os.path.commonpath([repo_root, candidate]) != repo_root:
             return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
-        if os.path.exists(candidate):
+        if error := _write_error(candidate):
+            return False, error, "", ""
+        if os.path.lexists(candidate):
             return False, f"Файл '{rel_path}' уже существует; create_file допускается только для нового файла.", "", ""
-        if os.path.splitext(candidate)[1] not in {".py", ".qml", ".nix", ".kdl", ".md", ".txt", ".json"}:
+        if Path(candidate).suffix not in {".py", ".qml", ".nix", ".kdl", ".md", ".txt", ".json"}:
             return False, f"Файл '{rel_path}' не является поддерживаемым текстовым файлом.", "", ""
-        try:
-            if candidate.endswith(".py"):
-                ast.parse(new_text)
-        except SyntaxError as error:
-            return False, _format_python_syntax_error(new_text, error), "", ""
-        if candidate.endswith(".qml") and new_text.count("{") != new_text.count("}"):
-            return False, "Ошибка синтаксиса QML: нарушена парность скобок.", "", ""
+        if error := _validate_source(candidate, new_text):
+            return False, error, "", ""
         return True, candidate, new_text, ""
     full_path = _resolve_repo_file(rel_path)
     if not full_path:
         return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
+    if error := _write_error(full_path):
+        return False, error, "", ""
     if _is_binary_file(full_path):
         return False, f"Файл '{rel_path}' бинарный и не может быть отредактирован как текст.", "", ""
     if source_override is not None:
@@ -166,34 +221,8 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
     import_pattern = r"^\s*(?:import\s+|from\s+.+\s+import\s+)"
     if len(re.findall(import_pattern, replaced, re.MULTILINE)) > len(re.findall(import_pattern, new_text, re.MULTILINE)):
         return False, destructive, "", ""
-    temp_path = os.path.join(os.path.dirname(full_path), "replica_test_" + os.path.basename(full_path))
-    with open(temp_path, "w", encoding="utf-8") as target:
-        target.write(updated)
-    try:
-        if full_path.endswith(".kdl"):
-            result = subprocess.run(["niri", "validate", "-c", temp_path], capture_output=True, text=True)
-            if result.returncode:
-                clean_error = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr).strip()
-                return False, f"Ошибка синтаксиса Niri:\n{clean_error}", "", ""
-        elif full_path.endswith(".nix"):
-            result = subprocess.run(["nix-instantiate", "--parse", temp_path], capture_output=True, text=True)
-            if result.returncode:
-                return False, f"Ошибка синтаксиса Nix:\n{result.stderr.strip()}", "", ""
-        elif full_path.endswith(".py"):
-            ast.parse(updated)
-        elif full_path.endswith(".qml"):
-            if updated.count("{") != updated.count("}"):
-                return False, f"Ошибка синтаксиса QML: открывающих скобок '{{' ({updated.count('{')}) != закрывающих '}}' ({updated.count('}')}). Проверь парность скобок в new_text!", "", ""
-            if shutil.which("qmllint"):
-                result = subprocess.run(["qmllint", temp_path], capture_output=True, text=True)
-                if result.returncode:
-                    error = (result.stderr or result.stdout).strip().splitlines()[0][:180]
-                    return False, f"Ошибка синтаксиса QML (qmllint): {error}", "", ""
-    except SyntaxError as error:
-        return False, _format_python_syntax_error(updated, error), "", ""
-    finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
+    if error := _validate_source(full_path, updated):
+        return False, error, "", ""
     return True, full_path, updated, source_hash
 
 
@@ -213,28 +242,51 @@ def _append_evolution_log(full_path: str, backup_path: str, source_sha256: str) 
     os.replace(temp_path, log_file)
 
 
+def check_staged_source(full_path: str, source_sha256: str) -> str:
+    if error := _write_error(full_path):
+        return error
+    if source_sha256 == "" and not os.path.lexists(full_path):
+        return ""
+    if isinstance(source_sha256, str) and source_sha256 and os.path.isfile(full_path):
+        try:
+            if _file_sha256(full_path) == source_sha256:
+                return ""
+        except OSError:
+            pass
+    return f"Файл {os.path.basename(full_path)} изменился после проверки"
+
+
+
 def apply_staged_config(full_path: str, updated_content: str, source_sha256: str) -> str:
-    if not os.path.exists(full_path) and source_sha256 == "":
+    if error := check_staged_source(full_path, source_sha256):
+        return f"{error.rstrip('.')}; применение отменено."
+    if source_sha256 == "":
         os.makedirs(os.path.dirname(full_path), exist_ok=True)
-        with open(full_path, "w", encoding="utf-8") as target:
-            target.write(updated_content)
+        try:
+            with open(full_path, "x", encoding="utf-8") as target:
+                target.write(updated_content)
+        except FileExistsError:
+            return f"Файл {os.path.basename(full_path)} уже создан; применение отменено."
         return f"Файл {os.path.basename(full_path)} создан."
-    if not isinstance(source_sha256, str) or _file_sha256(full_path) != source_sha256:
-        return f"Файл {os.path.basename(full_path)} изменился после проверки; применение отменено."
     backups_dir = _cfg("BACKUPS_DIR", BACKUPS_DIR)
     os.makedirs(backups_dir, exist_ok=True)
-    backup_path = os.path.join(backups_dir, f"{os.path.basename(full_path)}.{time.strftime('%Y%m%d_%H%M%S')}.bak")
+    backup_path = os.path.join(backups_dir, f"{os.path.basename(full_path)}.{time.time_ns()}.bak")
     shutil.copy2(full_path, backup_path)
-    with open(full_path, "w", encoding="utf-8") as target:
-        target.write(updated_content)
-    _append_evolution_log(full_path, backup_path, source_sha256)
+    try:
+        with open(full_path, "r+", encoding="utf-8") as target:
+            target.write(updated_content)
+            target.truncate()
+        _append_evolution_log(full_path, backup_path, source_sha256)
+    except OSError as error:
+        shutil.copy2(backup_path, full_path)
+        return f"Сбой записи {os.path.basename(full_path)}: {error}; применение отменено."
     return f"Файл {os.path.basename(full_path)} обновлён! Бэкап сохранён в {backup_path}"
 
 
 def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
     safe_name = re.sub(r"[^a-zA-Z0-9_]", "", name.lower()) or "custom_plugin"
     try:
-        ast.parse(code)
+        compile(code, name, "exec")
     except SyntaxError as error:
         return False, f"Синтаксическая ошибка в сгенерированном коде: {error}"
     plugins_dir = _cfg("PLUGINS_DIR", PLUGINS_DIR)
@@ -245,28 +297,29 @@ def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
 
 
 def run_installed_plugins(text: str) -> dict | None:
-    return _run_installed_plugins(text, _cfg("PLUGINS_DIR", PLUGINS_DIR), timeout=25.0)
+    return _run_installed_plugins(text, _cfg("PLUGINS_DIR", PLUGINS_DIR))
 
 
 def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code: str) -> tuple[bool, str]:
     safe_name = re.sub(r"[^a-zA-Z0-9]", "", name) or "Widget"
-    class_name = "Custom" + safe_name[0].upper() + safe_name[1:]
-    filename = f"{class_name}.qml"
-    temp_path = f"/dev/shm/{filename}"
-    with open(temp_path, "w", encoding="utf-8") as target:
-        target.write(code)
+    if not all(isinstance(value, str) for value in (title, desc, code)):
+        return False, "Название, описание и исходник виджета должны быть строками."
     try:
-        if shutil.which("qmllint"):
-            result = subprocess.run(["qmllint", temp_path], capture_output=True, text=True)
-            if result.returncode:
-                return False, f"Ошибка qmllint: {(result.stderr or result.stdout).strip().splitlines()[0][:160]}"
-    finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-    modules_dir = os.path.join(_cfg("REPO_DIR", REPO_DIR), "replica", "modules")
-    os.makedirs(modules_dir, exist_ok=True)
-    with open(os.path.join(modules_dir, filename), "w", encoding="utf-8") as target:
-        target.write(code)
+        width = max(280, min(700, int(w)))
+        height = max(240, min(650, int(h)))
+    except (TypeError, ValueError, OverflowError):
+        return False, "Укажи числовые размеры виджета."
+    root = re.sub(r"(?m)^\s*import[^\n]*|//[^\n]*|/\*.*?\*/", "", code, flags=re.S)
+    if not re.match(r"\s*ColumnLayout\s*\{", root) or not re.search(r"\bsignal\s+closeRequested\s*\(", root):
+        return False, "Виджет должен начинаться с ColumnLayout и объявлять сигнал closeRequested()."
+    if re.search(r"\b(?:ShellRoot|PanelWindow|FloatingWindow)\s*\{", root):
+        return False, "Отдельные окна не входят в контракт виджета."
+    modules_dir = Path(_cfg("REPO_DIR", REPO_DIR)) / "replica" / "modules"
+    filename = "Custom" + safe_name.capitalize() + ".qml"
+    module_path = modules_dir / filename
+    if error := _validate_source(str(module_path), code):
+        return False, error
+    modules_dir.mkdir(parents=True, exist_ok=True)
     modules_file = _cfg("CUSTOM_MODULES_FILE", CUSTOM_MODULES_FILE)
     os.makedirs(_cfg("STATE_DIR", STATE_DIR), exist_ok=True)
     try:
@@ -275,10 +328,40 @@ def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code
     except (OSError, json.JSONDecodeError):
         modules = []
     module_id = "custom_" + safe_name.lower()
-    modules = [module for module in modules if module.get("id") != module_id]
-    modules.append({"id": module_id, "name": title.upper()[:20], "desc": desc[:50], "type": "panel", "file": f"modules/{filename}", "w": max(280, min(700, int(w))), "h": max(240, min(650, int(h))), "enabled": True, "pinned": False})
-    with open(modules_file, "w", encoding="utf-8") as target:
-        json.dump(modules, target, ensure_ascii=False, indent=2)
+    if not isinstance(modules, list):
+        return False, "Реестр виджетов должен быть массивом."
+    previous = next((module for module in modules if isinstance(module, dict) and module.get("id") == module_id), None)
+    if previous and re.fullmatch(r"modules/Custom[A-Za-z0-9]+\.qml", str(previous.get("file", ""))):
+        filename = str(previous["file"]).split("/")[-1]
+        module_path = modules_dir / filename
+    modules = [module for module in modules if isinstance(module, dict) and module.get("id") != module_id]
+    if error := _write_error(str(module_path)):
+        return False, error
+    modules.append({"id": module_id, "name": title.upper()[:20], "desc": desc[:50], "type": "panel", "file": f"modules/{filename}", "w": width, "h": height, "enabled": True, "pinned": False})
+    try:
+        original = module_path.read_bytes() if module_path.exists() else None
+        module_path.write_text(code, encoding="utf-8")
+        try:
+            with open(modules_file, "a+", encoding="utf-8") as target:
+                target.seek(0)
+                previous_registry = target.read()
+                try:
+                    target.truncate(0)
+                    target.write(json.dumps(modules, ensure_ascii=False, indent=2) + "\n")
+                    target.flush()
+                except OSError:
+                    target.seek(0)
+                    target.truncate()
+                    target.write(previous_registry)
+                    raise
+        except OSError:
+            if original is None:
+                module_path.unlink()
+            else:
+                module_path.write_bytes(original)
+            raise
+    except OSError as error:
+        return False, f"Не удалось зарегистрировать виджет: {error}"
     return True, f"Виджет '{title}' проверен через qmllint и добавлен в хаб модулей!"
 
 
@@ -292,7 +375,7 @@ def rollback_last_change() -> tuple[bool, str]:
         return False, "Нет изменений для отката."
     last = entries.pop()
     target, backup = last.get("file", ""), last.get("backup_path", "")
-    if not target or not backup or not os.path.isfile(backup):
+    if not target or _write_error(target) or not backup or not os.path.isfile(backup):
         return False, "Файл бэкапа не найден."
     shutil.copy2(backup, target)
     with open(log_file, "w", encoding="utf-8") as f:

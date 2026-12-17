@@ -8,6 +8,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -15,16 +16,18 @@ import wave
 
 import architect_engine
 from capability_broker import CapabilityBroker
+from architect_staging import check_staged_source
 
 context_broker = None
 
 MODELS_DIR = os.path.expanduser("~/.local/share/replica/models")
-STATE_DIR = os.path.expanduser("~/.local/state/replica")
+STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
+    os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
+)
 SKILLS_FILE = os.path.join(STATE_DIR, "skills.json")
 capability_broker = CapabilityBroker()
 
 WHISPER_MODEL = os.path.join(MODELS_DIR, "ggml-small.bin")
-WAV_PATH = "/dev/shm/replica_voice.wav"
 
 FAST_LLM_PORT = 11435
 STRONG_LLM_PORT = 11436
@@ -66,7 +69,6 @@ FAST_SYSTEM_PROMPT = (
 )
 
 is_recording = False
-record_thread = None
 record_process = None
 record_process_lock = threading.Lock()
 fast_llm_proc = None
@@ -88,12 +90,11 @@ def set_cancel_event(event: threading.Event) -> None:
 
 
 def cancel_current_request() -> None:
-    global pending_item, chat_history, is_recording
+    global pending_item
     cancel_event.set()
     stop_current_recording()
     pending_item = None
     reset_interview()
-    chat_history = []
     architect_engine.cancel_active_request()
     send_event("confirmation_required", awaiting_confirmation=False)
 
@@ -105,18 +106,14 @@ def stop_current_recording() -> None:
         process = record_process
     if process is None or process.poll() is not None:
         return
-    process.terminate()
     try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        process.kill()
+        process.terminate()
+    except ProcessLookupError:
+        pass
 
 
 def context_for_request(text: str) -> str:
     if context_broker is None:
-        return ""
-
-    if not context_broker.request_needs_selection(text):
         return ""
 
     snapshot = context_broker.get_context_snapshot(include_clipboard=True, request_text=text)
@@ -125,6 +122,10 @@ def context_for_request(text: str) -> str:
     title = window["title"] or "без заголовка"
     selection = snapshot["primary_selection"]
     clipboard = snapshot["clipboard"]
+    if "буфер" in text.casefold() and clipboard:
+        selection = ""
+    elif selection:
+        clipboard = ""
     source = "выделение" if selection else ("буфер" if clipboard else "окно")
     send_event(
         "context",
@@ -141,7 +142,7 @@ def context_for_request(text: str) -> str:
     details = []
     if selection:
         details.append(f"<выделение>\n{selection}\n</выделение>")
-    if clipboard:
+    if clipboard and clipboard != selection:
         details.append(f"<буфер>\n{clipboard}\n</буфер>")
     if not details:
         return summary
@@ -262,48 +263,46 @@ def check_custom_skills(text: str) -> dict | None:
     return None
 
 
-def _run_computer_use_async(cu_mode: str, cu_target: str) -> None:
-    def _worker():
-        try:
-            import computer_use
-            if cu_mode == "qa":
-                res_txt = computer_use.qa_widget(cu_target)
-            else:
-                res_txt = computer_use.run_task(cu_target, live=(cu_mode == "live"))
-            send_event("result", intent="reply", text=res_txt)
-        except Exception as e:
-            send_event("error", message=f"Computer Use: {e}")
-    threading.Thread(target=_worker, daemon=True).start()
+def _computer_use(mode: str, target: str) -> dict:
+    import computer_use
+
+    if mode == "qa":
+        result = computer_use.qa_widget(target, cancel_event=cancel_event)
+    else:
+        result = computer_use.run_task(target, live=(mode == "live"), cancel_event=cancel_event)
+    return {"intent": "reply", "text": result}
+
 
 def parse_fast_intent(text: str) -> dict | None:
     global pending_item, chat_history
+    if pending_item is not None:
+        return None
     t_early = re.sub(r"[^\w\s]", "", text.lower()).strip()
-    if t_early and not pending_item:
+    if t_early:
         m_qa = re.match(r"^(?:протестируй|проверь)\s+виджет\s+(.+)$", t_early)
         if m_qa:
             w_raw = m_qa.group(1).strip()
             w_map = {"чат": "chat", "чата": "chat", "часы": "clock", "таймер": "clock", "уведомления": "notifications", "лаунчер": "launcher", "модули": "modules"}
-            _run_computer_use_async("qa", w_map.get(w_raw, w_raw)); return {"intent": "reply", "text": "Открываю виджет и анализирую экран..."}
+            return _computer_use("qa", w_map.get(w_raw, w_raw))
         if t_early.startswith(("покажи на экране ", "где на экране ")):
-            _run_computer_use_async("guide", text); return {"intent": "reply", "text": "Смотрю на экран..."}
+            return _computer_use("guide", text)
         if t_early.startswith(("нажми на экране ", "кликни на ")):
-            _run_computer_use_async("live", text); return {"intent": "reply", "text": "Выполняю действие на экране..."}
+            return _computer_use("live", text)
         if any(k in t_early for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
-            pending_item = {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"}
-            send_event("confirmation_required", awaiting_confirmation=True)
-            return {"intent": "reply", "text": "Подтверди: выключить устройство?"}
+            return request_confirmation(
+                {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"},
+                "Подтверди: выключить устройство?",
+            )
         if any(k in t_early for k in ("перезагрузи", "перезагрузка", "ребут")):
-            pending_item = {"intent": "power", "action": "reboot", "desc": "Перезагрузка устройства"}
-            send_event("confirmation_required", awaiting_confirmation=True)
-            return {"intent": "reply", "text": "Подтверди: перезагрузить устройство?"}
+            return request_confirmation(
+                {"intent": "power", "action": "reboot", "desc": "Перезагрузка устройства"},
+                "Подтверди: перезагрузить устройство?",
+            )
         if any(k in t_early for k in ("спящий режим", "в сон", "усыпи ноут", "усыпи комп")):
-            pending_item = {"intent": "power", "action": "suspend", "desc": "Спящий режим"}
-            send_event("confirmation_required", awaiting_confirmation=True)
-            return {"intent": "reply", "text": "Подтверди: перевести в спящий режим?"}
-
-    plugin_res = architect_engine.run_installed_plugins(text)
-    if plugin_res is not None:
-        return plugin_res
+            return request_confirmation(
+                {"intent": "power", "action": "suspend", "desc": "Спящий режим"},
+                "Подтверди: перевести в спящий режим?",
+            )
 
     t = re.sub(r"[^\w\s]", "", text.lower()).strip()
     if not t:
@@ -326,7 +325,7 @@ def parse_fast_intent(text: str) -> dict | None:
         t,
     ):
         return {"intent": "loopback_mic", "enabled": None, "text": "Переключаю виртуальный микрофон."}
-    return None
+    return architect_engine.run_installed_plugins(text)
 
 def search_local_system(query: str) -> str:
     results = []
@@ -363,22 +362,27 @@ def query_llm_server(port: int, sys_prompt: str, messages_list: list, timeout_se
         "response_format": {"type": "json_object"},
     }).encode("utf-8")
 
-    for attempt in range(20):
+    deadline = time.monotonic() + timeout_sec
+    while not cancel_event.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Локальная модель не ответила вовремя")
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=body,
+            headers={"Content-Type": "application/json"},
+        )
         try:
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{port}/v1/chat/completions",
-                data=body,
-                headers={"Content-Type": "application/json"},
-            )
-            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            with urllib.request.urlopen(req, timeout=remaining) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 return data["choices"][0]["message"]["content"].strip()
-        except Exception:
-            if attempt < 19:
-                time.sleep(0.5)
-                continue
-            raise
-    return ""
+        except urllib.error.URLError as error:
+            starting = isinstance(error.reason, ConnectionRefusedError) or getattr(error, "code", None) == 503
+            if not starting:
+                raise
+            cancel_event.wait(min(0.25, remaining))
+    return "{}"
+
 
 pending_item = None  # Хранит ожидающий подтверждения skill / plugin / config / shell
 interview_turns: int = 0
@@ -394,6 +398,8 @@ def reset_interview() -> None:
 def request_confirmation(item: dict, text: str) -> dict:
     """Expose a pending destructive action to runtime clients without its payload."""
     global pending_item, chat_history
+    if cancel_event.is_set():
+        return {"intent": "cancelled"}
     pending_item = item
     chat_history = []
     send_event("confirmation_required", awaiting_confirmation=True, action=item.get("intent", "action"))
@@ -474,15 +480,20 @@ def delegate_to_architect(text: str, request_context: str | None = None,
         parsed["_continuation_depth"] = _continuation_depth
         return request_confirmation(parsed, parsed.get("confirm_text", f"Выполнить команду: {parsed['cmd']}? Скажи 'да'."))
 
-    return parsed
+    if intent in ("reply", "cancelled"):
+        return parsed
+    return {"intent": "reply", "text": "Архитектор вернул неизвестное действие."}
 
 
 def process_with_ai(text: str) -> dict:
     global pending_item, chat_history
+    if cancel_event.is_set():
+        return {"intent": "cancelled"}
     t_clean = re.sub(r"[^\w\s]", "", text.lower()).strip()
 
     # 1. Проверяем, не ждёт ли Реплика прямого подтверждения от тебя!
-    if pending_item is not None:
+    pending = pending_item
+    if pending is not None:
         yes_words = {"да", "ага", "подтверждаю", "сохраняй", "запомни", "верно", "ок", "yes", "выполняй"}
         no_words = {"нет", "отмена", "не надо", "отбой", "no"}
         words = t_clean.split()
@@ -490,8 +501,10 @@ def process_with_ai(text: str) -> dict:
             t_clean in no_words or any(word in {"не", "нет"} for word in words)
         )
 
-        if t_clean in yes_words and not any(word in {"не", "нет"} for word in words):
-            item = pending_item
+        if t_clean in yes_words:
+            item = pending
+            if item is None or cancel_event.is_set():
+                return {"intent": "cancelled"}
             pending_item = None
             chat_history = []
             reset_interview()
@@ -510,12 +523,18 @@ def process_with_ai(text: str) -> dict:
                 msgs = []
                 reload_arch = False
                 restart_voice = False
+                staged = item.get("_staged_list", [])
+                if len(staged) > 1:
+                    for _, path, _, source_hash in staged:
+                        if error := check_staged_source(path, source_hash):
+                            return {"intent": "reply", "text": f"{error.rstrip('.')}; применение отменено."}
                 applied_successfully = True
-                for _, full_p, staged_c, source_sha256 in item.get("_staged_list", []):
+                for _, full_p, staged_c, source_sha256 in staged:
                     message = architect_engine.apply_staged_config(full_p, staged_c, source_sha256)
                     msgs.append(message)
                     if "применение отменено" in message:
                         applied_successfully = False
+                        break
                     if full_p.endswith("architect_engine.py"):
                         reload_arch = True
                     if full_p.endswith("voice_worker.py"):
@@ -573,10 +592,15 @@ def process_with_ai(text: str) -> dict:
                     )
                 return {"intent": "reply", "text": output[:400]}
             if p_intent == "power":
-                act = item.get("action", "shutdown")
-                cmd = ["systemctl", "reboot"] if act == "reboot" else ["systemctl", "poweroff"]
-                subprocess.Popen(cmd)
-                return {"intent": "reply", "text": "Перезагружаю систему." if act == "reboot" else "Выключаю компьютер."}
+                operation = {
+                    "reboot": "Перезагружаю систему.",
+                    "shutdown": "Выключаю компьютер.",
+                    "suspend": "Перевожу устройство в спящий режим.",
+                }.get(item.get("action"))
+                if operation is None:
+                    return {"intent": "reply", "text": "Неизвестное действие питания."}
+                ok, error = capability_broker.execute({"intent": "power", "action": item["action"]})
+                return {"intent": "reply", "text": operation if ok else error}
             if p_intent == "propose_qml":
                 ok, msg = architect_engine.validate_and_save_qml(
                     item["name"],
@@ -589,17 +613,17 @@ def process_with_ai(text: str) -> dict:
                 return {"intent": "reply", "text": msg}
 
         elif rejected:
-            if pending_item.get("intent") == "propose_config":
-                first_ch = (pending_item.get("_changes") or [{}])[0]
-                rej_file = pending_item.get("file") or first_ch.get("file", "неизвестно")
-                raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
+            if pending.get("intent") == "propose_config":
+                first_ch = (pending.get("_changes") or [{}])[0]
+                rej_file = pending.get("file") or first_ch.get("file", "неизвестно")
+                raw_old = pending.get("old_text") or first_ch.get("old_text", "")
                 bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
-                    f"Пользователь отклонил конкретный вариант в {rej_file} (цель: '{pending_item.get('desc')}', фрагмент: '{bad_old}'). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
+                    f"Пользователь отклонил конкретный вариант в {rej_file} (цель: '{pending.get('desc')}', фрагмент: '{bad_old}'). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
                 )
             else:
                 architect_engine.save_lesson(
-                    f"Пользователь отменил действие '{pending_item.get('intent', 'неизвестно')}'."
+                    f"Пользователь отменил действие '{pending.get('intent', 'неизвестно')}'."
                 )
             pending_item = None
             chat_history = []
@@ -607,15 +631,15 @@ def process_with_ai(text: str) -> dict:
             send_event("confirmation_required", awaiting_confirmation=False)
             return {"intent": "reply", "text": "Действие отменено, ошибка учтена в опыте."}
         else:
-            first_ch = (pending_item.get("_changes") or [{}])[0]
-            rejected_file = pending_item.get("file") or first_ch.get("file", "")
-            if pending_item.get("intent") == "propose_config" and any(w in t_clean for w in ["не то", "не ту", "ошибся", "другую", "неправильно", "не тот"]):
-                raw_old = pending_item.get("old_text") or first_ch.get("old_text", "")
+            first_ch = (pending.get("_changes") or [{}])[0]
+            rejected_file = pending.get("file") or first_ch.get("file", "")
+            if pending.get("intent") == "propose_config" and any(w in t_clean for w in ["не то", "не ту", "ошибся", "другую", "неправильно", "не тот"]):
+                raw_old = pending.get("old_text") or first_ch.get("old_text", "")
                 bad_old = (raw_old.strip().splitlines() or [""])[0][:60]
                 architect_engine.save_lesson(
-                    f"При задаче '{pending_item.get('desc')}' пользователь отклонил вариант в '{rejected_file}' ('{bad_old}'). Перепроверяй альтернативные файлы по карте проекта."
+                    f"При задаче '{pending.get('desc')}' пользователь отклонил вариант в '{rejected_file}' ('{bad_old}'). Перепроверяй альтернативные файлы по карте проекта."
                 )
-            details = json.dumps({k: v for k, v in pending_item.items() if not k.startswith("_")}, ensure_ascii=False)[:500]
+            details = json.dumps({k: v for k, v in pending.items() if not k.startswith("_")}, ensure_ascii=False)[:500]
             pending_item = None
             chat_history = []
             reset_interview()
@@ -640,27 +664,37 @@ def process_with_ai(text: str) -> dict:
 
     try:
         request_context = context_for_request(text)
-        msgs = chat_history[-2:] + [{"role": "user", "content": text}]
+        user_message = text + ("\n\n" + request_context if request_context else "")
+        msgs = chat_history[-6:] + [{"role": "user", "content": user_message}]
         raw = query_llm_server(
             FAST_LLM_PORT,
-            FAST_SYSTEM_PROMPT + ("\n" + request_context if request_context else ""),
+            FAST_SYSTEM_PROMPT,
             msgs,
             timeout_sec=10,
         )
+        if cancel_event.is_set():
+            return {"intent": "cancelled"}
         parsed = json.loads(raw)
+        intent = parsed.get("intent") if isinstance(parsed, dict) else None
+        if intent not in (
+            "search", "open_file", "escalate", "reply", "app", "volume", "media", "niri", "ui",
+            "tts", "loopback_mic", "observer_status", "observer_quiet", "record",
+        ):
+            return delegate_to_architect(text, request_context)
 
-        if parsed.get("intent") == "search" and parsed.get("query"):
+        if intent == "search" and parsed.get("query"):
             info = search_local_system(parsed["query"])
             return {"intent": "reply", "text": info}
 
         if parsed.get("intent") == "open_file" and parsed.get("query"):
             q = parsed["query"].strip().lower()
-            app_bin = parsed.get("app", "codium")
+            if not q:
+                return {"intent": "reply", "text": "Укажи имя файла."}
+            app_bin = "codium"
             found_path = ""
             for base_dir in [os.path.expanduser("~/meppo"), STATE_DIR]:
-                for root_dir, _, files in os.walk(base_dir):
-                    if ".git" in root_dir:
-                        continue
+                for root_dir, dirs, files in os.walk(base_dir):
+                    dirs[:] = [name for name in dirs if not name.startswith(".") and name not in {"__pycache__", "graphify-out"}]
                     for fname in files:
                         if q in fname.lower():
                             found_path = os.path.join(root_dir, fname)
@@ -677,14 +711,18 @@ def process_with_ai(text: str) -> dict:
         if parsed.get("intent") == "escalate" or "не умею" in parsed.get("text", "").lower():
             return delegate_to_architect(text, request_context)
 
-        chat_history = [{"role": "user", "content": text}, {"role": "assistant", "content": raw}]
         return parsed
     except Exception:
+        if cancel_event.is_set():
+            return {"intent": "cancelled"}
         return delegate_to_architect(text, locals().get("request_context", ""))
 
 
 def _remember_fast_reply(user_text: str, result: dict) -> None:
     if result.get("text"):
+        if chat_history and chat_history[-1].get("role") == "assistant" and len(chat_history) > 1 and chat_history[-2].get("content") == user_text:
+            chat_history.pop()
+            chat_history.pop()
         chat_history.extend([
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": str(result["text"])},
@@ -693,31 +731,23 @@ def _remember_fast_reply(user_text: str, result: dict) -> None:
 
 
 def handle_user_text(text: str) -> None:
-    clean = " ".join(str(text or "").strip().split())
-    if not clean:
-        send_event("state", state="idle")
-        return
+    clean = text.strip()
     try:
-        send_event("debug", stage="whisper", text=clean)
-        if cancel_event.is_set():
+        if not clean or cancel_event.is_set():
             return
-        fast = parse_fast_intent(clean)
-        if fast is not None:
-            _remember_fast_reply(clean, fast)
-            send_event("result", **fast)
-        else:
-            ai_result = process_with_ai(clean)
-            if not cancel_event.is_set() and ai_result.get("intent") != "cancelled":
-                send_event("result", **ai_result)
-    except Exception as e:
-        send_event("error", message=str(e))
-    finally:
-        send_event("state", state="idle")
-
+        send_event("debug", stage="whisper", text=clean)
+        result = parse_fast_intent(clean) or process_with_ai(clean)
+        if not cancel_event.is_set() and result.get("intent") != "cancelled":
+            _remember_fast_reply(clean, result)
+            send_event("result", **result)
+    except Exception as error:
+        if not cancel_event.is_set():
+            send_event("error", message=str(error))
 
 def listen_and_transcribe():
     global is_recording, record_process
-    send_event("state", state="listening")
+    if not is_recording or cancel_event.is_set():
+        return
 
     proc = subprocess.Popen(
         ["pw-cat", "--record", "--raw", "--rate", str(SAMPLE_RATE), "--channels", "1", "--format", "s16", "-"],
@@ -731,6 +761,8 @@ def listen_and_transcribe():
     speech_started = False
     silence_chunks = 0
     max_chunks = 20 * 12
+    dyn_threshold = float(SILENCE_THRESHOLD)
+    noise_samples = []
 
     try:
         while is_recording and len(frames) < max_chunks:
@@ -738,21 +770,16 @@ def listen_and_transcribe():
             if not data:
                 break
 
-            frames.append(data)
+            frames.append(data[:len(data) - len(data) % 2])
             rms = calc_rms(data)
 
             level = min(1.0, rms / 3500.0)
             send_event("level", value=round(level, 3))
 
-            noise_samples = []
-
-            dyn_threshold = float(SILENCE_THRESHOLD)
-
-            if len(frames) <= 6:
+            if not speech_started and len(noise_samples) < 6 and rms <= SILENCE_THRESHOLD:
                 noise_samples.append(rms)
-                if len(frames) == 6:
-                    floor = sum(noise_samples) / len(noise_samples)
-                    dyn_threshold = max(float(SILENCE_THRESHOLD), min(3500.0, floor * 1.65))
+                floor = sum(noise_samples) / len(noise_samples)
+                dyn_threshold = max(SILENCE_THRESHOLD, floor * 1.65)
             if rms > dyn_threshold:
                 speech_started = True
                 silence_chunks = 0
@@ -761,8 +788,6 @@ def listen_and_transcribe():
                 if silence_chunks >= MAX_SILENCE_CHUNKS:
                     break
             elif len(frames) >= 160:
-                break
-            if len(frames) >= 320:
                 break
     finally:
         is_recording = False
@@ -778,7 +803,6 @@ def listen_and_transcribe():
                 record_process = None
 
     if cancel_event.is_set() or not frames or not speech_started:
-        send_event("state", state="idle")
         return
 
     send_event("state", state="processing")
@@ -790,55 +814,41 @@ def listen_and_transcribe():
     gain = min(8.0, 22000.0 / max(1, peak))
     boosted = [max(-32768, min(32767, int(s * gain))) for s in shorts]
 
-    with wave.open(WAV_PATH, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SAMPLE_RATE)
-        wf.writeframes(struct.pack(f"<{count}h", *boosted))
+    with tempfile.TemporaryDirectory(prefix="replica-voice-") as workdir:
+        wav_path = os.path.join(workdir, "capture.wav")
+        with wave.open(wav_path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(SAMPLE_RATE)
+            wf.writeframes(struct.pack(f"<{count}h", *boosted))
 
-    try:
-        res = subprocess.run(
-            [
-                "whisper-cli",
-                "-m", WHISPER_MODEL,
-                "-f", WAV_PATH,
-                "-l", "ru",
-                "--prompt", get_whisper_prompt(),
-                "-nt",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        recognized_text = " ".join(res.stdout.strip().split())
-        send_event("debug", stage="whisper", text=recognized_text)
-
-
-        if cancel_event.is_set():
-            return
-        fast = parse_fast_intent(recognized_text)
-        if fast is not None:
-            _remember_fast_reply(recognized_text, fast)
-            send_event("result", **fast)
-        else:
-            ai_result = process_with_ai(recognized_text)
-            if not cancel_event.is_set() and ai_result.get("intent") != "cancelled":
-                send_event("result", **ai_result)
-
-    except Exception as e:
-        send_event("error", message=str(e))
-    finally:
-        if os.path.exists(WAV_PATH):
-            os.remove(WAV_PATH)
-        send_event("state", state="idle")
+        with subprocess.Popen(
+            ["whisper-cli", "-m", WHISPER_MODEL, "-f", wav_path, "-l", "ru",
+             "--prompt", get_whisper_prompt(), "-nt"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        ) as transcriber:
+            deadline = time.monotonic() + 15
+            while not cancel_event.is_set():
+                try:
+                    transcript, _ = transcriber.communicate(timeout=0.15)
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        transcriber.kill()
+                        raise TimeoutError("Whisper не завершил распознавание вовремя")
+            else:
+                transcriber.kill()
+                return
+            if transcriber.returncode:
+                raise RuntimeError("Whisper завершился с ошибкой")
+        handle_user_text(" ".join(transcript.split()))
 
 
 def runtime_socket_path() -> str:
     configured = os.environ.get("REPLICA_RUNTIME_SOCKET")
     if configured:
         return os.path.expanduser(configured)
-    state_home = os.environ.get("XDG_STATE_HOME", "~/.local/state")
-    return os.path.join(os.path.expanduser(state_home), "replica", "runtime.sock")
+    return os.path.join(STATE_DIR, "runtime.sock")
 
 
 def run_runtime_bridge() -> None:

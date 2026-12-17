@@ -17,16 +17,19 @@ from tts_engine import TTSEngine
 import voice_worker
 
 
-VALID_STATES = {"idle", "listening", "processing", "thinking_hard", "speaking", "error"}
+VALID_STATES = {"idle", "listening", "processing", "thinking_hard", "speaking", "awaiting_confirmation", "cancelling", "error"}
 MAX_COMMAND_BYTES = 65_536
-CLIENT_SEND_TIMEOUT = 1.0
+MAX_CLIENTS = 16
 
 
 def default_socket_path() -> Path:
     configured = os.environ.get("REPLICA_RUNTIME_SOCKET")
     if configured:
         return Path(configured).expanduser()
-    state_home = Path(os.environ.get("XDG_STATE_HOME", "~/.local/state")).expanduser()
+    state_directory = os.environ.get("REPLICA_STATE_DIR")
+    if state_directory:
+        return Path(state_directory).expanduser() / "runtime.sock"
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or "~/.local/state").expanduser()
     return state_home / "replica" / "runtime.sock"
 
 
@@ -37,6 +40,7 @@ class ReplicaRuntime:
         self.clients_lock = threading.Lock()
         self.send_lock = threading.Lock()
         self.command_lock = threading.Lock()
+        self.request_thread: threading.Thread | None = None
         self.cancel_event = threading.Event()
         voice_worker.set_cancel_event(self.cancel_event)
         self.state = "idle"
@@ -87,12 +91,15 @@ class ReplicaRuntime:
 
     def send(self, client: socket.socket, payload: dict) -> bool:
         try:
+            encoded = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
             with self.send_lock:
-                client.settimeout(CLIENT_SEND_TIMEOUT)
-                try:
-                    client.sendall((json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8"))
-                finally:
-                    client.settimeout(None)
+                # Disconnect a stalled reader before it can hold up audio or cancellation.
+                view = memoryview(encoded)
+                while view:
+                    sent = client.send(view, socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
+                    if sent <= 0:
+                        return False
+                    view = view[sent:]
             return True
         except OSError:
             return False
@@ -106,15 +113,21 @@ class ReplicaRuntime:
             with self.clients_lock:
                 for client in failed:
                     self.clients.discard(client)
+                    try:
+                        client.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                     client.close()
 
     def voice_event(self, event: str, **data) -> None:
+        if self.cancel_event.is_set():
+            return
         if event == "context":
             self.context_label = str(data.get("label") or "")
         elif event == "confirmation_required":
             self.awaiting_confirmation = bool(data.get("awaiting_confirmation"))
-        if event == "state" and data.get("state") == "idle" and self.tts.is_active():
-            return
+        if event == "state" and data.get("state") == "idle":
+            data["state"] = self.resting_state()
         if event == "result":
             if data.get("intent") == "tts":
                 self.set_tts_enabled(bool(data.get("enabled")), data.get("text"))
@@ -146,27 +159,34 @@ class ReplicaRuntime:
                     self.tts.speak(text)
                 return
             else:
+                if self.cancel_event.is_set():
+                    return
                 executed, error = self.capability_broker.execute(data)
                 if not executed:
                     self.publish("error", error=f"Не удалось выполнить действие: {error}")
-                if self.tts_enabled and isinstance(data.get("text"), str):
-                    self.tts.speak(data["text"])
-                self.tts.play_signal("accepted")
+                    self.tts.play_signal("error")
+                    return
+                text = data.get("text")
+                if not (self.tts_enabled and isinstance(text, str) and self.tts.speak(text)):
+                    self.tts.play_signal("accepted")
         if event == "error":
             self.tts.play_signal("error")
             self.publish("state", state="error")
         self.publish(event, **data)
 
+    def resting_state(self) -> str:
+        if self.tts.is_active():
+            return "speaking"
+        return "awaiting_confirmation" if self.awaiting_confirmation else "idle"
+
     def _on_speaking_change(self, speaking: bool) -> None:
-        if speaking:
-            self.publish("state", state="speaking")
-        elif self.state == "speaking":
-            self.publish("state", state="idle")
+        if self.state in {"idle", "awaiting_confirmation", "speaking"}:
+            self.publish("state", state=self.resting_state())
 
     def _on_observer_event(self, event: dict) -> None:
         text = event.get("text")
         self.publish("proactive", **event)
-        if self.tts_enabled and isinstance(text, str):
+        if self.tts_enabled and self.state == "idle" and isinstance(text, str):
             self.tts.speak(text)
 
     def set_tts_enabled(self, enabled: bool, text: object = None) -> None:
@@ -181,44 +201,55 @@ class ReplicaRuntime:
         self.publish("error", request_id, error=message, debug=debug or None)
 
     def start_recording(self, request_id: str | None) -> None:
+        self.start_request(request_id)
+
+    def start_request(self, request_id: str | None, text: str | None = None) -> None:
         with self.command_lock:
-            old_thread = voice_worker.record_thread
-            if self.cancel_event.is_set() and old_thread and old_thread.is_alive():
-                old_thread.join(timeout=2.0)
-            if self.state != "idle" or voice_worker.record_thread and voice_worker.record_thread.is_alive():
+            if self.request_thread and self.request_thread.is_alive():
                 self.report_error(request_id, "Runtime is busy", current_state=self.state)
                 return
+            self.tts.stop_speaking()
             self.cancel_event.clear()
             self.active_request_id = request_id
-            self.tts.play_signal("listening")
-            voice_worker.is_recording = True
-            voice_worker.record_thread = threading.Thread(
+            self.context_label = ""
+            voice_worker.is_recording = text is None
+            if text is None:
+                self.tts.play_signal("listening")
+            self.publish("state", request_id, state="listening" if text is None else "processing")
+            self.request_thread = threading.Thread(
                 target=self._run_recording,
-                args=(request_id,),
-                name="replica-voice",
+                args=(request_id, text),
+                name="replica-request",
                 daemon=True,
             )
-            voice_worker.record_thread.start()
+            self.request_thread.start()
 
-    def _run_recording(self, my_request_id: str | None) -> None:
+    def _run_recording(self, my_request_id: str | None, text: str | None = None) -> None:
         try:
-            voice_worker.listen_and_transcribe()
+            if text is None:
+                voice_worker.listen_and_transcribe()
+            else:
+                voice_worker.handle_user_text(text)
         except Exception as error:
-            self.publish("error", error=str(error))
-            self.publish("state", state="idle")
+            self.voice_event("error", message=str(error))
         finally:
-            if self.active_request_id == my_request_id:
-                self.active_request_id = None
+            with self.command_lock:
+                if self.active_request_id == my_request_id:
+                    if self.cancel_event.is_set():
+                        voice_worker.pending_item = None
+                        voice_worker.reset_interview()
+                        self.awaiting_confirmation = False
+                    self.active_request_id = None
+                    self.publish("state", my_request_id, state=self.resting_state())
+                self.request_thread = None
 
     def handle_command(self, command: dict) -> None:
         request_id = command.get("id")
         cmd = command.get("cmd")
-        if cmd == "cancel":
-            self.tts.stop_speaking()
         if not isinstance(request_id, str) or not request_id:
             self.report_error(None, "Command requires a non-empty string id")
             return
-        if cmd not in {
+        if not isinstance(cmd, str) or cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
             "status", "quiet_on", "quiet_off", "ping", "text_input",
         }:
@@ -226,23 +257,19 @@ class ReplicaRuntime:
             return
 
         if cmd == "start":
-            if self.state == "speaking":
-                self.tts.stop_speaking()
-                self.state = "idle"
             self.start_recording(request_id)
         elif cmd == "stop":
             voice_worker.stop_current_recording()
             self.publish("debug", request_id, command=cmd, accepted=True)
         elif cmd == "cancel":
-            cancelled_request_id = self.active_request_id
-            voice_worker.cancel_current_request()
-            self.awaiting_confirmation = False
-            self.context_label = ""
-            if self.active_request_id == cancelled_request_id:
-                self.active_request_id = None
-            self.publish("confirmation_required", request_id, awaiting_confirmation=False)
-            self.publish("result", request_id, intent="reply", text="Раздумья прерваны")
-            self.publish("state", request_id, state="idle")
+            with self.command_lock:
+                voice_worker.cancel_current_request()
+                self.tts.stop_speaking()
+                self.awaiting_confirmation = False
+                self.context_label = ""
+                busy = self.request_thread is not None
+                self.publish("state", request_id, state="cancelling" if busy else "idle")
+                self.publish("result", request_id, intent="reply", text="Запрос отменён")
         elif cmd == "llm_on":
             voice_worker.llm_enabled = True
             voice_worker.start_fast_llm()
@@ -257,43 +284,32 @@ class ReplicaRuntime:
         elif cmd == "status":
             text = self.observer.status_report()
             self.publish("result", request_id, intent="reply", text=text, observer="status")
-            if self.tts_enabled:
+            if self.tts_enabled and self.state in {"idle", "speaking"}:
                 self.tts.speak(text)
         elif cmd in {"quiet_on", "quiet_off"}:
             enabled = cmd == "quiet_on"
             self.observer.set_quiet_mode(enabled)
             text = "Тихий режим включён." if enabled else "Тихий режим выключен."
             self.publish("result", request_id, intent="reply", text=text, observer="quiet_mode")
-            if self.tts_enabled:
+            if self.tts_enabled and self.state in {"idle", "speaking"}:
                 self.tts.speak(text)
         elif cmd == "text_input":
-            text = str(command.get("text") or "").strip()
-            if not text:
+            text = command.get("text")
+            if not isinstance(text, str) or not text.strip():
                 self.report_error(request_id, "text_input requires non-empty text")
                 return
-            with self.command_lock:
-                if self.state != "idle":
-                    self.report_error(request_id, "Runtime is busy", current_state=self.state)
-                    return
-                self.cancel_event.clear()
-                self.active_request_id = request_id
-                self.publish("state", request_id, state="processing")
-                def _run_text(rid: str, msg: str) -> None:
-                    try:
-                        voice_worker.handle_user_text(msg)
-                    finally:
-                        if self.active_request_id == rid:
-                            self.active_request_id = None
-                threading.Thread(target=_run_text, args=(request_id, text), name="replica-text", daemon=True).start()
+            self.start_request(request_id, text.strip())
         else:
             self.publish("result", request_id, pong=True)
 
     def handle_client(self, client: socket.socket) -> None:
         with self.clients_lock:
+            if len(self.clients) >= MAX_CLIENTS or not self.send(client, self.payload("state")):
+                client.close()
+                return
             self.clients.add(client)
-        self.send(client, self.payload("state", request_id=None))
         try:
-            with client.makefile("r", encoding="utf-8", errors="replace", newline="\n") as stream:
+            with client.makefile("rb") as stream:
                 while True:
                     line = stream.readline(MAX_COMMAND_BYTES + 1)
                     if not line:
@@ -303,7 +319,7 @@ class ReplicaRuntime:
                         break
                     try:
                         command = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, UnicodeDecodeError):
                         self.report_error(None, "Invalid JSON command")
                         continue
                     if not isinstance(command, dict):
@@ -320,7 +336,7 @@ class ReplicaRuntime:
     def prepare_socket(self) -> None:
         self.socket_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.socket_path.exists() or self.socket_path.is_symlink():
-            if not stat.S_ISSOCK(self.socket_path.stat().st_mode):
+            if not stat.S_ISSOCK(self.socket_path.lstat().st_mode):
                 raise RuntimeError(f"Refusing to replace non-socket path: {self.socket_path}")
             self.socket_path.unlink()
 
@@ -347,8 +363,10 @@ class ReplicaRuntime:
             threading.Thread(target=self.handle_client, args=(client,), daemon=True).start()
 
     def stop(self) -> None:
+        if not self.running:
+            return
         self.running = False
-        voice_worker.is_recording = False
+        voice_worker.cancel_current_request()
         self.observer.stop()
         self.context_broker.stop()
         if self.listener:

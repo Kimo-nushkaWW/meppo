@@ -2,11 +2,12 @@
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import QtCore
 
 ShellRoot {
     id: root
 
-    property string activeScreenName: "DP-1"
+    property string activeScreenName: ""
     property string mode: "idle"
     property real globalX: 2400
     property real globalY: 40
@@ -19,11 +20,12 @@ ShellRoot {
             cx >= s.x && cx < (s.x + s.width) &&
             cy >= s.y && cy < (s.y + s.height)
         );
+        if (!Quickshell.screens.some(s => s.name === root.activeScreenName))
+            root.activeScreenName = (inside ?? Quickshell.screens[0]).name;
         if (!inside) {
             const s0 = Quickshell.screens[0];
             root.globalX = s0.x + Math.max(40, s0.width - 150);
             root.globalY = s0.y + 40;
-            root.activeScreenName = s0.name;
         }
     }
 
@@ -134,7 +136,7 @@ ShellRoot {
 
     FileView {
         id: matugenColorsFile
-        path: "/home/kimo" + "/.local/state/replica/colors.json"
+        path: root.replicaStateDir + "/colors.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -148,7 +150,7 @@ ShellRoot {
 
     FileView {
         id: customOverridesFile
-        path: "/home/kimo" + "/.local/state/replica/custom_overrides.json"
+        path: root.replicaStateDir + "/custom_overrides.json"
         blockLoading: true
         watchChanges: true
         onFileChanged: reload()
@@ -162,10 +164,13 @@ ShellRoot {
 
     property var screenOverlays: []
     readonly property string screenOverlayHelper: Quickshell.shellPath("screen_overlay_helper.py")
-    readonly property string replicaStateDir: Quickshell.env("REPLICA_STATE_DIR") || "/home/kimo/.local/state/replica"
+    readonly property string userHome: decodeURIComponent(String(StandardPaths.writableLocation(StandardPaths.HomeLocation)).replace(/^file:\/\//, ""))
+    readonly property string replicaStateDir: Quickshell.env("REPLICA_STATE_DIR")
+        || ((Quickshell.env("XDG_STATE_HOME") || root.userHome + "/.local/state") + "/replica")
 
     FileView {
         id: screenOverlaysFile
+        atomicWrites: false
         path: root.replicaStateDir + "/screen_overlays.json"
         blockLoading: true
         watchChanges: true
@@ -221,7 +226,7 @@ ShellRoot {
 
     FileView {
         id: windowGeometryFile
-        path: "/home/kimo" + "/.local/state/replica/window_geometry.json"
+        path: root.replicaStateDir + "/window_geometry.json"
         blockLoading: true
         onLoaded: {
             try {
@@ -278,7 +283,7 @@ ShellRoot {
 
     FileView {
         id: stateFile
-        path: "/home/kimo" + "/.local/state/replica/modules.json"
+        path: root.replicaStateDir + "/modules.json"
         blockLoading: true
 
         onLoaded: {
@@ -298,7 +303,7 @@ ShellRoot {
 
     FileView {
         id: customModulesFile
-        path: "/home/kimo" + "/.local/state/replica/custom_modules.json"
+        path: root.replicaStateDir + "/custom_modules.json"
         blockLoading: true
         watchChanges: true
 
@@ -307,7 +312,11 @@ ShellRoot {
             try {
                 const content = customModulesFile.text();
                 if (content) {
-                    const customList = JSON.parse(content);
+                    const parsed = JSON.parse(content);
+                    const customList = Array.isArray(parsed) ? parsed.filter(m =>
+                        m && typeof m.id === "string" && m.id.startsWith("custom_")
+                        && typeof m.file === "string" && /^modules\/Custom[A-Za-z0-9]+\.qml$/.test(m.file)
+                        && Number.isFinite(m.w) && Number.isFinite(m.h)) : null;
                     if (Array.isArray(customList)) {
                         const baseModules = root.modulesRegistry.filter(m => !m.id.startsWith("custom_"));
                         root.modulesRegistry = root.applySavedStates(baseModules.concat(customList));
@@ -371,7 +380,12 @@ ShellRoot {
     }
 
     property AssistantController assistantController: AssistantController {
-        onOpenPanelRequested: (panelId) => root.setModeOnFocusedOutput(panelId)
+        stateDirectory: root.replicaStateDir
+        onOpenPanelRequested: (panelId) => {
+            if (panelId === "screen_translate") root.runScreenOverlay("translate");
+            else if (panelId === "clear_overlays") root.clearScreenOverlays();
+            else root.setModeOnFocusedOutput(panelId);
+        }
     }
     property NotificationManager notifManager: NotificationManager {}
     property RecordingController recordingController: RecordingController {}
@@ -393,34 +407,36 @@ ShellRoot {
     function setModeOnFocusedOutput(targetMode) {
         if (targetMode !== "modules" && !isModuleEnabled(targetMode)) return;
         getFocusedOutput.pendingMode = targetMode;
-        getFocusedOutput.running = true;
+        if (!getFocusedOutput.running) getFocusedOutput.running = true;
     }
 
     Process {
         id: getFocusedOutput
         command: ["niri", "msg", "-j", "focused-output"]
-        property string pendingMode: "launcher"
+        property string pendingMode: ""
 
-        stdout: SplitParser {
-            splitMarker: ""
-            onRead: (data) => {
-                try {
-                    const out = JSON.parse(data);
-                    if (out && out.name) {
-                        root.activeScreenName = out.name;
-                    }
-                } catch (e) {}
-                root.mode = getFocusedOutput.pendingMode;
+        stdout: StdioCollector { id: focusedOutputData }
+        onExited: exitCode => {
+            let outputName = "";
+            if (exitCode === 0) {
+                try { outputName = JSON.parse(focusedOutputData.text)?.name ?? ""; } catch (e) {}
             }
+            root.activeScreenName = Quickshell.screens.some(s => s.name === outputName)
+                ? outputName : (root.replicaScreen?.name ?? "");
+            if (getFocusedOutput.pendingMode)
+                root.mode = getFocusedOutput.pendingMode;
+            getFocusedOutput.pendingMode = "";
         }
     }
 
     IpcHandler {
         target: "replica"
+        function open(targetMode: string): void { root.setModeOnFocusedOutput(targetMode); }
         function toggleChat(): void { toggle("chat"); }
 
         function toggle(targetMode: string): void {
-            if (root.mode === targetMode) {
+            if (root.mode === targetMode || getFocusedOutput.pendingMode === targetMode) {
+                getFocusedOutput.pendingMode = "";
                 root.mode = "idle";
             } else {
                 setModeOnFocusedOutput(targetMode);
@@ -443,7 +459,7 @@ ShellRoot {
         }
 
         function cancel(): void {
-            root.assistantController.sendCommand("cancel");
+            root.assistantController.sendCommand("cancel", "");
         }
     }
 
@@ -453,6 +469,7 @@ ShellRoot {
         ScreenOverlay {
             required property var modelData
             targetScreen: modelData
+            assistantController: root.assistantController
 
             mode: root.mode
             theme: root.theme

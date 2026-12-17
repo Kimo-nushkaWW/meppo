@@ -11,12 +11,15 @@ import tempfile
 import threading
 import time
 import urllib.error
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 import architect_engine
 import architect_staging
 import architect_tools
+import computer_use
+import screen_overlay_helper
 from capability_broker import CapabilityBroker, run_installed_plugins
 import runtime_server
 import voice_worker
@@ -148,6 +151,7 @@ def test_config_continuation_starts_next_stage_and_stops_at_depth_limit() -> Non
 
 def test_recording_completion_keeps_a_new_request_id() -> None:
     runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+    runtime.command_lock = threading.Lock()
     old_listen = voice_worker.listen_and_transcribe
     try:
         voice_worker.listen_and_transcribe = lambda: None
@@ -158,20 +162,29 @@ def test_recording_completion_keeps_a_new_request_id() -> None:
         voice_worker.listen_and_transcribe = old_listen
 
 
-def test_cancel_does_not_clear_a_restarted_request_id() -> None:
+def test_cancel_drains_request_before_accepting_text() -> None:
     runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
-    old_cancel = voice_worker.cancel_current_request
-    runtime.active_request_id = "cancelled-request"
+    runtime.command_lock = threading.Lock()
+    runtime.active_request_id = "original"
+    runtime.request_thread = threading.current_thread()
     runtime.awaiting_confirmation = True
     runtime.context_label = "context"
-    runtime.tts = type("Tts", (), {"stop_speaking": lambda self: None})()
-    runtime.publish = lambda *args, **kwargs: None
-    try:
-        voice_worker.cancel_current_request = lambda: setattr(runtime, "active_request_id", "new-request")
+    runtime.state = "cancelling"
+    runtime.cancel_event = threading.Event()
+    runtime.tts = type("Tts", (), {"stop_speaking": lambda self: None, "is_active": lambda self: False})()
+    events = []
+    runtime.publish = lambda event, rid=None, **data: events.append((event, rid, data))
+    with patch.object(voice_worker, "cancel_current_request", runtime.cancel_event.set):
         runtime.handle_command({"id": "cancel-command", "cmd": "cancel"})
-        assert runtime.active_request_id == "new-request"
-    finally:
-        voice_worker.cancel_current_request = old_cancel
+        runtime.handle_command({"id": "text", "cmd": "text_input", "text": "hello"})
+    assert runtime.active_request_id == "original"
+    assert events[0][2]["state"] == "cancelling"
+    assert events[-1][2]["error"] == "Runtime is busy"
+    assert not runtime.awaiting_confirmation
+    with patch.object(voice_worker, "listen_and_transcribe"):
+        runtime._run_recording("original")
+    assert runtime.active_request_id is None and runtime.request_thread is None
+    assert events[-1][2]["state"] == "idle"
 
 
 def test_cancel_stops_blocked_recording_and_runtime_limits_clients() -> None:
@@ -234,16 +247,16 @@ def test_cancel_stops_blocked_recording_and_runtime_limits_clients() -> None:
             self.closed = False
 
         def makefile(self, *args, **kwargs):
-            return io.StringIO(self.source)
+            return io.BytesIO(self.source.encode())
 
         def close(self):
             self.closed = True
 
-        def settimeout(self, timeout):
-            self.timeout = timeout
+        def shutdown(self, _how):
+            pass
 
-        def sendall(self, _data):
-            raise TimeoutError("stalled")
+        def send(self, _data, _flags):
+            raise BlockingIOError("stalled")
 
     runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
     runtime.clients = set()
@@ -504,608 +517,106 @@ def test_web_search_uses_searxng_and_falls_back() -> None:
             os.environ["REPLICA_SEARCH_URL"] = old_search_url
 
 
-def test_groq_success_keeps_fast_server_running(temp_dir: Path) -> None:
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    old_key = os.environ.get("REPLICA_GROQ_API_KEY")
-    old_model = os.environ.get("REPLICA_GROQ_MODEL")
-    old_urlopen = architect_engine.urllib.request.urlopen
-    old_popen = architect_engine.subprocess.Popen
+def test_cloud_rotates_rate_limited_models() -> None:
+    providers = [{
+        "name": "smoke", "url": "https://example.invalid/completions",
+        "keys": ["test-key"], "models": ["limited", "available"],
+        "history_limit": 1000, "max_tokens": 100,
+    }]
     requests = []
-    try:
-        os.environ["REPLICA_GROQ_API_KEY"] = "test-key"
-        os.environ["REPLICA_GROQ_MODEL"] = "test-model"
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("local server started"))
 
-        def urlopen(request, *_args, **_kwargs):
-            requests.append(json.loads(request.data.decode()))
-            return Response({"intent": "reply", "text": "cloud"})
+    def open_request(request, timeout):
+        payload = json.loads(request.data)
+        requests.append(payload["model"])
+        if payload["model"] == "limited":
+            raise urllib.error.HTTPError(request.full_url, 429, "rate limited", {}, io.BytesIO(b"rate limited"))
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode())
 
-        architect_engine.urllib.request.urlopen = urlopen
-        callbacks = []
-        result, _ = architect_engine.run_architect_session(
-            "Проверь задачу", [], lambda: callbacks.append("stop"), lambda: callbacks.append("start"),
-            cancel_event=threading.Event(),
-        )
-        assert result == {"intent": "reply", "text": "cloud"}
-        assert requests[0]["model"] == "test-model"
-        assert requests[0]["response_format"] == {"type": "json_object"}
-        assert callbacks == []
-    finally:
-        architect_engine.urllib.request.urlopen = old_urlopen
-        architect_engine.subprocess.Popen = old_popen
-        if old_key is None:
-            os.environ.pop("REPLICA_GROQ_API_KEY", None)
-        else:
-            os.environ["REPLICA_GROQ_API_KEY"] = old_key
-        if old_model is None:
-            os.environ.pop("REPLICA_GROQ_MODEL", None)
-        else:
-            os.environ["REPLICA_GROQ_MODEL"] = old_model
+    with patch.object(architect_engine, "_open_cloud_request", open_request), patch.object(
+        architect_engine, "_SLOT_COOLDOWNS", {},
+    ):
+        raw, provider, error = architect_engine._request_cloud_pool([], 0, providers, 0, threading.Event())
+    assert raw == "ok" and provider == providers[0] and not error
+    assert requests == ["limited", "available"]
 
 
-def test_groq_429_switches_models_and_falls_back_to_local(temp_dir: Path) -> None:
-    class Process:
-        def terminate(self):
-            pass
-
-        def wait(self, timeout=None):
-            return 0
-
-        def kill(self):
-            pass
-
-    class Response:
-        def read(self):
-            return json.dumps({"choices": [{"message": {"content": json.dumps({"intent": "reply", "text": "local"})}}]}).encode()
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    models_dir = temp_dir / "models"
-    models_dir.mkdir()
-    (models_dir / "coder-7b.gguf").write_text("model", encoding="utf-8")
-    old_key = os.environ.get("REPLICA_GROQ_API_KEY")
-    old_model = os.environ.get("REPLICA_GROQ_MODEL")
-    old_models_dir = architect_engine.MODELS_DIR
-    old_urlopen = architect_engine.urllib.request.urlopen
-    old_popen = architect_engine.subprocess.Popen
-    responses = []
-    try:
-        os.environ["REPLICA_GROQ_API_KEY"] = "test-key"
-        os.environ.pop("REPLICA_GROQ_MODEL", None)
-        architect_engine.MODELS_DIR = str(models_dir)
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: Process()
-
-        def urlopen(request, *_args, **_kwargs):
-            payload = json.loads(request.data.decode("utf-8"))
-            responses.append((request.full_url, payload.get("model")))
-            if len(responses) < 3:
-                raise urllib.error.HTTPError(request.full_url, 429, "quota", {}, None)
-            return Response()
-
-        architect_engine.urllib.request.urlopen = urlopen
-        callbacks = []
-        result, _ = architect_engine.run_architect_session(
-            "Проверь задачу", [], lambda: callbacks.append("stop"), lambda: callbacks.append("start"),
-            cancel_event=threading.Event(),
-        )
-        assert result == {"intent": "reply", "text": "local"}
-        assert [model for _url, model in responses] == architect_engine.GROQ_MODELS
-        assert all(url.startswith("https://api.groq.com/") for url, _model in responses)
-        assert callbacks == []
-
-        responses.clear()
-        callbacks.clear()
-
-        def all_groq_models_fail(request, *_args, **_kwargs):
-            payload = json.loads(request.data.decode("utf-8"))
-            responses.append((request.full_url, payload.get("model")))
-            if request.full_url.startswith("https://api.groq.com/"):
-                raise urllib.error.HTTPError(request.full_url, 429, "quota", {}, None)
-            return Response()
-
-        architect_engine.urllib.request.urlopen = all_groq_models_fail
-        result, _ = architect_engine.run_architect_session(
-            "Проверь задачу", [], lambda: callbacks.append("stop"), lambda: callbacks.append("start"),
-            cancel_event=threading.Event(),
-        )
-        assert result == {"intent": "reply", "text": "local"}
-        assert [model for _url, model in responses[:-1]] == architect_engine.GROQ_MODELS
-        assert responses[-1][0].startswith("http://127.0.0.1:")
-        assert callbacks == ["stop", "start"]
-    finally:
-        architect_engine.MODELS_DIR = old_models_dir
-        architect_engine.urllib.request.urlopen = old_urlopen
-        architect_engine.subprocess.Popen = old_popen
-        if old_key is None:
-            os.environ.pop("REPLICA_GROQ_API_KEY", None)
-        else:
-            os.environ["REPLICA_GROQ_API_KEY"] = old_key
-        if old_model is None:
-            os.environ.pop("REPLICA_GROQ_MODEL", None)
-        else:
-            os.environ["REPLICA_GROQ_MODEL"] = old_model
-
-
-def test_groq_compacts_read_history_and_switches_to_qwen(temp_dir: Path) -> None:
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
+def test_cloud_plan_revalidates_and_reviews_revisions(temp_dir: Path) -> None:
     project = temp_dir / "project"
-    project.mkdir()
-    (project / "README.md").write_text("r" * 3_000, encoding="utf-8")
-    (project / "large.py").write_text("x = '" + "y" * 8_000 + "'\n", encoding="utf-8")
-    old_key = os.environ.get("REPLICA_GROQ_API_KEY")
-    old_model = os.environ.get("REPLICA_GROQ_MODEL")
-    old_repo_dir = architect_engine.REPO_DIR
-    old_urlopen = architect_engine.urllib.request.urlopen
-    requests = []
-    try:
-        os.environ["REPLICA_GROQ_API_KEY"] = "test-key"
-        os.environ.pop("REPLICA_GROQ_MODEL", None)
-        architect_engine.REPO_DIR = str(project)
+    docs = project / "replica" / "docs"
+    docs.mkdir(parents=True)
+    (docs / "replica-arch.md").write_text("Read before proposing changes.")
+    source = project / "one.py"
+    source.write_text("value = 1\n")
 
-        def urlopen(request, *_args, **_kwargs):
-            payload = json.loads(request.data.decode("utf-8"))
-            requests.append(payload)
-            if payload["model"] == "openai/gpt-oss-120b":
-                raise urllib.error.HTTPError(request.full_url, 404, "missing", {}, io.BytesIO(b"model unavailable"))
-            if len(requests) == 2:
-                return Response({"intent": "read_file", "files": ["large.py"]})
-            return Response({"intent": "reply", "text": "cloud"})
+    def proposal(text):
+        return {"intent": "propose_config", "changes": [
+            {"file": "one.py", "old_text": "value = 1", "new_text": text},
+        ]}
 
-        architect_engine.urllib.request.urlopen = urlopen
-        result, _ = architect_engine.run_architect_session(
-            "Проверь файл", [], lambda: None, lambda: None, cancel_event=threading.Event(),
-        )
-        assert result == {"intent": "reply", "text": "cloud"}
-        assert [payload["model"] for payload in requests] == [
-            "openai/gpt-oss-120b", "qwen/qwen3.8-27b",
-            "openai/gpt-oss-120b", "qwen/qwen3.8-27b",
-        ]
-        assert requests[0]["reasoning_effort"] == "low"
-        assert "reasoning_effort" not in requests[1]
-        assert requests[2]["reasoning_effort"] == "low"
-        assert "reasoning_effort" not in requests[3]
-        readme_context = requests[1]["messages"][0]["content"].split(
-            "--- КАРТА РЕПОЗИТОРИЯ (README.md) ---\n", 1,
-        )[1]
-        assert len(readme_context) <= architect_engine.GROQ_README_CHAR_LIMIT
-        read_history = next(
-            message["content"] for message in requests[3]["messages"]
-            if message["content"].startswith("Содержимое запрошенных файлов:")
-        )
-        assert len(read_history) <= architect_engine.GROQ_READ_HISTORY_CHAR_LIMIT
-        assert sum(len(message["content"]) for message in requests[3]["messages"]) <= architect_engine.GROQ_MESSAGE_CHAR_LIMIT
-    finally:
-        architect_engine.REPO_DIR = old_repo_dir
-        architect_engine.urllib.request.urlopen = old_urlopen
-        if old_key is None:
-            os.environ.pop("REPLICA_GROQ_API_KEY", None)
-        else:
-            os.environ["REPLICA_GROQ_API_KEY"] = old_key
-        if old_model is None:
-            os.environ.pop("REPLICA_GROQ_MODEL", None)
-        else:
-            os.environ["REPLICA_GROQ_MODEL"] = old_model
-
-
-def test_scout_handoff_starts_surgeon_and_closes_servers(temp_dir: Path) -> None:
-    class Process:
-        def __init__(self, args):
-            self.args = args
-            self.terminated = False
-            self.killed = False
-
-        def terminate(self):
-            self.terminated = True
-
-        def wait(self, timeout=None):
-            return 0
-
-        def kill(self):
-            self.killed = True
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode("utf-8")
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    models_dir = temp_dir / "models"
-    models_dir.mkdir()
-    for model in ("coder-7b.gguf", "coder-14b.gguf"):
-        (models_dir / model).write_text("model", encoding="utf-8")
-    project = temp_dir / "project"
-    project.mkdir()
-    (project / "one.py").write_text("value = 1\n", encoding="utf-8")
-
-    old_models_dir = architect_engine.MODELS_DIR
-    old_repo_dir = architect_engine.REPO_DIR
-    old_popen = architect_engine.subprocess.Popen
-    old_urlopen = architect_engine.urllib.request.urlopen
-    processes = []
-    fast_callbacks = []
     responses = iter([
-        {"intent": "read_file", "files": ["one.py"]},
-        {"intent": "handoff_to_14b", "refined_task": "Change the value safely", "files": ["one.py"]},
-        {"intent": "reply", "text": "done"},
+        proposal("value = 2"),
+        {"intent": "read_file", "files": ["one.py", "replica/docs/replica-arch.md"], "plan": ["Read", "Stage"]},
+        proposal("return 2"),
+        proposal("value = 2"),
+        {"ok": False, "reason": "Wrong value"},
+        proposal("value = 3"),
+        {"ok": True},
     ])
-    try:
-        architect_engine.MODELS_DIR = str(models_dir)
-        architect_engine.REPO_DIR = str(project)
-        architect_engine.subprocess.Popen = lambda args, **_kwargs: processes.append(Process(args)) or processes[-1]
-        architect_engine.urllib.request.urlopen = lambda *_args, **_kwargs: Response(next(responses))
-        result, _history = architect_engine.run_architect_session(
-            "update", [], lambda: fast_callbacks.append("stop"), lambda: fast_callbacks.append("start"),
-            cancel_event=threading.Event(),
+
+    def request_pool(*_args):
+        return json.dumps(next(responses)), {}, ""
+
+    with patch.object(architect_engine, "REPO_DIR", str(project)), patch.object(
+        architect_engine, "_get_cloud_providers", return_value=[{}],
+    ), patch.object(architect_engine, "_request_cloud_pool", request_pool):
+        result, _ = architect_engine.run_architect_session(
+            "Измени значение", [], None, None, cancel_event=threading.Event(),
         )
-        assert result == {"intent": "reply", "text": "done"}, result
-        assert len(processes) == 2 and all(process.terminated for process in processes)
-        assert processes[0].args[processes[0].args.index("-m") + 1].endswith("coder-7b.gguf")
-        assert processes[1].args[processes[1].args.index("-m") + 1].endswith("coder-14b.gguf")
-        assert processes[0].args[processes[0].args.index("-ngl") + 1] == "99"
-        assert processes[1].args[processes[1].args.index("-ngl") + 1] == "22"
-        assert fast_callbacks == ["stop", "start"]
-
-        processes.clear()
-        fast_callbacks.clear()
-        responses = iter([
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "propose_config", "desc": "Break syntax", "changes": [{"file": "one.py", "start_line": 1, "end_line": 1, "new_text": "def broken("}]},
-            {"intent": "reply", "text": "fixed"},
-        ])
-        result, _history = architect_engine.run_architect_session(
-            "update", [], lambda: fast_callbacks.append("stop"), lambda: fast_callbacks.append("start"),
-            cancel_event=threading.Event(),
-        )
-        assert result == {"intent": "reply", "text": "fixed"}, result
-        assert len(processes) == 2 and all(process.terminated for process in processes)
-        assert fast_callbacks == ["stop", "start"]
-    finally:
-        architect_engine.MODELS_DIR = old_models_dir
-        architect_engine.REPO_DIR = old_repo_dir
-        architect_engine.subprocess.Popen = old_popen
-        architect_engine.urllib.request.urlopen = old_urlopen
+    assert result["intent"] == "propose_config"
+    assert result["_staged_list"][0][2] == "value = 3\n"
+    assert source.read_text() == "value = 1\n"
 
 
-def test_interview_duplicate_and_limit_are_blocked(temp_dir: Path) -> None:
-    class Process:
-        def terminate(self):
-            pass
-
-        def wait(self, timeout=None):
-            return 0
-
-        def kill(self):
-            pass
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode("utf-8")
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    models_dir = temp_dir / "models"
-    models_dir.mkdir()
-    (models_dir / "coder-14b.gguf").write_text("model", encoding="utf-8")
-    old_models_dir = architect_engine.MODELS_DIR
-    old_popen = architect_engine.subprocess.Popen
-    old_urlopen = architect_engine.urllib.request.urlopen
-    try:
-        architect_engine.MODELS_DIR = str(models_dir)
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: Process()
-
-        def run_session(responses, turns, last_question):
-            messages_seen = []
-            response_iter = iter(responses)
-
-            def urlopen(request, *_args, **_kwargs):
-                messages_seen.append(json.loads(request.data.decode("utf-8"))["messages"])
-                return Response(next(response_iter))
-
-            architect_engine.urllib.request.urlopen = urlopen
-            result, _ = architect_engine.run_architect_session(
-                "Сделай виджет", [], lambda: None, lambda: None,
-                cancel_event=threading.Event(), interview_turns=turns,
-                last_interview_question=last_question,
-            )
-            assert result == {"intent": "reply", "text": "Продолжаю без вопроса"}
-            assert len(messages_seen) == 2
-            assert any(
-                message["role"] == "system"
-                and "Этот вопрос уже задан или лимит уточнений (2) исчерпан" in message["content"]
-                for message in messages_seen[-1]
-            )
-
-        run_session(
-            [
-                {"intent": "interview", "text": "Какой виджет вы хотите?"},
-                {"intent": "reply", "text": "Продолжаю без вопроса"},
-            ],
-            1,
-            "Какой виджет вы хотите создать?",
-        )
-        run_session(
-            [
-                {"intent": "interview", "text": "Укажите размер виджета"},
-                {"intent": "reply", "text": "Продолжаю без вопроса"},
-            ],
-            2,
-            "Другой вопрос",
-        )
-    finally:
-        architect_engine.MODELS_DIR = old_models_dir
-        architect_engine.subprocess.Popen = old_popen
-        architect_engine.urllib.request.urlopen = old_urlopen
-
-
-def test_scout_interview_handoff_and_safe_staging(temp_dir: Path) -> None:
-    class Process:
-        def terminate(self):
-            self.terminated = True
-        def wait(self, timeout=None):
-            return 0
-        def kill(self):
-            self.terminated = True
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
-        def read(self):
-            return self.payload
-        def close(self):
-            pass
-        def __enter__(self):
-            return self
-        def __exit__(self, *_args):
-            return False
-
-    project = temp_dir / "project"
-    project.mkdir()
-    target = project / "sample.py"
-    target.write_text("if ready:\n    value = 1\n", encoding="utf-8")
-    models = temp_dir / "models"
-    models.mkdir()
-    (models / "coder-7b.gguf").write_text("model", encoding="utf-8")
-    (models / "coder-14b.gguf").write_text("model", encoding="utf-8")
-    old = architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen
-    requests = []
+def test_cloud_interview_limit_and_cancellation() -> None:
     responses = iter([
-        {"intent": "read_file", "files": ["sample.py"]},
-        {"intent": "interview", "text": "Изучи формат файла"},
-        {"intent": "reply", "text": "Передано хирургу"},
+        {"intent": "interview", "text": "Какой вариант?"},
+        {"intent": "reply", "text": "Готово"},
     ])
-    try:
-        architect_engine.MODELS_DIR = str(models)
-        architect_engine.REPO_DIR = str(project)
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: Process()
-        def urlopen(request, *_args, **_kwargs):
-            requests.append(json.loads(request.data.decode()))
-            return Response(next(responses))
-        architect_engine.urllib.request.urlopen = urlopen
+    with patch.object(architect_engine, "_get_cloud_providers", return_value=[{}]), patch.object(
+        architect_engine, "_request_cloud_pool", side_effect=lambda *_: (json.dumps(next(responses)), {}, ""),
+    ) as request:
         result, _ = architect_engine.run_architect_session(
-            "Сделай правку", [], lambda: None, lambda: None, cancel_event=threading.Event()
+            "Проверь", [], None, None, cancel_event=threading.Event(),
+            interview_turns=2, _pre_read={"replica/docs/replica-arch.md"},
         )
-        assert result["text"] == "Передано хирургу"
-        assert len(requests) == 3
-        assert any("Соображения разведчика" in message["content"] for message in requests[2]["messages"])
-
-        invalid, error, _, _ = architect_engine.validate_and_stage_config(
-            "sample.py", new_text="else:", insert_after_line=1
-        )
-        assert not invalid and "Нельзя вставлять ветку" in error
-        ok, _, staged, _ = architect_engine.validate_and_stage_config(
-            "sample.py", new_text="value = 2", insert_after_line=1
-        )
-        assert ok and "    value = 2" in staged
-
-        ok, new_path, content, source_hash = architect_engine.validate_and_stage_config(
-            "new.py", new_text="value = 3", create_file=True
-        )
-        assert ok and source_hash == "" and not Path(new_path).exists()
-        assert "value = 3" in content
-    finally:
-        architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen = old
+        assert result["intent"] == "reply"
+        cancelled = threading.Event()
+        cancelled.set()
+        result, _ = architect_engine.run_architect_session("Проверь", [], None, None, cancel_event=cancelled)
+    assert request.call_count == 2
+    assert result["intent"] == "cancelled"
 
 
-def test_architect_guardrails(temp_dir: Path) -> None:
-    class Process:
-        def terminate(self):
-            pass
-
-        def wait(self, timeout=None):
-            return 0
-
-        def kill(self):
-            pass
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    project = temp_dir / "project"
-    project.mkdir()
-    (project / "one.py").write_text("value = 1\n", encoding="utf-8")
-    models = temp_dir / "models"
-    models.mkdir()
-    (models / "coder-14b.gguf").write_text("model", encoding="utf-8")
-    old = architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen
-    try:
-        architect_engine.MODELS_DIR = str(models)
-        architect_engine.REPO_DIR = str(project)
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: Process()
-
-        responses = iter([
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "read_file", "files": ["one.py"]},
-            {"intent": "reply", "text": "шестой шаг"},
-        ])
-        architect_engine.urllib.request.urlopen = lambda *_args, **_kwargs: Response(next(responses))
-        result, _ = architect_engine.run_architect_session(
-            "Проверь файл", [], lambda: None, lambda: None, cancel_event=threading.Event()
-        )
-        assert result == {"intent": "reply", "text": "шестой шаг"}
-
-        responses = iter([
-            {"plan": ["Создать файл", "Подключить вызов"], "intent": "propose_config", "changes": [{
-                "file": "new.py", "create_file": True, "start_line": 999,
-                "end_line": 999, "insert_after_line": 999, "new_text": "value = 3",
-            }]},
-        ])
-        architect_engine.urllib.request.urlopen = lambda *_args, **_kwargs: Response(next(responses))
-        result, _ = architect_engine.run_architect_session(
-            "Создай файл", [], lambda: None, lambda: None, cancel_event=threading.Event()
-        )
-        assert result["intent"] == "propose_config"
-        assert result["_changes"][0]["old_text"] == ""
-        assert result["_continuation_task"] == "Создай файл"
-        assert result["_continuation_plan"] == ["Создать файл", "Подключить вызов"]
-        assert result["_applied_steps"] == []
-        assert result["_continuation_depth"] == 0
-        assert not (project / "new.py").exists()
-    finally:
-        architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen = old
-
-
-def test_scout_propose_shell_handoff_for_development(temp_dir: Path) -> None:
-    class Process:
-        def terminate(self):
-            pass
-
-        def wait(self, timeout=None):
-            return 0
-
-        def kill(self):
-            pass
-
-    class Response:
-        def __init__(self, payload):
-            self.payload = json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
-
-        def read(self):
-            return self.payload
-
-        def close(self):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    project = temp_dir / "project"
-    project.mkdir()
-    (project / "one.py").write_text("value = 1\n", encoding="utf-8")
-    models = temp_dir / "models"
-    models.mkdir()
-    for model in ("coder-7b.gguf", "coder-14b.gguf"):
-        (models / model).write_text("model", encoding="utf-8")
-    old = architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen
-    try:
-        architect_engine.MODELS_DIR = str(models)
-        architect_engine.REPO_DIR = str(project)
-        architect_engine.subprocess.Popen = lambda *_args, **_kwargs: Process()
-
-        def run_session(user_text, payloads):
-            processes = []
-            architect_engine.subprocess.Popen = lambda *_args, **_kwargs: processes.append(Process()) or processes[-1]
-            responses = iter(payloads)
-            architect_engine.urllib.request.urlopen = lambda *_args, **_kwargs: Response(next(responses))
-            result, _ = architect_engine.run_architect_session(
-                user_text, [], lambda: None, lambda: None, cancel_event=threading.Event()
-            )
-            return result, processes
-
-        result, processes = run_session(
-            "Добавь функцию в Реплику",
-            [
-                {"intent": "read_file", "files": ["one.py"]},
-                {"intent": "propose_shell", "cmd": "echo unsafe"},
-                {"intent": "reply", "text": "передано хирургу"},
-            ],
-        )
-        assert result == {"intent": "reply", "text": "передано хирургу"}
-        assert len(processes) == 2
-
-        result, processes = run_session(
-            "Выполни команду",
-            [{"intent": "propose_shell", "cmd": "echo unsafe"}, {"intent": "reply", "text": "пустой контекст"}],
-        )
-        assert result == {"intent": "reply", "text": "пустой контекст"}
-        assert len(processes) == 2
-    finally:
-        architect_engine.MODELS_DIR, architect_engine.REPO_DIR, architect_engine.subprocess.Popen, architect_engine.urllib.request.urlopen = old
+def test_screen_geometry_and_in_place_state(temp_dir: Path) -> None:
+    output = {"name": "DP-2", "x": -1920, "y": 120, "width": 1920, "height": 1080}
+    assert computer_use.grid_to_global(0, 0, output) == (-1920, 120)
+    assert computer_use.grid_to_global(1000, 1000, output) == (-1, 1199)
+    with patch.object(computer_use.socket, "gethostname", return_value="ninkear"), patch.object(
+        computer_use, "capture_screen_b64", side_effect=AssertionError("capture on ninkear"),
+    ):
+        assert "sicily" in computer_use.run_task("find clock")
+        assert "sicily" in computer_use.qa_widget("chat")
+        assert "sicily" in computer_use.inspect_screen()
+    state = temp_dir / "screen_overlays.json"
+    with patch.object(screen_overlay_helper, "STATE_DIR", str(temp_dir)), patch.object(
+        screen_overlay_helper, "STATE_FILE", str(state),
+    ):
+        screen_overlay_helper.update_items(lambda _: [{"id": "translation"}])
+        inode = state.stat().st_ino
+        computer_use.set_pointer_marker(-1, 1199, "Clock", "DP-2")
+        assert state.stat().st_ino == inode
+        computer_use.set_pointer_marker(None, None)
+        assert screen_overlay_helper.load_items() == [{"id": "translation"}]
 
 
 def _run_smoke_tests() -> None:
@@ -1113,7 +624,7 @@ def _run_smoke_tests() -> None:
     test_confirmation_requires_an_unambiguous_reply()
     test_config_continuation_starts_next_stage_and_stops_at_depth_limit()
     test_recording_completion_keeps_a_new_request_id()
-    test_cancel_does_not_clear_a_restarted_request_id()
+    test_cancel_drains_request_before_accepting_text()
     test_cancel_stops_blocked_recording_and_runtime_limits_clients()
     with tempfile.TemporaryDirectory() as temp:
         temp_dir = Path(temp)
@@ -1122,20 +633,11 @@ def _run_smoke_tests() -> None:
         test_staging_hash_and_lessons(temp_dir)
         test_code_navigation_and_range_editing(temp_dir)
     test_web_search_uses_searxng_and_falls_back()
+    test_cloud_rotates_rate_limited_models()
+    test_cloud_interview_limit_and_cancellation()
     with tempfile.TemporaryDirectory() as temp:
-        test_groq_success_keeps_fast_server_running(Path(temp))
-        test_groq_429_switches_models_and_falls_back_to_local(Path(temp))
-        test_groq_compacts_read_history_and_switches_to_qwen(Path(temp))
-    with tempfile.TemporaryDirectory() as temp:
-        test_scout_handoff_starts_surgeon_and_closes_servers(Path(temp))
-    with tempfile.TemporaryDirectory() as temp:
-        test_interview_duplicate_and_limit_are_blocked(Path(temp))
-    with tempfile.TemporaryDirectory() as temp:
-        test_scout_interview_handoff_and_safe_staging(Path(temp))
-    with tempfile.TemporaryDirectory() as temp:
-        test_architect_guardrails(Path(temp))
-    with tempfile.TemporaryDirectory() as temp:
-        test_scout_propose_shell_handoff_for_development(Path(temp))
+        test_cloud_plan_revalidates_and_reviews_revisions(Path(temp))
+        test_screen_geometry_and_in_place_state(Path(temp))
     print("capability/evolution smoke test: OK")
 
 

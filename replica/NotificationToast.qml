@@ -17,7 +17,7 @@ Rectangle {
 
     signal clicked()
 
-    readonly property real maxToastWidth: 360
+    readonly property real maxToastWidth: Math.min(360, Math.max(80, screenWidth - 32))
     readonly property real contentMaxW: maxToastWidth - 20
 
     // Фиксируем надёжную ширину и высоту по контенту
@@ -30,7 +30,7 @@ Rectangle {
         ? (anchorY - height - 12)
         : Math.min(screenHeight - height - 12, anchorY + anchorHeight + 12)
 
-    x: Math.min(screenWidth - width - 16, Math.max(16, anchorX + (anchorWidth - width) / 2))
+    x: Math.max(0, Math.min(screenWidth - width - 16, Math.max(16, anchorX + (anchorWidth - width) / 2)))
 
     Behavior on x { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
@@ -86,7 +86,10 @@ Rectangle {
             font.family: "Monocraft"
             font.pixelSize: 12
             font.bold: true
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
             Layout.maximumWidth: toast.contentMaxW
         }
 
@@ -97,7 +100,8 @@ Rectangle {
             font.family: "Monocraft"
             font.pixelSize: 11
             wrapMode: Text.Wrap
-            maximumLineCount: 15
+            textFormat: Text.PlainText
+            maximumLineCount: 5
             elide: Text.ElideRight
             visible: text !== ""
             Layout.maximumWidth: toast.contentMaxW

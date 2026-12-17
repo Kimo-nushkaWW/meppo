@@ -180,7 +180,8 @@ def cancel_active_request() -> None:
     with _active_http_lock:
         response = _active_http_response
     if response is not None:
-        response.close()
+        # A buffered HTTP read can hold the stream lock until its timeout.
+        threading.Thread(target=response.close, name="replica-cloud-cancel", daemon=True).start()
 
 
 def _extract_cloud_raw(resp_bytes: bytes) -> str:
@@ -251,6 +252,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
         upcoming_waits, failures = [], []
         now = time.monotonic()
         for provider, model, key_idx, api_key in _pool_slots(providers, step):
+            if active_cancel.is_set():
+                return "", None, "cancelled"
             slot = _slot_id(provider, model, key_idx)
             cooldown = _SLOT_COOLDOWNS.get(slot, 0.0)
             if cooldown > now:
@@ -282,6 +285,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     finally:
                         with _active_http_lock:
                             _active_http_response = None
+                if active_cancel.is_set():
+                    return "", None, "cancelled"
                 if raw:
                     return raw, provider, ""
                 _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
@@ -388,8 +393,9 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
     try:
         lessons = load_lessons(user_text)
         lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ ---\n- " + "\n- ".join(lessons) if lessons else ""
-        sys_p = lessons_block + chr(10) + ARCHITECT_PROMPT + "\nТы работаешь как облачный архитектор." + (chr(10) + request_context if request_context else "")
-        messages = [{"role": "system", "content": sys_p}] + dialog_history[-6:] + [{"role": "user", "content": user_text}]
+        system_prompt = ARCHITECT_PROMPT + "\nТы работаешь как облачный архитектор." + lessons_block
+        request = user_text + ("\n\n" + request_context if request_context else "")
+        messages = [{"role": "system", "content": system_prompt}] + dialog_history[-6:] + [{"role": "user", "content": request}]
         read_in_session, last_error, validation_failed, reviewed_once, read_calls, inspect_calls = set(_pre_read or ()), "", False, False, 0, 0
         clean_history_len = None
         for step in range(15):
@@ -411,10 +417,11 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     del messages[clean_history_len:]
                 messages.append({"role": "user", "content": last_error})
                 continue
-            print(json.dumps({"event": "debug", "step": step, "intent": parsed.get("intent"), "file": parsed.get("file", ""), "desc": parsed.get("desc", "")}, ensure_ascii=False), flush=True)
-            if parsed.get("lesson_learned"):
-                save_lesson(str(parsed["lesson_learned"]))
-            intent = parsed.get("intent")
+            intent = parsed.get("intent") if isinstance(parsed, dict) else None
+            if not isinstance(intent, str):
+                messages.append({"role": "user", "content": "Верни JSON-объект со строковым полем intent."})
+                continue
+            LOG.debug("Architect step %d: %s", step, intent)
             if intent in {"final", "answer", "message", "reply"}:
                 rt = parsed.get("text") or parsed.get("answer") or parsed.get("message") or parsed.get("response") or parsed.get("content")
                 if isinstance(rt, str) and rt.strip():
@@ -450,7 +457,9 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 if read_calls > 8:
                     messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит чтений файлов (8) в этой сессии исчерпан! У тебя уже есть весь нужный код выше — немедленно переходи к propose_config или reply."}]
                     continue
-                files, start_line = [], max(1, int(parsed.get("start_line", 1)))
+                files = []
+                line = parsed.get("start_line", 1)
+                start_line = max(1, line) if type(line) is int else 1
                 budget = READ_FILE_CHAR_LIMIT
                 for rel_path in parsed["files"][:3]:
                     if full_path := _resolve_repo_file(rel_path):
@@ -472,12 +481,19 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
                 continue
             if intent in {"inspect_screen", "qa_widget"}:
+                if inspect_calls >= 3:
+                    messages.append({"role": "user", "content": "Лимит диагностик исчерпан. Используй уже полученные наблюдения."})
+                    continue
+                inspect_calls += 1
                 try:
                     try:
                         from . import computer_use as _cu
                     except ImportError:
                         import computer_use as _cu
-                    vis_res = _cu.qa_widget(str(parsed.get("widget", "chat"))) if intent == "qa_widget" else _cu.inspect_screen(str(parsed.get("question", "")))
+                    if intent == "qa_widget":
+                        vis_res = _cu.qa_widget(str(parsed.get("widget", "chat")), cancel_event=active_cancel)
+                    else:
+                        vis_res = _cu.inspect_screen(str(parsed.get("question", "")), cancel_event=active_cancel)
                 except Exception as _ve:
                     vis_res = f"Ошибка визуальной проверки: {_ve}"
                 msg_txt = "Результат визуального анализа экрана (VLM):" + chr(10) + vis_res + chr(10) + "Теперь прочитай нужный QML-файл через read_file и предложи точное исправление через propose_config (или ответь пользователю)."
@@ -496,8 +512,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent == "propose_config":
                 changes = parsed.get("changes") or ([{"file": parsed["file"], "old_text": parsed.get("old_text", ""), "new_text": parsed.get("new_text", "")}] if parsed.get("file") else [])
-                if not isinstance(changes, list):
-                    changes = []
+                if not isinstance(changes, list) or not changes:
+                    messages += [{"role": "assistant", "content": raw},
+                                 {"role": "user", "content": "В propose_config нужна хотя бы одна конкретная правка."}]
+                    continue
                 staged_by_file: dict[str, tuple[str, str, str, str]] = {}
                 invalid = None
                 for change in changes:
@@ -542,16 +560,18 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     extra_hint = " Прочитай файл заново через read_file с start_line=1, чтобы увидеть реальное число строк и точные номера." if "Некорректный диапазон строк" in invalid else ""
                     messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"ОШИБКА ВАЛИДАЦИИ:\n{invalid}\n{extra_hint}Не нужно заново искать код через search_code — исправь патч с учётом этой ошибки и вызови propose_config."}]
                     continue
-                if not reviewed_once and changes:
-                    reviewed_once = True
+                if not reviewed_once:
+                    review_text = "\n\n".join(
+                        f"{change['file']}\n{change.get('_diff_preview', '')}" for change in changes
+                    )
                     rev_ok, rev_reason = _review_staged_diff(
-                        user_text, changes[0].get("file", ""),
-                        changes[0].get("new_text") or changes[0].get("_diff_preview", ""),
+                        user_text, ", ".join(change["file"] for change in changes), review_text,
                         applied_steps, active_cancel, providers,
                     )
                     if not rev_ok and rev_reason:
                         messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": f"РЕВЬЮЕР ОТКЛОНИЛ ПАТЧ: {rev_reason}. Исправь решение (проверь другие файлы через search_code)!"}]
                         continue
+                    reviewed_once = True
                 parsed["_changes"], parsed["_staged_list"] = changes, staged
                 parsed["_continuation_task"] = continuation_task
                 parsed["_continuation_plan"] = continuation_plan or []

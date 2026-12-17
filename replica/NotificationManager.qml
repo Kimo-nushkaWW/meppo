@@ -9,6 +9,7 @@ QtObject {
     readonly property var history: server.trackedNotifications
 
     property var latestNotification: null
+    property double lastSoundAt: 0
     property bool popupVisible: false
 
     // Счётчик обновлений (нужен, чтобы облачко красиво подпрыгивало при новом уведомлении)
@@ -17,7 +18,7 @@ QtObject {
     // Проигрывание кастомного звука через PipeWire
     property Process soundProc: Process {
         // Звук находится рядом с Quickshell-конфигурацией Home Manager.
-        command: ["pw-play", Quickshell.env("HOME") + "/.config/quickshell/sounds/notify.wav"]
+        command: ["pw-play", Quickshell.shellPath("sounds/notify.wav")]
     }
 
     property NotificationServer server: NotificationServer {
@@ -27,7 +28,6 @@ QtObject {
         imageSupported: true
 
         onNotification: (notif) => {
-            console.log("[Notif] Пришло:", notif.summary, "| popupVisible:", true);
             notif.tracked = true;
 
             manager.latestNotification = notif;
@@ -35,9 +35,11 @@ QtObject {
             manager.updateTrigger++;
             hidePopupTimer.restart();
 
-            // Перезапускаем звук
-            soundProc.running = false;
-            soundProc.running = true;
+            const now = Date.now();
+            if (!manager.soundProc.running && now - manager.lastSoundAt >= 1200) {
+                manager.lastSoundAt = now;
+                manager.soundProc.running = true;
+            }
         }
     }
 

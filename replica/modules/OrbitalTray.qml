@@ -26,6 +26,9 @@ Item {
     property var activeMenuHandle: null
     property real menuY: 0
     property bool isLeftSideMenu: false
+    readonly property rect menuRect: customMenu.visible
+        ? Qt.rect(customMenu.x, customMenu.y, customMenu.width, customMenu.height)
+        : Qt.rect(0, 0, 0, 0)
     readonly property bool menuOpen: activeMenuHandle !== null
 
     // Общее число спутников на орбите (часы + приложения трея)

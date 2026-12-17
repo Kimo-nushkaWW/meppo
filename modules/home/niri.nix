@@ -4,66 +4,36 @@
   pkgs,
   hostName ? "sicily",
   ...
-}: {
-  home.packages = with pkgs; [
-    whisper-cpp-vulkan
-    llama-cpp-vulkan
-    quickshell
-    socat
-    kdePackages.qtdeclarative
-    awww
-    matugen
-    slurp
-    grim
-    tesseract
-    translate-shell
-    wl-clipboard
-  ] ++ lib.optionals (hostName == "sicily") [
-    pkgs.wtype
-    (pkgs.writeShellScriptBin "replica-overlay" ''
-      export REPLICA_BIN_PATH="${lib.makeBinPath [
-        pkgs.coreutils
-        pkgs.python3
-        pkgs.grim
-        pkgs.slurp
-        pkgs.tesseract
-        pkgs.translate-shell
-        pkgs.wl-clipboard
-        pkgs.niri
-      ]}:/etc/profiles/per-user/kimo/bin:/run/current-system/sw/bin"
-      export PATH="$REPLICA_BIN_PATH:$PATH"
-      export REPLICA_STATE_DIR="$HOME/.local/state/replica"
-      exec ${lib.getExe pkgs.python3} /home/kimo/meppo/replica/screen_overlay_helper.py "$@"
-    '')
+}: let
+  stateDir = "${config.xdg.stateHome}/replica";
+  profilePaths = [
+    "${config.home.profileDirectory}/bin"
+    "${config.home.homeDirectory}/.nix-profile/bin"
   ];
+  overlayTools = with pkgs; [coreutils grim slurp tesseract translate-shell wl-clipboard niri];
+  desktopTools = overlayTools ++ (with pkgs; [
+    quickshell socat pipewire wireplumber libnotify networkmanager bluez brightnessctl
+    playerctl gtk3 systemd power-profiles-daemon util-linux
+  ]);
+  desktopPath = lib.concatStringsSep ":" ([ (lib.makeBinPath desktopTools) ] ++ profilePaths);
+  overlay = pkgs.writeShellScriptBin "replica-overlay" ''
+    export REPLICA_BIN_PATH="${lib.makeBinPath overlayTools}"
+    export REPLICA_STATE_DIR="${stateDir}"
+    exec ${lib.getExe pkgs.python3} ${lib.escapeShellArg "${config.xdg.configHome}/quickshell/screen_overlay_helper.py"} "$@"
+  '';
+  shellLaunch = ''"${lib.getExe' pkgs.coreutils "env"}" "REPLICA_STATE_DIR=${stateDir}" "REPLICA_BIN_PATH=${desktopPath}" "PATH=${desktopPath}" "${lib.getExe pkgs.quickshell}"'';
+in {
+  home.packages = desktopTools ++ (with pkgs; [
+    whisper-cpp-vulkan llama-cpp-vulkan kdePackages.qtdeclarative awww matugen overlay
+  ]) ++ lib.optionals (hostName == "sicily") [pkgs.ydotool];
 
   #NIRI
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
-      overlayBinPath = lib.makeBinPath [
-        pkgs.coreutils
-        pkgs.python3
-        pkgs.grim
-        pkgs.slurp
-        pkgs.tesseract
-        pkgs.translate-shell
-        pkgs.wl-clipboard
-        pkgs.niri
-        pkgs.socat
-        pkgs.pipewire
-        pkgs.wireplumber
-        pkgs.libnotify
-        pkgs.networkmanager
-        pkgs.bluez
-        pkgs.brightnessctl
-      ];
-      quickshellStartup = ''
-        spawn-at-startup "${lib.getExe' pkgs.coreutils "env"}" "HOME=${config.home.homeDirectory}" "REPLICA_STATE_DIR=${config.home.homeDirectory}/.local/state/replica" "REPLICA_BIN_PATH=${overlayBinPath}" "PATH=${overlayBinPath}" "${lib.getExe pkgs.quickshell}"
-      '';
       configuredBase = builtins.replaceStrings
-        [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ]
-        [ quickshellStartup ''spawn "${lib.getExe pkgs.quickshell}"'' ]
+        [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
+        [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
         base;
       laptopInput = ''
         input {
@@ -118,17 +88,15 @@
       EnvironmentFile = [ "-%h/.config/replica/coder_api.env" ];
       Environment = [
         "REPLICA_TTS_VOICE_EFFECT=1"
-        "PATH=${lib.makeBinPath [
-          pkgs.python3
-          pkgs.pulseaudio
-          pkgs.whisper-cpp-vulkan
-          pkgs.llama-cpp-vulkan
-          pkgs.niri
-          pkgs.wl-clipboard
-          pkgs.procps
-          pkgs.piper-tts
-          pkgs.sox
-        ]}:/etc/profiles/per-user/kimo/bin:/run/current-system/sw/bin:/home/kimo/.nix-profile/bin"
+        "REPLICA_STATE_DIR=${stateDir}"
+        "QML_IMPORT_PATH=${pkgs.kdePackages.qtdeclarative}/lib/qt-6/qml:${pkgs.quickshell}/lib/qt-6/qml"
+        "PATH=${lib.concatStringsSep ":" ([
+          (lib.makeBinPath ((with pkgs; [
+            pulseaudio whisper-cpp-vulkan llama-cpp-vulkan procps piper-tts sox
+            kdePackages.qtdeclarative nix
+          ]) ++ lib.optionals (hostName == "sicily") [ pkgs.ydotool ]))
+          desktopPath
+        ])}"
       ];
     };
     Install.WantedBy = [ "default.target" ];
@@ -138,10 +106,11 @@
   xdg.configFile."matugen".source = ../../matugen;
 
   home.activation.linkReplicaState = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    mkdir -p "$HOME/.local/state/replica" "/home/kimo/meppo/replica/state/plugins"
+    state_dir=${lib.escapeShellArg stateDir}
+    mkdir -p "$state_dir" "/home/kimo/meppo/replica/state/plugins"
     for item in plugins lessons.json skills.json custom_modules.json; do
       target="/home/kimo/meppo/replica/state/$item"
-      link="$HOME/.local/state/replica/$item"
+      link="$state_dir/$item"
       if [ ! -e "$target" ]; then
         [ "$item" = "plugins" ] && mkdir -p "$target" || echo "[]" > "$target"
       fi

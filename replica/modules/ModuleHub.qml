@@ -35,7 +35,7 @@ ColumnLayout {
 
     Process {
         id: laptopStatusProc
-        command: ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "status"]
+        command: ["python3", Quickshell.shellPath("laptop_helper.py"), "status"]
         stdout: StdioCollector { onStreamFinished: hub.applyLaptopJson(this.text) }
     }
 
@@ -47,13 +47,13 @@ ColumnLayout {
     function setBrightness(val) {
         const pct = Math.max(5, Math.min(100, Math.round(val * 100)));
         hub.screenBrightness = pct;
-        laptopCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "set-brightness", String(pct)];
+        laptopCmdProc.command = ["python3", Quickshell.shellPath("laptop_helper.py"), "set-brightness", String(pct)];
         laptopCmdProc.running = true;
     }
 
     function setPowerProfile(prof) {
         hub.powerProfile = prof;
-        laptopCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/laptop_helper.py", "set-profile", prof];
+        laptopCmdProc.command = ["python3", Quickshell.shellPath("laptop_helper.py"), "set-profile", prof];
         laptopCmdProc.running = true;
     }
 
@@ -79,7 +79,7 @@ ColumnLayout {
 
     Process {
         id: netBtStatusProc
-        command: ["python3", Quickshell.env("HOME") + "/meppo/replica/net_bt_helper.py", "status"]
+        command: ["python3", Quickshell.shellPath("net_bt_helper.py"), "status"]
         stdout: StdioCollector {
             onStreamFinished: hub.applyNetBtJson(this.text)
         }
@@ -93,23 +93,23 @@ ColumnLayout {
     }
 
     function toggleWifi() {
-        netBtCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/net_bt_helper.py", "wifi-toggle"];
+        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-toggle"];
         netBtCmdProc.running = true;
     }
 
     function connectWifi(ssid) {
-        netBtCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/net_bt_helper.py", "wifi-connect", ssid];
+        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-connect", ssid];
         netBtCmdProc.running = true;
         hub.viewMode = "main";
     }
 
     function toggleBluetooth() {
-        netBtCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/net_bt_helper.py", "bt-toggle"];
+        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "bt-toggle"];
         netBtCmdProc.running = true;
     }
 
     function toggleBtDevice(mac, connected) {
-        netBtCmdProc.command = ["python3", Quickshell.env("HOME") + "/meppo/replica/net_bt_helper.py", connected ? "bt-disconnect" : "bt-connect", mac];
+        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), connected ? "bt-disconnect" : "bt-connect", mac];
         netBtCmdProc.running = true;
         hub.viewMode = "main";
     }
@@ -186,8 +186,7 @@ ColumnLayout {
     readonly property var pinnedPanels: panelModules.filter(m => m.pinned)
     readonly property var unpinnedPanels: panelModules.filter(m => !m.pinned)
 
-    Component.onCompleted: { netBtStatusProc.running = true; audioGetProc.running = true; audioSinksProc.running = true; laptopStatusProc.running = true; }
-    onVisibleChanged: { if (visible) { hub.viewMode = "main"; hub.forceActiveFocus(); netBtStatusProc.running = true; audioGetProc.running = true; audioSinksProc.running = true; laptopStatusProc.running = true; } }
+    onVisibleChanged: if (visible) { hub.viewMode = "main"; hub.forceActiveFocus(); }
     Keys.onEscapePressed: { if (hub.viewMode !== "main") hub.viewMode = "main"; else hub.closeRequested(); }
 
     RowLayout {
@@ -196,7 +195,7 @@ ColumnLayout {
         spacing: 8
         Rectangle {
             visible: true
-            width: 26; height: 26; radius: 13
+            implicitWidth: 26; implicitHeight: 26; radius: 13
             color: backMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
             Text { anchors.centerIn: parent; text: "←"; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 12 }
             MouseArea { id: backMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: hub.viewMode = "main" }
@@ -215,12 +214,12 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true; spacing: 8
             Rectangle {
-                Layout.fillWidth: true; height: 62; radius: 16
+                Layout.fillWidth: true; implicitHeight: 62; radius: 16
                 color: wifiTileMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
                 RowLayout {
                     anchors.fill: parent; anchors.margins: 10; spacing: 10
                     Rectangle {
-                        width: 34; height: 34; radius: 17; z: 2
+                        implicitWidth: 34; implicitHeight: 34; radius: 17; z: 2
                         color: hub.wifiEnabled ? (hub.theme.primary || "#7aa2f7") : (hub.theme.surface_container_high || "#252834")
                         Text { anchors.centerIn: parent; text: "◈"; font.family: "Monocraft"; font.bold: true; color: hub.wifiEnabled ? (hub.theme.on_primary || "#11131a") : (hub.theme.muted || "#94a3b8"); font.pixelSize: 15 }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.toggleWifi() }
@@ -234,12 +233,12 @@ ColumnLayout {
                 MouseArea { id: wifiTileMouse; anchors.fill: parent; anchors.leftMargin: 46; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: hub.viewMode = "wifi" }
             }
             Rectangle {
-                Layout.fillWidth: true; height: 62; radius: 16
+                Layout.fillWidth: true; implicitHeight: 62; radius: 16
                 color: btTileMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
                 RowLayout {
                     anchors.fill: parent; anchors.margins: 10; spacing: 10
                     Rectangle {
-                        width: 34; height: 34; radius: 17; z: 2
+                        implicitWidth: 34; implicitHeight: 34; radius: 17; z: 2
                         color: hub.btEnabled ? (hub.theme.primary || "#7aa2f7") : (hub.theme.surface_container_high || "#252834")
                         Text { anchors.centerIn: parent; text: "ᛒ"; font.family: "Monocraft"; font.bold: true; color: hub.btEnabled ? (hub.theme.on_primary || "#11131a") : (hub.theme.muted || "#94a3b8"); font.pixelSize: 15 }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.toggleBluetooth() }
@@ -254,7 +253,7 @@ ColumnLayout {
             }
         }
         Rectangle {
-            Layout.fillWidth: true; height: 68; radius: 16; color: hub.theme.surface_container || "#1b1d24"
+            Layout.fillWidth: true; implicitHeight: 68; radius: 16; color: hub.theme.surface_container || "#1b1d24"
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 10; spacing: 6
                 RowLayout {
@@ -265,7 +264,7 @@ ColumnLayout {
                     }
                     Item { Layout.fillWidth: true }
                     Rectangle {
-                        height: 20; width: outLbl.implicitWidth + 14; radius: 10
+                        implicitHeight: 20; implicitWidth: outLbl.implicitWidth + 14; radius: 10
                         color: outMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : "transparent"
                         Text {
                             id: outLbl; anchors.centerIn: parent
@@ -279,7 +278,7 @@ ColumnLayout {
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
                     Rectangle {
-                        width: 24; height: 24; radius: 12
+                        implicitWidth: 24; implicitHeight: 24; radius: 12
                         color: hub.audioMuted ? (hub.theme.error || "#f7768e") : (hub.theme.primary || "#7aa2f7")
                         Text {
                             anchors.centerIn: parent
@@ -291,7 +290,7 @@ ColumnLayout {
                     }
                     Rectangle {
                         id: volTrack
-                        Layout.fillWidth: true; height: 22; radius: 11
+                        Layout.fillWidth: true; implicitHeight: 22; radius: 11
                         color: hub.theme.surface_container_high || "#252834"
                         clip: true
                         Rectangle {
@@ -312,7 +311,7 @@ ColumnLayout {
 
         Rectangle {
             visible: hub.hasBattery
-            Layout.fillWidth: true; height: 64; radius: 16; color: hub.theme.surface_container || "#1b1d24"
+            Layout.fillWidth: true; implicitHeight: 64; radius: 16; color: hub.theme.surface_container || "#1b1d24"
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 10; spacing: 6
                 RowLayout {
@@ -332,7 +331,7 @@ ColumnLayout {
                     Layout.fillWidth: true; spacing: 8
                     Rectangle {
                         id: brightTrack
-                        Layout.fillWidth: true; height: 22; radius: 11
+                        Layout.fillWidth: true; implicitHeight: 22; radius: 11
                         color: hub.theme.surface_container_high || "#252834"
                         clip: true
                         Rectangle {
@@ -485,13 +484,13 @@ ColumnLayout {
                 }
                 Rectangle {
                     visible: modelData.type === "panel"
-                    width: 26; height: 24; radius: 8
+                    implicitWidth: 26; implicitHeight: 24; radius: 8
                     color: modelData.pinned ? (hub.theme.primary || "#7aa2f7") : "transparent"
                     Text { anchors.centerIn: parent; text: modelData.pinned ? "★" : "☆"; color: modelData.pinned ? (hub.theme.on_primary || "#11131a") : (hub.theme.muted || "#94a3b8"); font.pixelSize: 12 }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.togglePinRequested(modelData.id) }
                 }
                 Rectangle {
-                    width: 38; height: 20; radius: 10
+                    implicitWidth: 38; implicitHeight: 20; radius: 10
                     color: modelData.enabled ? (hub.theme.primary || "#7aa2f7") : (hub.theme.surface_container_high || "#252834")
                     Rectangle { width: 14; height: 14; radius: 7; y: 3; x: modelData.enabled ? 21 : 3; color: modelData.enabled ? (hub.theme.on_primary || "#11131a") : (hub.theme.foreground || "#e6e8ef"); Behavior on x { NumberAnimation { duration: 140 } } }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.toggleModuleEnabled(modelData.id) }
@@ -512,7 +511,7 @@ ColumnLayout {
             border.width: modelData.active ? 1.5 : 0
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
-                Rectangle { width: 8; height: 8; radius: 4; color: modelData.active ? (hub.theme.primary || "#7aa2f7") : (hub.theme.muted || "#64748b") }
+                Rectangle { implicitWidth: 8; implicitHeight: 8; radius: 4; color: modelData.active ? (hub.theme.primary || "#7aa2f7") : (hub.theme.muted || "#64748b") }
                 Text { Layout.fillWidth: true; text: modelData.name; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 11; elide: Text.ElideRight }
             }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.selectSink(modelData.id) }

@@ -6,6 +6,7 @@ import "modules"
 PanelWindow {
     id: win
 
+    required property var assistantController
     required property bool clockEnabled
     required property var targetScreen
     required property string mode
@@ -41,27 +42,13 @@ PanelWindow {
     signal toggleVoiceRequested()
     signal stopRecordingRequested()
 
+    property var overlayDelegates: []
     function overlayInputRect(index) {
-        const overlay = win.screenOverlays.slice(-10)[index];
-        if (!overlay) return { x: 0, y: 0, width: 0, height: 0 };
-
-        const inline = overlay.kind === "translate" && Array.isArray(overlay.lines) && overlay.lines.length > 0;
-        const cardWidth = inline ? (overlay.w || 240) : Math.max(280, Math.min(420, overlay.w || 360));
-        const cardHeight = inline ? (overlay.h || 64) : 180;
-        const localX = (overlay.x || 0) - win.targetScreen.x;
-        const localY = (overlay.y || 0) - win.targetScreen.y;
-        const centerX = (overlay.x || 0) + (overlay.w || 210) * 0.5;
-        const centerY = (overlay.y || 0) + (overlay.h || 64) * 0.5;
-        const onThisScreen = centerX >= win.targetScreen.x && centerX < win.targetScreen.x + win.targetScreen.width
-            && centerY >= win.targetScreen.y && centerY < win.targetScreen.y + win.targetScreen.height;
-        if (!onThisScreen) return { x: 0, y: 0, width: 0, height: 0 };
-
-        return {
-            x: inline ? localX : Math.max(12, Math.min(win.width - cardWidth - 12, localX)),
-            y: inline ? localY - 30 : Math.max(12, Math.min(win.height - cardHeight - 12, localY)),
-            width: cardWidth,
-            height: cardHeight + (inline ? 30 : 0)
-        };
+        const card = win.overlayDelegates[index];
+        if (!card || !card.visible || card.isPoint) return Qt.rect(0, 0, 0, 0);
+        const control = card.isInline ? card.inlineControls : card;
+        return Qt.rect(card.x + (card.isInline ? control.x : 0),
+            card.y + (card.isInline ? control.y : 0), control.width, control.height);
     }
 
     readonly property var overlayMask0: overlayInputRect(0)
@@ -79,7 +66,7 @@ PanelWindow {
 
     readonly property bool isTargetScreen: win.isExpanded
         ? (win.screen.name === win.activeScreenName)
-        : (win.replicaScreen.name === win.screen.name)
+        : (win.replicaScreen?.name === win.screen.name)
 
     readonly property string currentWindowId: win.isExpanded ? win.mode : ""
     readonly property var currentGeom: (win.currentWindowId && win.savedWindowGeometry && win.savedWindowGeometry[win.currentWindowId])
@@ -101,11 +88,12 @@ PanelWindow {
         customOffsetY = currentGeom && currentGeom.offsetY !== undefined ? currentGeom.offsetY : 0;
     }
 
-    readonly property real contentMinHeight: (win.mode !== "modules" && dynamicModuleLoader.item && dynamicModuleLoader.item.implicitHeight > 0)
-        ? (dynamicModuleLoader.item.implicitHeight + 62)
+    readonly property var moduleItem: dynamicModuleLoader.item
+    readonly property real contentMinHeight: (win.mode !== "modules" && moduleItem?.implicitHeight > 0)
+        ? (moduleItem.implicitHeight + 62)
         : (win.mode === "modules" ? (moduleHubItem.hasBattery ? Math.max(335, moduleHubItem.implicitHeight + 62) : 255) : 320)
-    readonly property real minWinWidth: 340
-    readonly property real minWinHeight: Math.max(255, Math.min(win.height - 32, contentMinHeight))
+    readonly property real minWinWidth: Math.min(340, Math.max(96, win.width - 24))
+    readonly property real minWinHeight: Math.min(Math.max(96, win.height - 24), Math.max(255, contentMinHeight))
 
     readonly property real targetWidth: Math.max(minWinWidth, Math.min(win.width - 32, customWidth))
     readonly property real targetHeight: Math.max(minWinHeight, Math.min(win.height - 32, customHeight))
@@ -120,12 +108,10 @@ PanelWindow {
     color: "transparent"
 
     WlrLayershell.keyboardFocus: (win.isTargetScreen && (win.isExpanded || orbitalTray.menuOpen || win.historyVisible))
-        ? WlrKeyboardFocus.Exclusive
+        ? WlrKeyboardFocus.OnDemand
         : WlrKeyboardFocus.None
 
-    mask: (win.isTargetScreen && (win.isExpanded || win.historyVisible || orbitalTray.menuOpen))
-        ? null
-        : (win.isTargetScreen ? activeScreenIdleMask : secondaryOverlayMask)
+    mask: win.isTargetScreen ? activeScreenInputMask : secondaryOverlayMask
 
     Region {
         id: secondaryOverlayMask
@@ -142,19 +128,20 @@ PanelWindow {
     }
 
     Region {
-        id: emptyMask
-    }
-
-    Region {
-        id: activeScreenIdleMask
-        // Компактный круг/квадрат вокруг аватара и иконок на орбите без лишних углов
+        id: activeScreenInputMask
+        Region { item: replicaBody; radius: Math.round(replicaBody.radius) }
         Region {
-            x: replicaBody.x - 24
-            y: replicaBody.y - 24
-            width: replicaBody.width + 48
-            height: replicaBody.height + 48
+            item: orbitalTray.visible ? orbitalTray : null
+            shape: RegionShape.Ellipse
         }
-        Region { item: toastBubble }
+        Region {
+            x: orbitalTray.x + orbitalTray.menuRect.x
+            y: orbitalTray.y + orbitalTray.menuRect.y
+            width: orbitalTray.visible ? orbitalTray.menuRect.width : 0
+            height: orbitalTray.visible ? orbitalTray.menuRect.height : 0
+        }
+        Region { item: historyPopover.visible ? historyPopover : null }
+        Region { item: toastBubble.isShowing ? toastBubble : null }
 
         // Карточки оверлея остаются единственными дополнительными областями,
         // принимающими ввод: незанятая часть прозрачного PanelWindow сквозная.
@@ -173,26 +160,10 @@ PanelWindow {
 
 
 
-    // Закрытие по клику мимо окна
-    MouseArea {
-        anchors.fill: parent
-        z: 10
-        enabled: win.isExpanded || win.historyVisible || orbitalTray.menuOpen
-        onClicked: {
-            if (win.historyVisible) {
-                win.historyVisible = false;
-            } else if (orbitalTray.menuOpen) {
-                orbitalTray.activeMenuHandle = null;
-            } else {
-                win.modeRequested("idle");
-            }
-        }
-    }
-
     FocusScope {
         id: inputFocusScope
         anchors.fill: parent
-        focus: orbitalTray.menuOpen || win.historyVisible || win.isExpanded
+        focus: win.isTargetScreen && (orbitalTray.menuOpen || win.historyVisible || (win.isExpanded && !["chat", "launcher", "modules"].includes(win.mode)))
 
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: (event) => {
@@ -214,7 +185,7 @@ PanelWindow {
         id: orbitalTray
         theme: win.theme
         z: 25
-        visible: (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        visible: (win.replicaScreen?.name === win.screen.name) && !win.isExpanded
         clockEnabled: win.clockEnabled
         statusIcon: win.awaitingConfirmation ? "?"
             : (win.voiceState === "listening" ? "●"
@@ -241,7 +212,7 @@ PanelWindow {
     NotificationToast {
         id: toastBubble
         theme: win.theme
-        isShowing: win.notificationsEnabled && Boolean(win.notifManager?.popupVisible) && (win.replicaScreen.name === win.screen.name) && !win.isExpanded
+        isShowing: win.notificationsEnabled && Boolean(win.notifManager?.popupVisible) && (win.replicaScreen?.name === win.screen.name) && !win.isExpanded
         updateTrigger: win.notifManager?.updateTrigger ?? 0
         notification: win.notifManager?.latestNotification ?? null
         anchorX: replicaBody.x
@@ -269,7 +240,7 @@ PanelWindow {
         id: replicaBody
         z: 30
 
-        visible: win.isTargetScreen || (!win.isExpanded && Math.abs(win.globalX - win.screen.x) < win.width)
+        visible: win.isTargetScreen
 
         x: (win.isExpanded && win.isTargetScreen)
             ? Math.max(12, Math.min(win.width - win.targetWidth - 12, ((win.width - win.targetWidth) / 2) + win.customOffsetX))
@@ -639,7 +610,6 @@ PanelWindow {
             scale: shown ? 1.0 : 0.97
             Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.InOutCubic } }
             Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 250 } }
 
             onOpenModuleRequested: (modId) => win.modeRequested(modId)
             onToggleModuleEnabled: (modId) => win.toggleModuleRequested(modId)
@@ -662,27 +632,23 @@ PanelWindow {
             scale: shown ? 1.0 : 0.97
             Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.InOutCubic } }
             Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 250 } }
 
             onLoaded: {
-                if (item.hasOwnProperty("theme")) {
-                    item.theme = Qt.binding(() => win.theme);
+                const panel = win.moduleItem;
+                if (panel.hasOwnProperty("assistantController")) {
+                    panel.assistantController = win.assistantController;
                 }
-                if (item.hasOwnProperty("notificationsModel")) {
-                    item.notificationsModel = Qt.binding(() => win.notifManager?.history?.values ?? []);
+                if (panel.hasOwnProperty("theme")) {
+                    panel.theme = Qt.binding(() => win.theme);
                 }
-                if (item.hasOwnProperty("interactionHistory")) {
-                    item.interactionHistory = Qt.binding(() => win.interactionHistory);
+                if (panel.hasOwnProperty("notificationsModel")) {
+                    panel.notificationsModel = Qt.binding(() => win.notifManager?.history?.values ?? []);
                 }
-                if (item.hasOwnProperty("awaitingConfirmation")) {
-                    item.awaitingConfirmation = Qt.binding(() => win.awaitingConfirmation);
+                if (panel.hasOwnProperty("interactionHistory")) {
+                    panel.interactionHistory = Qt.binding(() => win.interactionHistory);
                 }
-                if (item.closeRequested) {
-                    item.closeRequested.connect(() => win.modeRequested("idle"));
-                }
-                if (item.clearAllRequested) {
-                    item.clearAllRequested.connect(() => win.notifManager?.clearAll());
-                }
+                if (panel.closeRequested) panel.closeRequested.connect(() => win.modeRequested("idle"));
+                if (panel.clearAllRequested) panel.clearAllRequested.connect(() => win.notifManager?.clearAll());
             }
         }
     }
@@ -692,6 +658,18 @@ PanelWindow {
         || win.awaitingConfirmation
 
     property bool historyVisible: false
+    onIsTargetScreenChanged: {
+        if (!win.isTargetScreen) {
+            win.historyVisible = false;
+            orbitalTray.activeMenuHandle = null;
+        }
+    }
+    onIsExpandedChanged: {
+        if (win.isExpanded) {
+            win.historyVisible = false;
+            orbitalTray.activeMenuHandle = null;
+        }
+    }
 
     Rectangle {
         id: historyPopover
@@ -809,13 +787,25 @@ PanelWindow {
 
     // Слой экранного наложения (нативный inline-перевод поверх строк как в Яндекс/Google по фото)
     Repeater {
+        id: overlayCards
         model: win.screenOverlays.slice(-10)
+        onItemAdded: (index, item) => {
+            const next = win.overlayDelegates.slice();
+            next[index] = item;
+            win.overlayDelegates = next;
+        }
+        onItemRemoved: (index, item) => {
+            const next = win.overlayDelegates.slice();
+            if (next[index] === item) next[index] = null;
+            win.overlayDelegates = next;
+        }
         delegate: Item {
             id: ovCard
             required property var modelData
             readonly property var itemData: modelData
             property bool showSource: false
             property bool copiedFlash: false
+            property alias inlineControls: inlineToolbar
 
             readonly property var lineList: (itemData && itemData.lines && itemData.lines.length !== undefined) ? itemData.lines : []
             readonly property bool isPoint: itemData && itemData.kind === "point"
@@ -824,17 +814,18 @@ PanelWindow {
             readonly property string badgeText: (itemData && itemData.kind === "explain") ? "AI EXPLAIN" : ((itemData && itemData.kind === "ocr") ? "OCR COPY" : "TRANSLATE")
             readonly property real localX: ((itemData && itemData.x) || 0) - win.targetScreen.x
             readonly property real localY: ((itemData && itemData.y) || 0) - win.targetScreen.y
-            readonly property real cardWidth: isInline ? ((itemData && itemData.w) || 240) : Math.max(280, Math.min(440, (itemData && itemData.w) || 360))
-            readonly property real cardHeight: isInline ? ((itemData && itemData.h) || 64) : (ovCol.implicitHeight + 22)
-            readonly property bool onThisScreen:
-                (((itemData && itemData.x) || 0) + (((itemData && itemData.w) || 210) * 0.5)) >= win.targetScreen.x &&
-                (((itemData && itemData.x) || 0) + (((itemData && itemData.w) || 210) * 0.5)) < (win.targetScreen.x + win.targetScreen.width) &&
-                (((itemData && itemData.y) || 0) + (((itemData && itemData.h) || 64) * 0.5)) >= win.targetScreen.y &&
-                (((itemData && itemData.y) || 0) + (((itemData && itemData.h) || 64) * 0.5)) < (win.targetScreen.y + win.targetScreen.height)
+            readonly property real cardWidth: isPoint ? 44 : isInline ? ((itemData && itemData.w) || 240) : Math.max(280, Math.min(440, (itemData && itemData.w) || 360))
+            readonly property real cardHeight: isPoint ? 44 : isInline ? ((itemData && itemData.h) || 64) : (ovCol.implicitHeight + 22)
+            readonly property real anchorX: localX + (isPoint ? 0 : (itemData.w || 210) * 0.5)
+            readonly property real anchorY: localY + (isPoint ? 0 : (itemData.h || 64) * 0.5)
+            readonly property bool onThisScreen: itemData.screen
+                ? itemData.screen === win.targetScreen.name
+                : anchorX >= 0 && anchorX < win.targetScreen.width
+                    && anchorY >= 0 && anchorY < win.targetScreen.height
 
             visible: onThisScreen
-            x: isInline ? localX : Math.max(12, Math.min(win.width - width - 12, localX))
-            y: isInline ? localY : Math.max(12, Math.min(win.height - height - 12, localY))
+            x: isInline ? localX : (isPoint ? localX - width / 2 : Math.max(12, Math.min(win.width - width - 12, localX)))
+            y: isInline ? localY : (isPoint ? localY - height / 2 : Math.max(12, Math.min(win.height - height - 12, localY)))
             width: cardWidth
             height: cardHeight
             z: 980
@@ -883,10 +874,10 @@ PanelWindow {
 
             // Компактная пилюля управления над выделенной областью (для inline)
             Rectangle {
+                id: inlineToolbar
                 visible: ovCard.isInline
-                anchors.right: parent.right
-                anchors.bottom: parent.top
-                anchors.bottomMargin: 4
+                x: Math.max(-ovCard.x, Math.min(ovCard.width - width, win.width - ovCard.x - width))
+                y: ovCard.y >= height + 4 ? -height - 4 : ovCard.height + 4
                 height: 24
                 width: inlineBarRow.implicitWidth + 10
                 radius: 8

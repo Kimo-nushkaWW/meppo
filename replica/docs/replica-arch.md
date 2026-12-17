@@ -163,7 +163,7 @@ entry with the same trigger. The required minimal shape is:
 
 | Module | Owner / public methods |
 | --- | --- |
-| `runtime_server.py` | Unix JSON-lines server; `ReplicaRuntime.handle_command`, `voice_event`, `publish`, `start_recording`, `serve`, `stop`. Socket defaults to `$XDG_STATE_HOME/replica/runtime.sock`; commands are `start`, `stop`, `cancel`, `llm_on`, `llm_off`, `tts_on`, `tts_off`, `status`, `quiet_on`, `quiet_off`, `ping`. |
+| `runtime_server.py` | Unix JSON-lines server; `ReplicaRuntime.handle_command`, `voice_event`, `publish`, `start_recording`, `serve`, `stop`. Socket defaults to `$XDG_STATE_HOME/replica/runtime.sock`; commands are `start`, `stop`, `cancel`, `text_input`, `llm_on`, `llm_off`, `tts_on`, `tts_off`, `status`, `quiet_on`, `quiet_off`, `ping`. |
 | `voice_worker.py` | PipeWire capture, `listen_and_transcribe`, `parse_fast_intent`, `process_with_ai`, fast model lifecycle and architect delegation. |
 | `architect_engine.py` / `architect_prompt.py` | Model session, 7B-to-14B handoff, optional Groq review, the JSON-only architect policy. |
 | `architect_staging.py` / `architect_tools.py` | Validated staging/apply/plugin-QML writes; bounded repository read/search, SearXNG search and lessons. |

@@ -1,11 +1,10 @@
-import os, re, subprocess
+import re
 
-def handle(text: str):
-    t = re.sub(r"[^\w\s]", "", text.lower()).strip()
-    if t in {"переведи экран", "перевод экрана", "translate screen", "переведи надпись", "перевести экран"}:
-        subprocess.Popen(["/etc/profiles/per-user/kimo/bin/replica-overlay", "translate"])
-        return {"intent": "reply", "text": "Выдели область для перевода."}
-    if t in {"убери перевод", "очисти экран", "очисти оверлей", "закрой перевод"}:
-        subprocess.Popen(["/etc/profiles/per-user/kimo/bin/replica-overlay", "clear"])
-        return {"intent": "reply", "text": "Оверлей очищен."}
+
+def handle(text: str) -> dict | None:
+    phrase = re.sub(r"[^\w\s]", "", text.casefold()).strip()
+    if phrase in {"переведи экран", "перевод экрана", "translate screen", "переведи надпись", "перевести экран"}:
+        return {"intent": "ui", "target": "screen_translate", "text": "Выдели область для перевода."}
+    if phrase in {"убери перевод", "очисти экран", "очисти оверлей", "закрой перевод"}:
+        return {"intent": "ui", "target": "clear_overlays", "text": "Оверлей очищен."}
     return None

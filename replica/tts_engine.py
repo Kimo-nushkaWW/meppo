@@ -146,7 +146,7 @@ class TTSEngine:
         self._speaking = False
         self._running = True
         self._model: Path | None = None
-        self._model_checked = False
+        self._next_model_check = 0.0
         self.use_loopback: bool = False
         self.piper_length_scale = env_float("REPLICA_TTS_SPEED", float(PIPER_LENGTH_SCALE), 0.5, 2.0)
         self.pitch_cents = env_float("REPLICA_TTS_PITCH", DEFAULT_PITCH_CENTS, -1_200, 1_200)
@@ -171,9 +171,11 @@ class TTSEngine:
         self.voice_effect_enabled = bool(enabled)
 
     def find_model(self) -> Path | None:
-        if self._model_checked:
+        if self._model and self._model.is_file():
             return self._model
-        self._model_checked = True
+        if time.monotonic() < self._next_model_check:
+            return None
+        self._next_model_check = time.monotonic() + 30
         for directory in MODEL_DIRS:
             if not directory.is_dir():
                 continue
@@ -200,6 +202,8 @@ class TTSEngine:
             return False
         self.stop_speaking()
         with self._condition:
+            if not self._running:
+                return False
             self._queue.extend(phrases)
             self._condition.notify()
         return True
@@ -262,7 +266,10 @@ class TTSEngine:
                 self._speaking = True
             if notify_start:
                 self._notify(True)
-            self._speak_phrase(phrase)
+            try:
+                self._speak_phrase(phrase, generation)
+            except Exception:
+                LOG.exception("TTS playback failed")
             with self._condition:
                 notify_stop = generation == self._generation and not self._queue and self._speaking
                 if notify_stop:
@@ -270,7 +277,7 @@ class TTSEngine:
             if notify_stop:
                 self._notify(False)
 
-    def _speak_phrase(self, phrase: str) -> None:
+    def _speak_phrase(self, phrase: str, generation: int) -> None:
         phrase = normalize_russian_tts(phrase)
         if not phrase:
             return
@@ -278,9 +285,20 @@ class TTSEngine:
         if model is None:
             return
         sample_rate = self._sample_rate(model)
+        processes = []
+
+        def start_process(*args, **kwargs):
+            with self._condition:
+                if generation != self._generation:
+                    raise InterruptedError("Speech cancelled")
+                process = subprocess.Popen(*args, **kwargs)
+                self._active.add(process)
+                processes.append(process)
+                return process
+
         filter_process: subprocess.Popen[bytes] | None = None
         try:
-            piper = subprocess.Popen(
+            piper = start_process(
                 [
                     "piper",
                     "--model",
@@ -303,7 +321,7 @@ class TTSEngine:
             playback_input = piper.stdout
             filter_command = self._voice_filter_command(sample_rate)
             if filter_command:
-                filter_process = subprocess.Popen(
+                filter_process = start_process(
                     filter_command,
                     stdin=piper.stdout,
                     stdout=subprocess.PIPE,
@@ -314,21 +332,19 @@ class TTSEngine:
                 playback_input = filter_process.stdout
             pw_base = ["pw-cat", "--playback", "--raw", "--rate", str(sample_rate), "--channels", "1", "--format", "s16"]
             if self.use_loopback:
-                player_local = subprocess.Popen(
+                player_local = start_process(
                     [*pw_base, "-"],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                player_virtual = subprocess.Popen(
+                player_virtual = start_process(
                     [*pw_base, "--target", "replica_sink", "-"],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
                 players = [player_local, player_virtual]
-                with self._condition:
-                    self._active.update(process for process in (piper, filter_process, *players) if process is not None)
                 piper.stdin.write((phrase + "\n").encode("utf-8"))
                 piper.stdin.close()
                 while True:
@@ -360,7 +376,7 @@ class TTSEngine:
                 player_local.wait()
                 player_virtual.wait()
             else:
-                player = subprocess.Popen(
+                player = start_process(
                     [*pw_base, "-"],
                     stdin=playback_input,
                     stdout=subprocess.DEVNULL,
@@ -368,8 +384,6 @@ class TTSEngine:
                 )
                 if filter_process is not None:
                     filter_process.stdout.close()
-                with self._condition:
-                    self._active.update(process for process in (piper, filter_process, player) if process is not None)
                 piper.stdin.write((phrase + "\n").encode("utf-8"))
                 piper.stdin.close()
                 piper.wait()
@@ -379,8 +393,18 @@ class TTSEngine:
         except OSError as error:
             LOG.debug("Piper playback failed: %s", error)
         finally:
+            for process in processes:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+                for stream in (process.stdin, process.stdout):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except OSError:
+                            pass
             with self._condition:
-                self._active = {process for process in self._active if process.poll() is None}
+                self._active.difference_update(processes)
 
     def _voice_filter_command(self, sample_rate: int) -> list[str] | None:
         if not self.voice_effect_enabled:
@@ -444,4 +468,7 @@ class TTSEngine:
 
     def _notify(self, speaking: bool) -> None:
         if self.on_speaking_change:
-            self.on_speaking_change(speaking)
+            try:
+                self.on_speaking_change(speaking)
+            except Exception:
+                LOG.exception("TTS state callback failed")
