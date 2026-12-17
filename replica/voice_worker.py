@@ -262,6 +262,19 @@ def check_custom_skills(text: str) -> dict | None:
     return None
 
 
+def _run_computer_use_async(cu_mode: str, cu_target: str) -> None:
+    def _worker():
+        try:
+            import computer_use
+            if cu_mode == "qa":
+                res_txt = computer_use.qa_widget(cu_target)
+            else:
+                res_txt = computer_use.run_task(cu_target, live=(cu_mode == "live"))
+            send_event("result", intent="reply", text=res_txt)
+        except Exception as e:
+            send_event("error", message=f"Computer Use: {e}")
+    threading.Thread(target=_worker, daemon=True).start()
+
 def parse_fast_intent(text: str) -> dict | None:
     global pending_item, chat_history
     t_early = re.sub(r"[^\w\s]", "", text.lower()).strip()
@@ -270,11 +283,11 @@ def parse_fast_intent(text: str) -> dict | None:
         if m_qa:
             w_raw = m_qa.group(1).strip()
             w_map = {"чат": "chat", "чата": "chat", "часы": "clock", "таймер": "clock", "уведомления": "notifications", "лаунчер": "launcher", "модули": "modules"}
-            return {"intent": "computer_use", "mode": "qa", "target": w_map.get(w_raw, w_raw)}
+            _run_computer_use_async("qa", w_map.get(w_raw, w_raw)); return {"intent": "reply", "text": "Открываю виджет и анализирую экран..."}
         if t_early.startswith(("покажи на экране ", "где на экране ")):
-            return {"intent": "computer_use", "mode": "guide", "target": text}
+            _run_computer_use_async("guide", text); return {"intent": "reply", "text": "Смотрю на экран..."}
         if t_early.startswith(("нажми на экране ", "кликни на ")):
-            return {"intent": "computer_use", "mode": "live", "target": text}
+            _run_computer_use_async("live", text); return {"intent": "reply", "text": "Выполняю действие на экране..."}
         if any(k in t_early for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
             pending_item = {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"}
             send_event("confirmation_required", awaiting_confirmation=True)
