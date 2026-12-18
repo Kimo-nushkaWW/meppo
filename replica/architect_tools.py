@@ -142,7 +142,7 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
         ])
         qs_path = ""
         try:
-            pids = subprocess.check_output(["pgrep", "-x", "quickshell"], text=True, timeout=2).split()
+            pids = subprocess.check_output(["pgrep", "-f", "quickshell"], text=True, timeout=2).split()
             if pids:
                 env_raw = open(f"/proc/{pids[0]}/environ", "rb").read().split(b"\x00")
                 for item in env_raw:
