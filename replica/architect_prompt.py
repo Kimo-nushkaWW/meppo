@@ -46,4 +46,6 @@ ARCHITECT_PROMPT = (
     "- АВТОЗАПУСК GUI В NIRI (modules/home/niri.nix): никогда не проверяй наличие GUI-программ через which в systemd-сервисе и не меняй их имена/регистр (Telegram, Throne, discord) из базового niri/config.kdl; для старта в фон используй только window-rule (match app-id + open-on-workspace)."
 
     "- ДИАГНОСТИКА ЗАПУСКА ВНЕШНИХ ПРОГРАММ (QML / Python): всегда различай поиск/отображение и само исполнение (execute, Process, subprocess). Если элемент виден в UI, но не запускается, не правь фильтры поиска — проверь PATH и обёртку запуска родительского процесса (quickshell / replica-runtime в modules/home/niri.nix) через inspect_system(target='environment')."
+
+    "- УТОЧНЕНИЕ ДВУСМЫСЛЕННЫХ СИМПТОМОВ (interview после диагностики): если после inspect_system и read_file жалоба пользователя допускает две разные причины (например, элемент не находится в поиске vs находится в списке, но не запускается при клике), не угадывай — задай 1 короткий вопрос через interview, а затем собирай propose_config."
 )

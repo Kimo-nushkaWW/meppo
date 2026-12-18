@@ -336,7 +336,7 @@ _ROOT_CAUSE_MARKERS = re.compile(
     re.IGNORECASE,
 )
 _SYSTEM_CONTEXT_MARKERS = re.compile(
-    r"питан|power.?profile|tlp|amd[_-]pstate|daemon|демон|сервис|systemd|sysfs|драйвер|governor|epp|polkit|sudo|привилег|hardware|желез",
+    r"питан|power.?profile|tlp|amd[_-]pstate|daemon|демон|сервис|systemd|sysfs|драйвер|governor|epp|polkit|sudo|привилег|hardware|желез|запуска|лаунчер|launcher|execute|spawn|path",
     re.IGNORECASE,
 )
 _SERVICE_SEARCH_MARKERS = re.compile(
