@@ -140,6 +140,23 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
             "$ pkcheck --version",
             _inspect_command(["pkcheck", "--version"]) if shutil.which("pkcheck") else "pkcheck: не найден",
         ])
+        qs_path = ""
+        try:
+            pids = subprocess.check_output(["pgrep", "-x", "quickshell"], text=True, timeout=2).split()
+            if pids:
+                env_raw = open(f"/proc/{pids[0]}/environ", "rb").read().split(b"\x00")
+                for item in env_raw:
+                    if item.startswith(b"PATH="):
+                        qs_path = item[5:].decode("utf-8", "replace")
+                        break
+        except Exception:
+            pass
+        if qs_path:
+            user_prof = f"/etc/profiles/per-user/{os.environ.get('USER', '')}/bin"
+            missing_dirs = [d for d in (user_prof, "/run/current-system/sw/bin") if d and d not in qs_path.split(":")]
+            lines.append(f"quickshell PATH: {qs_path}")
+            if missing_dirs:
+                lines.append(f"quickshell PATH missing NixOS profile dirs: {', '.join(missing_dirs)}")
         return "\n".join(lines)[:5000]
 
     clean_query = str(query or "").strip()
