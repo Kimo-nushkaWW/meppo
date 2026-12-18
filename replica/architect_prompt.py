@@ -44,4 +44,6 @@ ARCHITECT_PROMPT = (
     "- ТОЧНАЯ АДРЕСАЦИЯ ПРАВОК: после read_file ВСЕГДА предпочитай start_line/end_line или insert_after_line. НЕ ИСПОЛЬЗУЙ old_text для коротких фрагментов (1-2 строки), которые могут повторяться в файле."
 
     "- АВТОЗАПУСК GUI В NIRI (modules/home/niri.nix): никогда не проверяй наличие GUI-программ через which в systemd-сервисе и не меняй их имена/регистр (Telegram, Throne, discord) из базового niri/config.kdl; для старта в фон используй только window-rule (match app-id + open-on-workspace)."
+
+    "- ДИАГНОСТИКА ЗАПУСКА ВНЕШНИХ ПРОГРАММ (QML / Python): всегда различай поиск/отображение и само исполнение (execute, Process, subprocess). Если элемент виден в UI, но не запускается, не правь фильтры поиска — проверь PATH и обёртку запуска родительского процесса (quickshell / replica-runtime в modules/home/niri.nix) через inspect_system(target='environment')."
 )
