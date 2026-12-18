@@ -10,6 +10,23 @@ ColumnLayout {
 
     signal closeRequested()
 
+    function launchEntry(entry) {
+        if (!entry) return;
+        let cmd = [];
+        if (entry.command && entry.command.length > 0) {
+            for (let i = 0; i < entry.command.length; i++) {
+                let part = String(entry.command[i]);
+                if (!/^%[fFuUdDnNickvm]$/.test(part)) cmd.push(part);
+            }
+        }
+        if (cmd.length > 0) {
+            Quickshell.execDetached(["niri", "msg", "action", "spawn", "--"].concat(cmd));
+        } else {
+            entry.execute();
+        }
+    }
+
+
     Component.onCompleted: {
         searchInput.text = "";
         updateFilter();
@@ -148,7 +165,7 @@ ColumnLayout {
                 hoverEnabled: true
                 onEntered: appList.currentIndex = appRow.index
                 onClicked: {
-                    modelData.execute();
+                    launcher.launchEntry(modelData);
                     launcher.closeRequested();
                 }
             }

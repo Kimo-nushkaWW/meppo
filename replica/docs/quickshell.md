@@ -215,3 +215,7 @@ built-in registry.
 The writer clamps width to 280–700 and height to 240–650. Keep the module root a
 `ColumnLayout`, declare `property var theme: ({})`, expose `signal closeRequested()`, use Monocraft and Matugen theme tokens (`theme.surface`, `theme.surface_container`, `theme.surface_container_high`, `theme.primary`, `theme.secondary`, `theme.foreground`, `theme.muted`, `theme.border`, `theme.outline`, `theme.error` with dark fallbacks), and leave screen/focus/layer
 ownership to `ScreenOverlay.qml`.
+
+## Запуск приложений из DesktopEntry в Niri
+- В Quickshell метод `DesktopEntry.execute()` наследует внутреннее Qt-окружение `.quickshell-wrapped`, из-за чего Electron/Chromium-приложения (например, `codium`) могут молча не запускаться.
+- Для надёжного запуска любых `.desktop`-записей в Niri используй `Quickshell.execDetached(["niri", "msg", "action", "spawn", "--"].concat(cmd))`, отфильтровав field codes (`%f`, `%F`, `%u`, `%U`) из `entry.command`.
