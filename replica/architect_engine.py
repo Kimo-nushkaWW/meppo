@@ -364,7 +364,7 @@ def _root_cause_gap(task: str, read_complete_paths: set[str], read_paths: set[st
         gaps.append("найди по репозиторию конфигурацию демонов и прежние CLI")
     if system_task and not any(_PRIVILEGE_SEARCH_MARKERS.search(query) for query in search_queries):
         gaps.append("проверь polkit/sudo и непривилегированный контекст quickshell/replica-runtime")
-    return "Расследование первопричины ещё не завершено: " + "; ".join(gaps) + "."
+    return ("Расследование первопричины ещё не завершено: " + "; ".join(gaps) + ".") if gaps else ""
 
 
 def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_steps: list | None = None,
