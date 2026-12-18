@@ -692,7 +692,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 cur_goal = " | ".join(x for x in [str(parsed.get("desc") or "").strip(), str(parsed.get("confirm_text") or "").strip(), str(continuation_task or "").strip()] if x)
                 env_diag = str(investigation.get("environment_output", ""))
                 only_qml = bool(previews) and all(str(pr.get("file", "")).endswith(".qml") for pr in previews)
-                has_nix_fix = any(str(s.get("path", "")).startswith("modules/") for s in applied_steps)
+                has_nix_fix = any(str(s.get("path", "") if isinstance(s, dict) else s).startswith("modules/") for s in applied_steps)
                 if "missing NixOS profile dirs" in env_diag and only_qml and not has_nix_fix:
                     if re.search(r"(?:запуска|запустить|открыва|execute|spawn|выполн)", user_text, re.IGNORECASE):
                         messages += [
