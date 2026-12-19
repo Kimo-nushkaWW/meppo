@@ -1,13 +1,18 @@
-{hostName ? "sicily", ...}: {
+{hostName ? "sicily", pkgs, ...}: {
   networking = {
     inherit hostName;
     networkmanager = {
       enable = true;
       settings = {
-        connectivity.uri = "http://nmcheck.gnome.org/check_network_status.txt";
+        connectivity = {
+          uri = "http://nmcheck.gnome.org/check_network_status.txt";
+          interval = 60;
+        };
       };
     };
   };
+
+  environment.systemPackages = [ pkgs.captive-browser ];
 
   networking.firewall = {
     enable = true;
