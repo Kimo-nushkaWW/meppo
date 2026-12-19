@@ -30,7 +30,7 @@ ColumnLayout {
         var idx = rawLine.indexOf("\t");
         var entryId = idx > 0 ? rawLine.slice(0, idx) : "";
         var body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
-        var m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)\s*\]\]/i);
+        var m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)(?:\s+\d+x\d+)?\s*\]\]/i);
         if (!entryId || !m) return "";
         var ext = m[1].toLowerCase();
         var out = "/tmp/replica-clip-" + entryId + "." + ext;

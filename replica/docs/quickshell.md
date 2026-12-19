@@ -226,3 +226,7 @@ ownership to `ScreenOverlay.qml`.
 ## Регистрация панелей в shell.qml
 - Любой новый виджет в `replica/modules/*.qml`, который должен открываться через `quickshell ipc call replica toggle <id>`, обязан быть добавлен в массив модулей в `replica/shell.qml` (или `custom_modules.json`) с соответствующим `id` и `file`.
 - Внутри `delegate` у `ListView` всегда задавай явный `height` (и `width: listView.width`), а не `Layout.preferredHeight` — `ListView` не является `Layout` и игнорирует `Layout.*` свойства.
+
+## Асинхронные процессы и файлы в QML (Process vs execDetached)
+- Не используй `Quickshell.execDetached` для генерации файлов (превью изображений, кеша), которые сразу читаются в `Image.source` — QML откроет пустой/недописанный файл до завершения команды.
+- Для подготовки файлов перед отображением используй `Process` (`onExited`) или выполняй декодирование внутри одного `sh -c` процесса перед выдачей списка в `StdioCollector`.
