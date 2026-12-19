@@ -448,21 +448,58 @@ def _read_lessons() -> list:
         return []
 
 
+def _infer_lesson_topic(text: str) -> str:
+    low = text.casefold()
+    if re.search(r"\b(?:tlp|power-profiles-daemon|amd_pstate|питан|батаре|энерг)\b", low):
+        return "Питание"
+    if re.search(r"\b(?:niri|config\.kdl|window-rule|spawn-at-startup|воркспейс)\b", low):
+        return "Niri"
+    if re.search(r"\b(?:quickshell|\.qml|qmllint|лаунчер|виджет)\b", low):
+        return "Quickshell / QML"
+    if re.search(r"\b(?:networkmanager|wifi|wi-fi|сеть|интернет|firewall|bluetooth|audio|pipewire)\b", low):
+        return "Сеть / Система"
+    if re.search(r"\b(?:\.nix|nixos|home-manager|flake|dev\.nix|services\.nix|hardware\.nix)\b", low):
+        return "NixOS"
+    if re.search(r"\b(?:\.py|python|insert_after_line|runtime_server|voice_worker|architect_)\b", low):
+        return "Python"
+    return "Общее"
+
+
 def load_lessons(task: str = "", max_lessons: int = 6) -> list:
     lessons = _read_lessons()
-    keywords = set(re.findall(r"[\w]+", task.casefold()))
+    keywords = {w for w in re.findall(r"[\w]+", task.casefold()) if len(w) >= 4}
     extensions = set(re.findall(r"\.(?:py|qml|kdl|nix)\b", task.casefold()))
 
     def relevance(item: str) -> int:
         content = item.casefold()
-        words = set(re.findall(r"[\w]+", content))
-        return sum(3 for extension in extensions if extension in content) + sum(
-            1 for word in keywords & words if len(word) >= 4
-        )
+        if content.startswith("[общее]"):
+            return 2
+        words = {w for w in re.findall(r"[\w]+", content) if len(w) >= 4}
+        return sum(3 for extension in extensions if extension in content) + len(keywords & words)
 
-    return sorted(reversed(lessons), key=relevance, reverse=True)[:max(0, max_lessons)]
+    filtered = []
+    for item in reversed(lessons):
+        score = relevance(item)
+        if item.lstrip().startswith("[") and score == 0:
+            continue
+        filtered.append((score, item))
+    filtered.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in filtered[:max(0, max_lessons)]]
 
 
+def save_lesson(lesson_text: str) -> None:
+    if not isinstance(lesson_text, str):
+        return
+    clean = re.sub(r"(?:строка|line)\s+\d+", "строка", re.sub(r"\s+", " ", lesson_text).strip(), flags=re.IGNORECASE)[:500]
+    if len(clean) < 12 or re.match(r"^Пользователь отменил действие\s+\x27propose_(?:shell|skill)\x27\.?$", clean):
+        return
+    if not clean.startswith("["):
+        clean = f"[{_infer_lesson_topic(clean)}] {clean}"
+    os.makedirs(_cfg("STATE_DIR", STATE_DIR), exist_ok=True)
+    lessons = _read_lessons()
+    if clean not in lessons:
+        with open(_cfg("LESSONS_FILE", LESSONS_FILE), "w", encoding="utf-8") as target:
+            json.dump((lessons + [clean])[-25:], target, ensure_ascii=False, indent=2)
 def save_lesson(lesson_text: str) -> None:
     if not isinstance(lesson_text, str):
         return
