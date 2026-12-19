@@ -52,4 +52,6 @@ ARCHITECT_PROMPT = (
     "- СТРОГИЕ ГРАНИЦЫ ПРАВОК И WAYLAND-СЕССИЯ: меняй ТОЛЬКО файлы, напрямую относящиеся к текущей задаче, не отключая соседние сервисы на отдельных хостах. Учитывай, что в минимальном Niri без GNOME/KDE системные демоны не имеют встроенных GUI-хендлеров — если событие требует уведомления или открытия окна/браузера, нужен явный хук в пользовательскую сессию (DBUS_SESSION_BUS_ADDRESS, WAYLAND_DISPLAY)."
 
     "- НОВЫЕ QML-ВИДЖЕТЫ (qmllint): чтобы избежать ошибки Unqualified access, в начале нового .qml ставь pragma ComponentBehavior: Bound, обращайся к свойствам/функциям корня только через явный корневой id (root.*), а в delegate объявляй required property var modelData и required property int index."
+
+    "- РЕГИСТРАЦИЯ НОВЫХ QML-ПАНЕЛЕЙ: создавая новый файл в replica/modules/*.qml или привязывая quickshell ipc call replica toggle <id>, обязательно проверь и зарегистрируй этот <id> и путь file в списке модулей replica/shell.qml (или custom_modules.json), иначе toggle не откроет панель."
 )

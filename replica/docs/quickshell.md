@@ -222,3 +222,6 @@ ownership to `ScreenOverlay.qml`.
 
 ## Правила qmllint для новых QML-компонентов (Unqualified access)
 - В начале любого нового `.qml`-файла указывай `pragma ComponentBehavior: Bound` и всегда обращайся к свойствам/методам корня через явный корневой `id` (например, `root.theme`, `root.closeRequested()`), а внутри `delegate` объявляй `required property var modelData` и `required property int index`.
+
+## Регистрация панелей в shell.qml
+- Любой новый виджет в `replica/modules/*.qml`, который должен открываться через `quickshell ipc call replica toggle <id>`, обязан быть добавлен в массив модулей в `replica/shell.qml` (или `custom_modules.json`) с соответствующим `id` и `file`.
