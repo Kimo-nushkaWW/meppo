@@ -27,16 +27,43 @@ ColumnLayout {
     }
 
     function previewUrl(rawLine) {
-        var idx = rawLine.indexOf("\t");
-        var entryId = idx > 0 ? rawLine.slice(0, idx) : "";
-        var body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
-        var m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)(?:\s+\d+x\d+)?\s*\]\]/i);
+        const idx = rawLine.indexOf("\t");
+        const entryId = idx > 0 ? rawLine.slice(0, idx) : "";
+        const body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
+        const m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)(?:\s+\d+x\d+)?\s*\]\]/i);
         if (!entryId || !m) return "";
-        var ext = m[1].toLowerCase();
-        var out = "/tmp/replica-clip-" + entryId + "." + ext;
-        Quickshell.execDetached(["sh", "-c", "[ -s \"$2\" ] || printf %s \"$1\" | cliphist decode > \"$2\"", "sh", entryId, out]);
-        return "file://" + out;
+        const ext = m[1].toLowerCase();
+        const out = "/tmp/replica-clip-" + entryId + "." + ext;
+        return root.decodedImages[entryId] === true ? "file://" + out : "";
     }
+
+    property var decodedImages: ({})
+    property string rawListText: ""
+
+    function decodeImagesBatch(rawText) {
+        const lines = rawText ? rawText.split("\n") : [];
+        let cmds = [];
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
+            const idx = line.indexOf("\t");
+            const entryId = idx > 0 ? line.slice(0, idx) : "";
+            const body = idx > 0 ? line.slice(idx + 1) : line;
+            const m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)(?:\s+\d+x\d+)?\s*\]\]/i);
+            if (entryId && m) {
+                const ext = m[1].toLowerCase();
+                const out = "/tmp/replica-clip-" + entryId + "." + ext;
+                cmds.push('[ -s "' + out + '" ] || { printf %s "' + entryId + '" | cliphist decode > "' + out + '"; }');
+            }
+        }
+        if (cmds.length > 0) {
+            decoderProc.command = ["sh", "-c", cmds.join(" && ")];
+            decoderProc.running = true;
+        } else {
+            root.decodedImages = {};
+            root.items = lines;
+        }
+    }
+
     onVisibleChanged: {
         if (root.visible) {
             root.query = "";
@@ -57,9 +84,27 @@ ColumnLayout {
         command: ["cliphist", "list"]
         stdout: StdioCollector {
             onStreamFinished: {
-                const raw = (this.text || "").trim();
-                root.items = raw ? raw.split("\n") : [];
+                root.rawListText = this.text || "";
+                root.decodeImagesBatch(root.rawListText);
             }
+        }
+    }
+
+    Process {
+        id: decoderProc
+        command: ["true"]
+        onExited: (exitCode, exitStatus) => {
+            const raw = root.rawListText;
+            const lines = raw ? raw.trim().split("\n") : [];
+            let map = {};
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const idx = line.indexOf("\t");
+                const entryId = idx > 0 ? line.slice(0, idx) : "";
+                if (entryId) map[entryId] = true;
+            }
+            root.decodedImages = map;
+            root.items = lines;
         }
     }
 
