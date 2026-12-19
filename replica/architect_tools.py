@@ -57,6 +57,15 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
                 ["journalctl", "--user", "-u", "replica-runtime.service", "-n", "40", "--no-pager"]
             )[:3500]
         chunks = []
+        if q in {"quickshell", "qs"}:
+            qs_log = "/tmp/quickshell.log"
+            if os.path.exists(qs_log):
+                try:
+                    tail_lines = open(qs_log, encoding="utf-8", errors="replace").readlines()[-60:]
+                    if tail_lines:
+                        chunks.append("$ tail -n 60 /tmp/quickshell.log" + chr(10) + "".join(tail_lines).strip())
+                except OSError as error:
+                    chunks.append(f"Не удалось прочитать /tmp/quickshell.log: {error}")
         if q in {"quickshell", "qs"} and shutil.which("qs"):
             chunks.append("$ qs -p /home/kimo/meppo/replica log" + chr(10) + _inspect_command(["qs", "-p", "/home/kimo/meppo/replica", "log"]))
         unit_out = _inspect_command(["journalctl", "--user", "-u", q, "-n", "40", "--no-pager"])
