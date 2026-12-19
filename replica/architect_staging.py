@@ -13,7 +13,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import io
 import textwrap
+import tokenize
 import threading
 import time
 
@@ -174,6 +176,18 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
             return False, f"Некорректная строка вставки {insert_after_line} в {rel_path}; допустимо 0..{len(lines)}.", "", ""
         if insert_after_line and lines[insert_after_line - 1].rstrip("\r\n").rstrip().endswith(":") and re.match(r"^(elif\s|else\s*:|except(?:\s|:)|finally\s*:)", _first_nonempty(new_text)):
             return False, f"Строка {insert_after_line} — заголовок блока с ':'. Нельзя вставлять ветку elif/else сразу после заголовка; вставь код после последней строки предыдущей ветки или используй start_line..end_line", "", ""
+        if insert_after_line and rel_path.endswith(".py"):
+            depth = 0
+            try:
+                for tok in tokenize.generate_tokens(io.StringIO("".join(lines[:insert_after_line])).readline):
+                    if tok.type == tokenize.OP and tok.string in ("(", "["):
+                        depth += 1
+                    elif tok.type == tokenize.OP and tok.string in (")", "]"):
+                        depth -= 1
+            except tokenize.TokenError:
+                depth = 1
+            if depth > 0:
+                return False, f"Строка {insert_after_line} в {rel_path} находится внутри незакрытой скобки ( или [ — укажи строку после закрывающей скобки или используй start_line..end_line.", "", ""
         reference = next((line for line in reversed(lines[:insert_after_line]) if line.strip()), "")
         indent = reference[:len(reference) - len(reference.lstrip())]
         if reference.rstrip("\r\n").rstrip().endswith(":"):

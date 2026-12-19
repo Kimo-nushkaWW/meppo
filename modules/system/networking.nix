@@ -1,7 +1,12 @@
 {hostName ? "sicily", ...}: {
   networking = {
     inherit hostName;
-    networkmanager.enable = true;
+    networkmanager = {
+      enable = true;
+      settings = {
+        connectivity.uri = "http://nmcheck.gnome.org/check_network_status.txt";
+      };
+    };
   };
 
   networking.firewall = {
