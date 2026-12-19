@@ -92,6 +92,11 @@ def _validate_source(path: str, content: str) -> str:
         return ""
     if extension == ".qml" and re.search(r"delegate\s*:\s*(?:Rectangle|Item|Row|Column|MouseArea)\s*\{[^{}]{0,400}Layout\.preferredHeight", content, re.S):
         return "Ошибка QML: внутри delegate у ListView нельзя использовать Layout.preferredHeight (ListView игнорирует Layout.* и высота элементов станет 0). Используй явный height!"
+    if extension == ".qml":
+        for comp_id in re.findall(r"\bComponent\s*\{\s*id\s*:\s*([a-z][A-Za-z0-9_]*)", content):
+            tag = comp_id[0].upper() + comp_id[1:]
+            if re.search(rf"\b{tag}\s*\{{", content):
+                return f"Ошибка QML: Component {{ id: {comp_id} }} нельзя вызывать как тег {tag} {{ }} (он не является QML-типом). Используй inline-элемент, Repeater или Loader."
     commands = {
         ".qml": ("qmllint", "-E"),
         ".kdl": ("niri", "validate", "-c"),

@@ -230,3 +230,4 @@ ownership to `ScreenOverlay.qml`.
 ## Асинхронные процессы и файлы в QML (Process vs execDetached)
 - Не используй `Quickshell.execDetached` для генерации файлов (превью изображений, кеша), которые сразу читаются в `Image.source` — QML откроет пустой/недописанный файл до завершения команды.
 - Для подготовки файлов перед отображением используй `Process` (`onExited`) или выполняй декодирование внутри одного `sh -c` процесса перед выдачей списка в `StdioCollector`.
+- В QML `Component { id: myButton ... }` НЕ создаёт новый тег `MyButton { }` — для повторяющихся кнопок используй `Repeater` с `model` или обычные `Rectangle`.

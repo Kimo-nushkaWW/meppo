@@ -1,2 +1,13 @@
 [
+  {
+    "id": "custom_powermenu",
+    "name": "МЕНЮ ПИТАНИЯ",
+    "desc": "Панель выключения, перезагрузки, блокировки и спящ",
+    "type": "panel",
+    "file": "modules/CustomPowermenu.qml",
+    "w": 360,
+    "h": 320,
+    "enabled": true,
+    "pinned": false
+  }
 ]

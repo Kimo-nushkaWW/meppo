@@ -5,5 +5,6 @@
   "[Python] При вставке через insert_after_line запрещено указывать строку-заголовок блока с двоеточием (if, elif, def, class), если ты добавляешь новую ветку elif/else или новую функцию — вставляй после последней строки тела предыдущего блока.",
   "[Python] При добавлении новой логики не удаляй существующие импорты, инициализацию self.tts и рабочие ветки if/elif.",
   "[Питание] Проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов: TLP и power-profiles-daemon нельзя включать одновременно.",
-  "NixOS: проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов. TLP и power-profiles-daemon нельзя включать одновременно."
+  "NixOS: проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов. TLP и power-profiles-daemon нельзя включать одновременно.",
+  "[Общее] Пользователь отменил действие 'power'."
 ]

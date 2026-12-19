@@ -76,7 +76,7 @@
   };
 in {
   home.packages = with pkgs; [
-    discord
+    vesktop
     telegram-desktop
     pulseaudio
     playerctl
