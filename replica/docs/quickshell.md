@@ -219,3 +219,6 @@ ownership to `ScreenOverlay.qml`.
 ## Запуск приложений из DesktopEntry в Niri
 - В Quickshell метод `DesktopEntry.execute()` наследует внутреннее Qt-окружение `.quickshell-wrapped`, из-за чего Electron/Chromium-приложения (например, `codium`) могут молча не запускаться.
 - Для надёжного запуска любых `.desktop`-записей в Niri используй `Quickshell.execDetached(["niri", "msg", "action", "spawn", "--"].concat(cmd))`, отфильтровав field codes (`%f`, `%F`, `%u`, `%U`) из `entry.command`.
+
+## Правила qmllint для новых QML-компонентов (Unqualified access)
+- В начале любого нового `.qml`-файла указывай `pragma ComponentBehavior: Bound` и всегда обращайся к свойствам/методам корня через явный корневой `id` (например, `root.theme`, `root.closeRequested()`), а внутри `delegate` объявляй `required property var modelData` и `required property int index`.
