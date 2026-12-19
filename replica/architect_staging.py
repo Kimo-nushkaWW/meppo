@@ -90,6 +90,8 @@ def _validate_source(path: str, content: str) -> str:
         except ValueError as error:
             return f"Ошибка JSON: {error}"
         return ""
+    if extension == ".qml" and re.search(r"delegate\s*:\s*(?:Rectangle|Item|Row|Column|MouseArea)\s*\{[^{}]{0,400}Layout\.preferredHeight", content, re.S):
+        return "Ошибка QML: внутри delegate у ListView нельзя использовать Layout.preferredHeight (ListView игнорирует Layout.* и высота элементов станет 0). Используй явный height!"
     commands = {
         ".qml": ("qmllint", "-E"),
         ".kdl": ("niri", "validate", "-c"),
