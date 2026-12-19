@@ -1,8 +1,8 @@
 [
   {
     "id": "custom_powermenu",
-    "name": "МЕНЮ ПИТАНИЯ",
-    "desc": "Панель выключения, перезагрузки, блокировки и спящ",
+    "name": "POWER MENU",
+    "desc": "Shutdown, reboot, lock and sleep panel",
     "type": "panel",
     "file": "modules/CustomPowermenu.qml",
     "w": 360,

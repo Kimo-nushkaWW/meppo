@@ -116,7 +116,7 @@ binds {
     Mod+Space { spawn "quickshell" "ipc" "call" "replica" "toggleMenu"; }
     Mod+Escape { spawn "qylock-lock"; }
     Mod+V { spawn "quickshell" "ipc" "call" "replica" "toggle" "clipboard"; }
-    Mod+X { spawn "quickshell" "ipc" "call" "replica" "toggle" "modules"; }
+    Mod+X { spawn "quickshell" "ipc" "call" "replica" "toggleMenu"; }
     Mod+D { spawn "quickshell" "ipc" "call" "replica" "toggleVoice";}
     Mod+Alt+X { spawn "quickshell" "ipc" "call" "replica" "cancel"; }
 
