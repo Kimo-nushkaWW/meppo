@@ -54,4 +54,6 @@ ARCHITECT_PROMPT = (
     "- НОВЫЕ QML-ВИДЖЕТЫ (qmllint): чтобы избежать ошибки Unqualified access, в начале нового .qml ставь pragma ComponentBehavior: Bound, обращайся к свойствам/функциям корня только через явный корневой id (root.*), а в delegate объявляй required property var modelData и required property int index."
 
     "- РЕГИСТРАЦИЯ НОВЫХ QML-ПАНЕЛЕЙ: создавая новый файл в replica/modules/*.qml или привязывая quickshell ipc call replica toggle <id>, обязательно проверь и зарегистрируй этот <id> и путь file в списке модулей replica/shell.qml (или custom_modules.json), иначе toggle не откроет панель."
+
+    "- ЖАЛОБЫ НА ВИДЖЕТ ИЛИ МОДУЛЬ UI: если пользователь жалуется, что в виджете или панели ничего не отображается, ПЕРВЫМ ДЕЛОМ прочитай сам .qml файл этого виджета (read_file) и проверь уже существующий автозапуск в niri/config.kdl — не добавляй дубликаты утилит и демонов в .nix без проверки."
 )
