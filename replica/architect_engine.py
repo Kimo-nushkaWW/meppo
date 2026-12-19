@@ -109,7 +109,7 @@ def _get_cloud_providers() -> list[dict]:
         providers.append({
             "name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
             "keys": groq_keys,
-            "models": _split_values(setting("REPLICA_GROQ_MODELS")) or ["openai/gpt-oss-120b"],
+            "models": _split_values(setting("REPLICA_GROQ_MODELS")) or ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
             "history_limit": GROQ_READ_HISTORY_CHAR_LIMIT, "max_tokens": 3500,
             "reasoning_effort": "low",
         })
@@ -267,6 +267,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 continue
             request_messages = [dict(message) for message in messages]
             _compact_read_history(request_messages, provider["history_limit"])
+            if request_messages and request_messages[-1].get("role") == "assistant":
+                request_messages.append({"role": "user", "content": "Продолжай."})
             payload = {
                 "model": model, "messages": request_messages, "temperature": temperature,
                 "max_tokens": provider["max_tokens"],
