@@ -453,7 +453,16 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         lessons = load_lessons(user_text)
         lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ ---\n- " + "\n- ".join(lessons) if lessons else ""
         host_context = f"{HOST_CONTEXT} Локальные наблюдения: {hardware_context()}"
-        system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}" + lessons_block
+        docs = Path(REPO_DIR) / "replica" / "docs"
+        doc_index = ", ".join(p.name for p in sorted(docs.glob("*.md")))[:1500]
+        shell = Path(REPO_DIR) / "replica" / "shell.qml"
+        try:
+            shell_text = shell.read_text(encoding="utf-8")
+            modules = re.findall(r'file:\s*"(modules/[^"\n]+\.qml)"', shell_text)
+        except OSError:
+            modules = []
+        index = f"\nМодули shell: {', '.join(modules)[:1500]}. Документация replica/docs/: {doc_index}. Читай нужное по запросу."
+        system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
         messages = [{"role": "system", "content": system_prompt}] + (dialog_history[-4:] if (_continuation_plan or _handoff_package) else []) + [{"role": "user", "content": request}]
         read_in_session = set(_pre_read or ())
@@ -524,16 +533,22 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 inspect_results[inspect_target] = result
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат read-only диагностики системы:\n" + result + "\nТеперь проанализируй результат; при необходимости перейди к read_file, затем propose_config, либо ответь через reply. После диагностики разрешён interview только для уточнения пользовательского поведения."}]
                 continue
-            if intent == "read_file" and isinstance(parsed.get("files"), list):
+            if intent in {"read_file", "read_files"} and isinstance(parsed.get("files"), list):
                 read_calls += 1
                 if read_calls > 8:
                     messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит чтений файлов (8) в этой сессии исчерпан! У тебя уже есть весь нужный код выше — немедленно переходи к propose_config или reply."}]
                     continue
                 files = []
+                if len(parsed["files"]) > 8:
+                    files.append("За один вызов доступны первые 8 файлов; запроси остальные отдельно.")
                 line = parsed.get("start_line", 1)
                 start_line = max(1, line) if type(line) is int else 1
                 budget = READ_FILE_CHAR_LIMIT
-                for rel_path in parsed["files"][:3]:
+                requested_files = parsed["files"][:8]
+                for rel_path in requested_files:
+                    if not isinstance(rel_path, str):
+                        files.append("(путь должен быть строкой)")
+                        continue
                     if full_path := _resolve_repo_file(rel_path):
                         if _is_binary_file(full_path):
                             files.append(f"=== {rel_path} === (бинарный файл, пропущен)")
@@ -542,7 +557,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         lines = data.decode("utf-8", errors="replace").splitlines(keepends=True)
                         read_hashes[full_path] = hashlib.sha256(data).hexdigest()
                         read_in_session.add(os.path.realpath(full_path))
-                        chunk, end_line = _format_numbered_lines(lines, start_line, budget // max(1, len(parsed["files"][:3])))
+                        chunk, end_line = _format_numbered_lines(lines, start_line, budget // max(1, len(requested_files)))
                         if end_line >= len(lines):
                             read_complete_paths.add(os.path.realpath(full_path))
                         note = f"\n[Показаны строки {start_line}-{end_line} из {len(lines)}. Для продолжения вызови read_file с start_line={end_line + 1}]" if end_line < len(lines) else ""
@@ -612,8 +627,15 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         invalid = f"Прочитай актуальный файл {rel_path} через read_file."
                         break
                     prior_entry = staged_by_file.get(full_path)
+                    block_mode = "old_block" in change or "new_block" in change
+                    if block_mode and ("old_block" not in change or "new_block" not in change):
+                        invalid = "Укажи оба поля old_block и new_block (для удаления new_block может быть пустым)."
+                        break
+                    if block_mode and ("old_text" in change or "new_text" in change or any(key in change for key in ("start_line", "end_line", "insert_after_line", "create_file"))):
+                        invalid = "Не смешивай old_block/new_block с другими режимами правки."
+                        break
                     ok, info, content, source_hash = validate_and_stage_config(
-                        rel_path, change.get("old_text", ""), change.get("new_text", ""),
+                        rel_path, change.get("old_block", change.get("old_text", "")), change.get("new_block", change.get("new_text", "")),
                         change.get("start_line"), change.get("end_line"), change.get("insert_after_line"),
                         create_file, prior_entry[2] if prior_entry else None, defer_validation=True,
                     )
@@ -699,7 +721,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 only_qml = bool(previews) and all(str(pr.get("file", "")).endswith(".qml") for pr in previews)
                 has_nix_fix = any(str(s.get("path", "") if isinstance(s, dict) else s).startswith("modules/") for s in applied_steps)
                 if "missing NixOS profile dirs" in env_diag and only_qml and not has_nix_fix:
-                    if re.search(r"(?:запуска|запустить|открыва|execute|spawn|выполн)", user_text, re.IGNORECASE):
+                    if re.search(r"\b(?:запуска|запустить|открыва|execute|spawn|выполн)\b", user_text, re.IGNORECASE):
                         messages += [
                             {"role": "assistant", "content": raw},
                             {"role": "user", "content": "Проверка отклонила патч:\nВ environment_output зафиксировано, что в PATH процесса quickshell отсутствуют профили NixOS (missing NixOS profile dirs). Правка только QML-файла не решит запуск внешних бинарников — проверь обёртку запуска и PATH в modules/home/niri.nix!\nИсправь причину и представь новый патч целиком."},
@@ -730,7 +752,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed["_continuation_depth"] = _continuation_depth
             if intent == "reply":
                 rep_txt = str(parsed.get("text", ""))
-                if not applied_steps and re.search(r"(?:я\s+)?(?:исправил|настроил|обновил|добавил|изменил|починил|переключил|внедрил|создал|удалил)", rep_txt, re.IGNORECASE):
+                if not applied_steps and re.search(r"\b(?:я\s+)?(?:исправил|настроил|обновил|добавил|изменил|починил|переключил|внедрил|создал|удалил)\b", rep_txt, re.IGNORECASE):
                     messages += [
                         {"role": "assistant", "content": raw},
                         {"role": "user", "content": "ОШИБКА: ты ещё НЕ внёс никаких изменений в файлы (propose_config не вызывался и не подтверждался). Запрещено отвечать через reply, что ты что-то исправил или настроил! Сформируй реальный propose_config (или propose_shell) для изменения файлов."}

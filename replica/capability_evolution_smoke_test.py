@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import architect_engine
 import architect_staging
 import architect_tools
+import architect_validation
 import computer_use
 import screen_overlay_helper
 from capability_broker import CapabilityBroker, run_installed_plugins
@@ -103,7 +104,7 @@ def test_config_continuation_starts_next_stage_and_stops_at_depth_limit() -> Non
         architect_engine.apply_staged_changes = lambda *_args: (True, "applied")
 
         def run_session(text, *_args, **kwargs):
-            calls.append((text, kwargs))
+            calls.append((text, kwargs, _args))
             return {
                 "intent": "propose_config",
                 "desc": "Подключить команду",
@@ -126,8 +127,9 @@ def test_config_continuation_starts_next_stage_and_stops_at_depth_limit() -> Non
         assert result["intent"] == "reply"
         assert voice_worker.pending_item["desc"] == "Подключить команду"
         assert len(calls) == 1
-        continuation_text, continuation_args = calls[0]
-        assert "Исходная задача пользователя: Добавь функцию и команду" in continuation_text
+        continuation_text, continuation_args, positional = calls[0]
+        assert continuation_text == "Добавь функцию и команду"
+        assert "Исходная задача пользователя: Добавь функцию и команду" in positional[3]
         assert continuation_args["_continuation_task"] == "Добавь функцию и команду"
         assert continuation_args["_applied_steps"] == ["Добавить функцию"]
         assert continuation_args["_continuation_depth"] == 1
@@ -325,7 +327,7 @@ def test_staging_hash_and_lessons(temp_dir: Path) -> None:
             encoding="utf-8",
         )
         lessons = architect_engine.load_lessons("Добавь .qml панель", max_lessons=2)
-        assert len(lessons) == 2 and ".qml" in lessons[0]
+        assert len(lessons) == 1 and ".qml" in lessons[0]
     finally:
         for name, value in old_values.items():
             setattr(architect_engine, name, value)
@@ -551,12 +553,12 @@ def test_cloud_plan_revalidates_and_reviews_revisions(temp_dir: Path) -> None:
 
     def proposal(text):
         return {"intent": "propose_config", "changes": [
-            {"file": "one.py", "old_text": "value = 1", "new_text": text},
+            {"file": "one.py", "old_block": "value = 1", "new_block": text},
         ]}
 
     responses = iter([
         proposal("value = 2"),
-        {"intent": "read_file", "files": ["one.py", "replica/docs/replica-arch.md"], "plan": ["Read", "Stage"]},
+        {"intent": "read_files", "files": ["one.py", "replica/docs/replica-arch.md"], "plan": ["Read", "Stage"]},
         proposal("return 2"),
         proposal("value = 2"),
         {"ok": False, "reason": "Wrong value"},
@@ -576,6 +578,34 @@ def test_cloud_plan_revalidates_and_reviews_revisions(temp_dir: Path) -> None:
     assert result["intent"] == "propose_config"
     assert result["_staged_list"][0][2] == "value = 3\n"
     assert source.read_text() == "value = 1\n"
+
+
+def test_lessons_and_panel_registration(temp_dir: Path) -> None:
+    state = temp_dir / "lessons"
+    state.mkdir()
+    with patch.object(architect_engine, "STATE_DIR", str(state)), patch.object(
+        architect_engine, "LESSONS_FILE", str(state / "lessons.json"),
+    ):
+        architect_tools.save_lesson("В .qml панели проверяй высоту делегата.")
+        architect_tools.save_lesson("В .QML панели проверяй высоту делегата!")
+        architect_tools.save_lesson("Для .nix проверяй конфигурацию хостов.")
+        assert len(architect_tools._read_lessons()) == 2
+        assert all(".nix" not in item for item in architect_tools.load_lessons("Добавь .qml панель"))
+        assert not architect_tools.load_lessons("не связанная задача")
+
+    snapshot = temp_dir / "snapshot"
+    shell = snapshot / "replica/shell.qml"
+    shell.parent.mkdir(parents=True)
+    shell.write_text("Item {}")
+    path = Path("replica/modules/NewPanel.qml")
+    changes = [(str(path), str(snapshot / path), "Item { signal closeRequested() }", "")]
+    try:
+        architect_validation._check_new_panel_registration(snapshot, [path], changes)
+        raise AssertionError("unregistered panel accepted")
+    except architect_validation.ValidationError:
+        pass
+    shell.write_text('Item { property var panels: [{ file: "modules/NewPanel.qml" }] }')
+    architect_validation._check_new_panel_registration(snapshot, [path], changes)
 
 
 def test_staged_batch_rejects_drift_and_rolls_back(temp_dir: Path) -> None:
@@ -679,6 +709,8 @@ def _run_smoke_tests() -> None:
     test_cloud_interview_limit_and_cancellation()
     with tempfile.TemporaryDirectory() as temp:
         test_cloud_plan_revalidates_and_reviews_revisions(Path(temp))
+    with tempfile.TemporaryDirectory() as temp:
+        test_lessons_and_panel_registration(Path(temp))
     with tempfile.TemporaryDirectory() as temp:
         test_staged_batch_rejects_drift_and_rolls_back(Path(temp))
         test_screen_geometry_and_in_place_state(Path(temp))
