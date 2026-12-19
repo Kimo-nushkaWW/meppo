@@ -115,7 +115,7 @@ binds {
     Mod+E { spawn "thunar"; }
     Mod+Space { spawn "quickshell" "ipc" "call" "replica" "toggleMenu"; }
     Mod+Escape { spawn "qylock-lock"; }
-    Mod+V { spawn "sh" "-c" "cliphist list | fuzzel --dmenu | cliphist decode | wl-copy"; }
+    Mod+V { spawn "quickshell" "ipc" "call" "replica" "toggle" "clipboard"; }
     Mod+X { spawn "quickshell" "ipc" "call" "replica" "toggle" "modules"; }
     Mod+D { spawn "quickshell" "ipc" "call" "replica" "toggleVoice";}
     Mod+Alt+X { spawn "quickshell" "ipc" "call" "replica" "cancel"; }
