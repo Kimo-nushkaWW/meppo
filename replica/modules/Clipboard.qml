@@ -27,17 +27,16 @@ ColumnLayout {
     }
 
     function previewUrl(rawLine) {
-        const idx = rawLine.indexOf("\t");
-        const entryId = idx > 0 ? rawLine.slice(0, idx) : "";
-        const body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
-        const m = body.match(/^\[\[ binary data .* (png|jpg|jpeg|webp|bmp|gif) .* \]\]$/i);
+        var idx = rawLine.indexOf("\t");
+        var entryId = idx > 0 ? rawLine.slice(0, idx) : "";
+        var body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
+        var m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)\s*\]\]/i);
         if (!entryId || !m) return "";
-        const ext = m[1].toLowerCase();
-        const out = "/tmp/replica-clip-" + entryId + "." + ext;
+        var ext = m[1].toLowerCase();
+        var out = "/tmp/replica-clip-" + entryId + "." + ext;
         Quickshell.execDetached(["sh", "-c", "[ -s \"$2\" ] || printf %s \"$1\" | cliphist decode > \"$2\"", "sh", entryId, out]);
         return "file://" + out;
     }
-
     onVisibleChanged: {
         if (root.visible) {
             root.query = "";
