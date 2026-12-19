@@ -102,18 +102,29 @@ ShellRoot {
             enabled: true,
             pinned: false
         },
-        {
-            id: "chat",
-            name: "Chat",
-            desc: "Text interface for Replica",
-            type: "panel",
-            file: "modules/CustomChat.qml",
-            w: 500,
-            h: 520,
-            enabled: true,
-            pinned: false
-        }
-    ]
+            {
+                id: "chat",
+                name: "Chat",
+                desc: "Text interface for Replica",
+                type: "panel",
+                file: "modules/CustomChat.qml",
+                w: 500,
+                h: 520,
+                enabled: true,
+                pinned: false
+            },
+            {
+                id: "clipboard",
+                name: "Clipboard",
+                desc: "Clipboard history and snippets",
+                type: "panel",
+                file: "modules/Clipboard.qml",
+                w: 420,
+                h: 460,
+                enabled: true,
+                pinned: false
+            }
+        ]
 
     property var baseColors: ({
         background: "#11131a",
