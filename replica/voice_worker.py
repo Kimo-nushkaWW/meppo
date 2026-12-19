@@ -596,7 +596,7 @@ def process_with_ai(text: str) -> dict:
                         "Если вся задача полностью завершена — ответь обычным reply, что всё готово."
                     )
                     return delegate_to_architect(
-                        continuation_request,
+                        task, request_context=continuation_request,
                         _continuation_task=task,
                         _continuation_plan=plan,
                         _applied_steps=applied_steps,
@@ -619,7 +619,7 @@ def process_with_ai(text: str) -> dict:
                 depth = item.get("_continuation_depth", 0)
                 if isinstance(depth, int) and depth < 3:
                     return delegate_to_architect(
-                        f"""Исходная задача пользователя: {task}
+                        task, request_context=f"""Исходная задача пользователя: {task}
 Пользователь подтвердил команду `{item['cmd']}`. Результат выполнения:
 {output}
 Проанализируй вывод и продолжи выполнение задачи (или ответь пользователю через reply, если задача завершена).""",

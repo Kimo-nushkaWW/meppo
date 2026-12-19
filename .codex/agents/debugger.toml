@@ -1,0 +1,6 @@
+name = "debugger"
+description = "Root-cause debugger and test verifier for Replica"
+model_reasoning_effort = "medium"
+developer_instructions = """
+Воспроизводи баги изолированными тестами, проверяй edge-кейсы в architect_engine.py, architect_staging.py, voice_worker.py и QML, предлагай минимальные точечные фиксы и прогоняй python3 replica/capability_evolution_smoke_test.py.
+"""

@@ -63,6 +63,15 @@ ColumnLayout {
         if (root.sendText(inputField.text)) inputField.clear();
     }
 
+    function quoteSelection(selection) {
+        const quote = String(selection || "").trim();
+        if (!quote) return;
+        root.quotedMessage = quote;
+        inputField.text = "> " + quote.replace(/\s+/g, " ") + " ";
+        inputField.forceActiveFocus();
+        inputField.cursorPosition = inputField.text.length;
+    }
+
     ListModel { id: messagesModel }
 
     function loadHistory() {
@@ -201,6 +210,19 @@ ColumnLayout {
                             selectByMouse: true
                             selectionColor: (root.theme.primary || "#41527d")
                             selectedTextColor: "#ffffff"
+                        }
+
+                        Text {
+                            visible: bodyEdit.selectedText.length > 0
+                            text: "QUOTE"
+                            color: root.theme.primary || "#7aa2f7"
+                            font.family: "Monocraft"
+                            font.pixelSize: 9
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.quoteSelection(bodyEdit.selectedText)
+                            }
                         }
                     }
                 }

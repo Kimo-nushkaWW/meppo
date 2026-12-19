@@ -287,6 +287,20 @@ def _qml_diagnostics(snapshot, paths, cancel):
     return diagnostics
 
 
+def _check_new_panel_registration(snapshot, paths, changes):
+    """Check only new hub panels, whose closeRequested signal identifies their contract."""
+    shell = snapshot / "replica/shell.qml"
+    shell_text = shell.read_text(encoding="utf-8") if shell.is_file() else ""
+    for path, (_, _, content, source_hash) in zip(paths, changes):
+        if source_hash or path.parts[:2] != ("replica", "modules") or path.suffix != ".qml":
+            continue
+        if not re.search(r"\bsignal\s+closeRequested\s*\(", content):
+            continue
+        module_path = path.relative_to("replica").as_posix()
+        if not re.search(r'\bfile\s*:\s*["\']' + re.escape(module_path) + r'["\']', shell_text):
+            raise ValidationError("Интеграция QML", f"Новая панель {path} не зарегистрирована в shell.qml. Для пользовательского виджета используй propose_qml.")
+
+
 def validate_proposal(root, changes, validate_source, cancel=None):
     """Run local checks against the final versions of all proposed files."""
     paths, nix, qml = _scope(root, changes)
@@ -311,6 +325,7 @@ def validate_proposal(root, changes, validate_source, cancel=None):
                 elif error := validate_source(str(snapshot / path), content):
                     raise ValidationError(f"Синтаксис {path.suffix}", f"{path}: {error}")
             if qml:
+                _check_new_panel_registration(snapshot, paths, changes)
                 diagnostics = _qml_diagnostics(snapshot, affected, cancel)
                 regressions = diagnostics - baseline
                 syntax = [f"{path}: {message}" for path, code, message in diagnostics if code == "syntax"]

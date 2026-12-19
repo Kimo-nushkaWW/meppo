@@ -39,9 +39,15 @@ ColumnLayout {
 
     property var decodedImages: ({})
     property string rawListText: ""
+    property int decodeGeneration: 0
+    property var batchLinesByGeneration: ({})
 
     function decodeImagesBatch(rawText) {
+        decoderProc.running = false;
+        root.decodeGeneration += 1;
         const lines = rawText ? rawText.split("\n") : [];
+        const generation = root.decodeGeneration;
+        root.batchLinesByGeneration[generation] = lines;
         let cmds = [];
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
@@ -52,11 +58,11 @@ ColumnLayout {
             if (entryId && m) {
                 const ext = m[1].toLowerCase();
                 const out = "/tmp/replica-clip-" + entryId + "." + ext;
-                cmds.push('[ -s "' + out + '" ] || { printf %s "' + entryId + '" | cliphist decode > "' + out + '"; }');
+                cmds.push('[ -s "' + out + '" ] || { printf %s "' + entryId + '" | cliphist decode > "' + out + '"; }; if [ -s "' + out + '" ]; then printf "%s\\n" "' + entryId + '"; fi');
             }
         }
         if (cmds.length > 0) {
-            decoderProc.command = ["sh", "-c", cmds.join(" && ")];
+            decoderProc.command = ["sh", "-c", "printf '__replica_generation_" + generation + "__\\n'; " + cmds.join("; ")];
             decoderProc.running = true;
         } else {
             root.decodedImages = {};
@@ -93,18 +99,23 @@ ColumnLayout {
     Process {
         id: decoderProc
         command: ["true"]
-        onExited: (exitCode, exitStatus) => {
-            const raw = root.rawListText;
-            const lines = raw ? raw.trim().split("\n") : [];
-            let map = {};
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i];
-                const idx = line.indexOf("\t");
-                const entryId = idx > 0 ? line.slice(0, idx) : "";
-                if (entryId) map[entryId] = true;
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const output = (this.text || "").trim();
+                const outputLines = output ? output.split("\n") : [];
+                const marker = outputLines.shift() || "";
+                const match = marker.match(/^__replica_generation_(\d+)__$/);
+                if (!match || Number(match[1]) !== root.decodeGeneration) return;
+                const ids = outputLines;
+                let map = {};
+                for (let i = 0; i < ids.length; i++) {
+                    const entryId = ids[i].trim();
+                    if (entryId) map[entryId] = true;
+                }
+                root.decodedImages = map;
+                const batchLines = root.batchLinesByGeneration[match[1]] || [];
+                root.items = batchLines.filter(line => line !== "");
             }
-            root.decodedImages = map;
-            root.items = lines;
         }
     }
 
