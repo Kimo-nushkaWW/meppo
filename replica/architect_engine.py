@@ -456,11 +456,21 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         docs = Path(REPO_DIR) / "replica" / "docs"
         doc_index = ", ".join(p.name for p in sorted(docs.glob("*.md")))[:1500]
         shell = Path(REPO_DIR) / "replica" / "shell.qml"
+        modules = []
         try:
             shell_text = shell.read_text(encoding="utf-8")
-            modules = re.findall(r'file:\s*"(modules/[^"\n]+\.qml)"', shell_text)
+            for m in re.finditer(r'name:\s*"([^"]+)"[^{}]*?file:\s*"(modules/[^"\n]+\.qml)"', shell_text, re.S):
+                modules.append(f"{m.group(1)} ({m.group(2)})")
         except OSError:
-            modules = []
+            pass
+        custom_mods = Path(os.path.expanduser(os.environ.get("REPLICA_STATE_DIR", "~/.local/state/replica"))) / "custom_modules.json"
+        try:
+            for item in json.loads(custom_mods.read_text(encoding="utf-8")):
+                if isinstance(item, dict) and item.get("file"):
+                    label = item.get("name") or item.get("id") or ""
+                    modules.append(f"{label} ({item['file']})" if label else item["file"])
+        except Exception:
+            pass
         index = f"\nМодули shell: {', '.join(modules)[:1500]}. Документация replica/docs/: {doc_index}. Читай нужное по запросу."
         system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
