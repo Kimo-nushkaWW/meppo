@@ -97,6 +97,24 @@ def validate_investigation(user_text, changes, evidence=None):
     return ""
 
 
+def _ui_modules_summary() -> str:
+    items = []
+    sh_path = os.path.join(REPO_DIR, "replica", "shell.qml")
+    try:
+        sh_txt = open(sh_path, encoding="utf-8").read()
+        for m in re.finditer(r"id:\s*\"([^\"]+)\".*?file:\s*\"([^\"]+\.qml)\"", sh_txt, re.S):
+            items.append(f"{m.group(1)}->replica/{m.group(2)}")
+    except OSError:
+        pass
+    cm_path = os.path.join(STATE_DIR, "custom_modules.json")
+    try:
+        for mod in json.load(open(cm_path, encoding="utf-8")):
+            if isinstance(mod, dict) and mod.get("id") and mod.get("file"):
+                items.append(f"{mod['id']}->replica/{mod['file']}")
+    except Exception:
+        pass
+    return (", ".join(dict.fromkeys(items))) if items else ""
+
 def hardware_context():
     fields = {"хост": socket.gethostname()}
     sources = {
