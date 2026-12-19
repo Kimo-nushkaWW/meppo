@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 
+import Quickshell
 import Quickshell.Io
 import QtQuick
 import QtQuick.Layouts
@@ -12,14 +13,44 @@ ColumnLayout {
     spacing: 8
     signal closeRequested()
 
+    function refreshList() {
+        listProc.running = false;
+        listProc.running = true;
+    }
+
+    function copyEntry(rawLine) {
+        const idx = rawLine.indexOf("\t");
+        const entryId = idx > 0 ? rawLine.slice(0, idx) : rawLine.trim();
+        if (!entryId) return;
+        Quickshell.execDetached(["sh", "-c", "printf %s \"$1\" | cliphist decode | wl-copy", "sh", entryId]);
+        root.closeRequested();
+    }
+
+    function previewUrl(rawLine) {
+        const idx = rawLine.indexOf("\t");
+        const entryId = idx > 0 ? rawLine.slice(0, idx) : "";
+        const body = idx > 0 ? rawLine.slice(idx + 1) : rawLine;
+        const m = body.match(/^\[\[ binary data .* (png|jpg|jpeg|webp|bmp|gif) .* \]\]$/i);
+        if (!entryId || !m) return "";
+        const ext = m[1].toLowerCase();
+        const out = "/tmp/replica-clip-" + entryId + "." + ext;
+        Quickshell.execDetached(["sh", "-c", "[ -s \"$2\" ] || printf %s \"$1\" | cliphist decode > \"$2\"", "sh", entryId, out]);
+        return "file://" + out;
+    }
+
     onVisibleChanged: {
         if (root.visible) {
+            root.query = "";
+            searchInput.text = "";
             root.forceActiveFocus();
             searchInput.forceActiveFocus();
-            listProc.running = true;
+            root.refreshList();
         }
     }
-    Component.onCompleted: root.forceActiveFocus()
+    Component.onCompleted: {
+        root.forceActiveFocus();
+        root.refreshList();
+    }
     Keys.onEscapePressed: root.closeRequested()
 
     Process {
@@ -27,44 +58,75 @@ ColumnLayout {
         command: ["cliphist", "list"]
         stdout: StdioCollector {
             onStreamFinished: {
-                root.items = (this.text || "").trim().split("\n");
+                const raw = (this.text || "").trim();
+                root.items = raw ? raw.split("\n") : [];
             }
         }
-        running: true
     }
 
-    Process {
-        id: decodeProc
-        function copy(item) {
-            const id = (item || "").split("\t")[0];
-            decodeProc.command = ["sh", "-c", "cliphist decode <<< '" + id + "' | wl-copy"];
-            decodeProc.running = true;
-            root.closeRequested();
-        }
-    }
-
-    Rectangle {
+    RowLayout {
         Layout.fillWidth: true
-        Layout.preferredHeight: 40
-        color: root.theme.surface_container !== undefined ? root.theme.surface_container : "#1e2230"
-        radius: 8
-        border.color: root.theme.primary !== undefined ? root.theme.primary : "#78689d"
-        border.width: 1
+        spacing: 8
 
-        TextInput {
-            id: searchInput
-            anchors.fill: parent
-            anchors.margins: 10
-            color: root.theme.foreground !== undefined ? root.theme.foreground : "#ffffff"
-            font.family: "Monocraft"
-            font.pixelSize: 12
-            focus: true
-            onTextChanged: root.query = searchInput.text
-            Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_Escape) root.closeRequested();
-                if (event.key === Qt.Key_Down) listView.forceActiveFocus();
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 38
+            color: root.theme.surface_container !== undefined ? root.theme.surface_container : "#1e2230"
+            radius: 8
+            border.color: root.theme.primary !== undefined ? root.theme.primary : "#78689d"
+            border.width: 1
+
+            TextInput {
+                id: searchInput
+                anchors.fill: parent
+                anchors.margins: 10
+                color: root.theme.foreground !== undefined ? root.theme.foreground : "#ffffff"
+                font.family: "Monocraft"
+                font.pixelSize: 12
+                focus: true
+                onTextChanged: root.query = searchInput.text
+                Keys.onPressed: (event) => {
+                    if (event.key === Qt.Key_Escape) root.closeRequested();
+                    if (event.key === Qt.Key_Down) listView.forceActiveFocus();
+                }
             }
         }
+
+        Rectangle {
+            Layout.preferredWidth: 68
+            Layout.preferredHeight: 38
+            radius: 8
+            color: root.theme.surface_container !== undefined ? root.theme.surface_container : "#1e2230"
+            border.color: root.theme.outline !== undefined ? root.theme.outline : "#475569"
+            border.width: 1
+
+            Text {
+                anchors.centerIn: parent
+                text: "Clear"
+                color: root.theme.foreground !== undefined ? root.theme.foreground : "#cbd5e1"
+                font.family: "Monocraft"
+                font.pixelSize: 11
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: {
+                    Quickshell.execDetached(["cliphist", "wipe"]);
+                    root.items = [];
+                }
+            }
+        }
+    }
+
+    Text {
+        visible: root.items.length === 0
+        Layout.fillWidth: true
+        Layout.topMargin: 24
+        horizontalAlignment: Text.AlignHCenter
+        text: "История буфера обмена пуста"
+        color: root.theme.foreground !== undefined ? root.theme.foreground : "#94a3b8"
+        font.family: "Monocraft"
+        font.pixelSize: 12
     }
 
     ListView {
@@ -72,40 +134,64 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true
+        spacing: 4
         model: root.items
+
         delegate: Rectangle {
             id: delegateItem
             required property string modelData
             required property int index
-            readonly property bool matches: root.query === "" || delegateItem.modelData.toLowerCase().indexOf(root.query.toLowerCase()) !== -1
+            readonly property int tabIdx: delegateItem.modelData.indexOf("\t")
+            readonly property string displayBody: delegateItem.tabIdx > 0 ? delegateItem.modelData.slice(delegateItem.tabIdx + 1) : delegateItem.modelData
+            readonly property string imgSource: root.previewUrl(delegateItem.modelData)
+            readonly property bool matches: root.query === "" || delegateItem.displayBody.toLowerCase().indexOf(root.query.toLowerCase()) !== -1
 
             width: listView.width
-            Layout.preferredHeight: delegateItem.matches ? 36 : 0
+            height: delegateItem.matches ? (delegateItem.imgSource !== "" ? 76 : 38) : 0
             visible: delegateItem.matches
-            color: delegateItem.ListView.isCurrentItem ? (root.theme.surface_container_high !== undefined ? root.theme.surface_container_high : "#2a263d") : "transparent"
+            color: delegateItem.ListView.isCurrentItem ? (root.theme.surface_container_high !== undefined ? root.theme.surface_container_high : "#2a263d") : (root.theme.surface_container !== undefined ? root.theme.surface_container : "#181b26")
             radius: 6
 
-            Text {
+            RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
-                text: delegateItem.modelData
-                color: root.theme.foreground !== undefined ? root.theme.foreground : "#ffffff"
-                font.family: "Monocraft"
-                font.pixelSize: 11
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
+                spacing: 10
+
+                Image {
+                    visible: delegateItem.imgSource !== ""
+                    Layout.preferredWidth: 96
+                    Layout.preferredHeight: 62
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    cache: false
+                    source: delegateItem.imgSource
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: delegateItem.displayBody
+                    color: root.theme.foreground !== undefined ? root.theme.foreground : "#ffffff"
+                    font.family: "Monocraft"
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    maximumLineCount: 2
+                    wrapMode: Text.WrapAnywhere
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: decodeProc.copy(delegateItem.modelData)
+                hoverEnabled: true
+                onEntered: listView.currentIndex = delegateItem.index
+                onClicked: root.copyEntry(delegateItem.modelData)
             }
         }
 
         Keys.onPressed: (event) => {
             if (event.key === Qt.Key_Return && listView.currentIndex >= 0 && listView.currentIndex < root.items.length) {
-                decodeProc.copy(root.items[listView.currentIndex]);
+                root.copyEntry(root.items[listView.currentIndex]);
             }
             if (event.key === Qt.Key_Escape) root.closeRequested();
         }
