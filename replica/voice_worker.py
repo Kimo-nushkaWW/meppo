@@ -602,6 +602,7 @@ def process_with_ai(text: str) -> dict:
                         _applied_steps=applied_steps,
                         _continuation_depth=depth + 1,
                         _pre_read={os.path.realpath(os.path.expanduser("~/meppo/replica/docs/replica-arch.md"))},
+                        display_text=f"Продолжаю: {task}",
                     )
                 if restart_voice:
                     stop_fast_llm()
@@ -626,6 +627,7 @@ def process_with_ai(text: str) -> dict:
                         _continuation_plan=item.get("_continuation_plan") or [],
                         _applied_steps=list(item.get("_applied_steps") or []) + [f"cmd: {item['cmd']}"],
                         _continuation_depth=depth + 1,
+                        display_text=f"Продолжаю: {task}",
                     )
                 return {"intent": "reply", "text": output[:400]}
             if p_intent == "macro_confirmed":

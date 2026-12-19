@@ -10,6 +10,7 @@ ColumnLayout {
     focus: true
     signal closeRequested()
 
+    property string quotedMessage: ""
     property var assistantController: null
     readonly property string runtimeState: assistantController?.state ?? "idle"
     readonly property bool awaitingConfirmation: Boolean(assistantController?.awaiting_confirmation)

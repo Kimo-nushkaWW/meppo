@@ -84,6 +84,7 @@ in {
       echo "Sent $(basename "$SRC") -> $TARGET:~/Drop/"
     '')
     gh
+    go
     zip
     unzip
     nixd
