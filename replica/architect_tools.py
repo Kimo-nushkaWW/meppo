@@ -28,7 +28,7 @@ _INSPECT_DEFAULT_BINARIES = (
     "pactl", "wpctl", "pw-cli", "pw-loopback", "pw-cat", "pw-dump", "nmcli",
     "bluetoothctl", "qmllint", "niri", "piper", "whisper-cli",
 )
-_INSPECT_TARGETS = {"logs", "which", "audio", "network", "windows", "environment", "test_import"}
+_INSPECT_TARGETS = {"logs", "which", "audio", "network", "windows", "environment", "test_import", "processes", "hardware"}
 
 
 def _inspect_command(args: list[str]) -> str:
@@ -49,6 +49,28 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
     target = str(target or "logs").strip().lower()
     if target not in _INSPECT_TARGETS:
         return f"Неизвестная диагностика '{target}'. Допустимы: {', '.join(sorted(_INSPECT_TARGETS))}."
+
+    if target == "processes":
+        q = re.sub(r"[^a-zA-Z0-9_.-]", "", str(query or "").strip())
+        if q:
+            return _inspect_command(["pgrep", "-fa", q])[:3500]
+        out = _inspect_command(["ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu"])
+        return "
+".join(out.splitlines()[:25])[:3500]
+
+    if target == "hardware":
+        chunks = []
+        if shutil.which("sensors"):
+            chunks.append("$ sensors
+" + _inspect_command(["sensors"]))
+        chunks.append("$ free -h
+" + _inspect_command(["free", "-h"]))
+        if shutil.which("lsblk"):
+            chunks.append("$ lsblk
+" + _inspect_command(["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS"]))
+        return "
+
+".join(chunks)[:3500]
 
     if target == "logs":
         q = re.sub(r"[^a-zA-Z0-9_@.-]", "", str(query or "").strip())
