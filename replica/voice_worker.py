@@ -336,18 +336,18 @@ def parse_fast_intent(text: str) -> dict | None:
             return _computer_use("live", text)
         if any(k in t_early for k in ("выключи комп", "выключи компьютер", "выключить пк", "выруби комп", "выключи ноут", "выключи ноутбук", "выключи систему")):
             return request_confirmation(
-                {"intent": "power", "action": "shutdown", "desc": "Выключение устройства"},
-                "Подтверди: выключить устройство?",
+                {"intent": "power", "action": "shutdown", "desc": "Power off"},
+                "Confirm: power off?",
             )
         if any(k in t_early for k in ("перезагрузи", "перезагрузка", "ребут")):
             return request_confirmation(
-                {"intent": "power", "action": "reboot", "desc": "Перезагрузка устройства"},
-                "Подтверди: перезагрузить устройство?",
+                {"intent": "power", "action": "reboot", "desc": "Reboot"},
+                "Confirm: reboot?",
             )
         if any(k in t_early for k in ("спящий режим", "в сон", "усыпи ноут", "усыпи комп")):
             return request_confirmation(
-                {"intent": "power", "action": "suspend", "desc": "Спящий режим"},
-                "Подтверди: перевести в спящий режим?",
+                {"intent": "power", "action": "suspend", "desc": "Suspend"},
+                "Confirm: suspend?",
             )
 
     t = re.sub(r"[^\w\s]", "", text.lower()).strip()

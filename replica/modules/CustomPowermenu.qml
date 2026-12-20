@@ -4,6 +4,8 @@ import Quickshell.Io
 
 ColumnLayout {
     id: panel
+    anchors.fill: parent
+    anchors.margins: 15
     property var theme: ({})
     signal closeRequested()
     Keys.onEscapePressed: closeRequested()
@@ -19,7 +21,7 @@ ColumnLayout {
     }
 
     Text {
-        text: panel.pendingAction !== "" ? "Подтвердить: " + panel.pendingAction + "?" : "Питание"
+        text: panel.pendingAction !== "" ? "Confirm: " + panel.pendingAction + "?" : "Power"
         color: panel.theme.text || "#ffffff"
         font.pixelSize: 18
         font.bold: true
@@ -36,28 +38,28 @@ ColumnLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
             sourceComponent: buttonTemplate
-            property string btnText: "Выключить"
+            property string btnText: "Shut Down"
             property var btnAction: () => { panel.pendingAction = "poweroff"; }
         }
         Loader {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
             sourceComponent: buttonTemplate
-            property string btnText: "Перезагрузить"
+            property string btnText: "Reboot"
             property var btnAction: () => { panel.pendingAction = "reboot"; }
         }
         Loader {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
             sourceComponent: buttonTemplate
-            property string btnText: "Заблокировать"
+            property string btnText: "Lock"
             property var btnAction: () => { panel.pendingAction = "lock"; }
         }
         Loader {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
             sourceComponent: buttonTemplate
-            property string btnText: "Ждущий режим"
+            property string btnText: "Suspend"
             property var btnAction: () => { panel.pendingAction = "suspend"; }
         }
     }
@@ -65,23 +67,26 @@ ColumnLayout {
     ColumnLayout {
         visible: panel.pendingAction !== ""
         Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.alignment: Qt.AlignVCenter
         spacing: 12
 
         Text {
-            text: "Вы уверены?"
+            text: "Are you sure?"
             color: panel.theme.subtext || "#cccccc"
             Layout.alignment: Qt.AlignHCenter
         }
 
         RowLayout {
             Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 10
             spacing: 10
 
             Loader {
                 Layout.preferredWidth: 80
                 Layout.preferredHeight: 40
                 sourceComponent: buttonTemplate
-                property string btnText: "Да"
+                property string btnText: "Yes"
                 property var btnAction: () => {
                     let cmd = [];
                     if (panel.pendingAction === "poweroff") cmd = ["systemctl", "poweroff"];
@@ -96,7 +101,7 @@ ColumnLayout {
                 Layout.preferredWidth: 80
                 Layout.preferredHeight: 40
                 sourceComponent: buttonTemplate
-                property string btnText: "Отмена"
+                property string btnText: "Cancel"
                 property var btnAction: () => { panel.pendingAction = ""; }
             }
         }
@@ -105,8 +110,7 @@ ColumnLayout {
     Component {
         id: buttonTemplate
         Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.fill: parent
             color: mouseArea.containsMouse ? (panel.theme.primary || "#333333") : (panel.theme.surface || "#222222")
             radius: 6
 
