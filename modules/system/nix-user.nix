@@ -1,4 +1,5 @@
 {pkgs, ...}: {
+nixpkgs.config.allowUnfree = true;
   programs.fish.enable = true;
 
   #USER

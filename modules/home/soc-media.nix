@@ -1,4 +1,4 @@
-{pkgs, ...}: let
+{pkgs, inputs, ...}: let
   recordRuntimeInputs = with pkgs; [
     wf-recorder
     jq
@@ -75,6 +75,21 @@
     text = recordScript;
   };
 in {
+  imports = [inputs.spicetify-nix.homeManagerModules.default];
+
+  programs.spicetify = let
+    spicePkgs = inputs.spicetify-nix.legacyPackages.${pkgs.system};
+  in {
+    enable = true;
+    enabledExtensions = with spicePkgs.extensions; [
+      adblock
+      hidePodcasts
+      shuffle # shuffle+
+    ];
+    theme = spicePkgs.themes.comfy;
+    colorScheme = "rose-pine";
+  };
+
   home.packages = with pkgs; [
     vesktop
     telegram-desktop
