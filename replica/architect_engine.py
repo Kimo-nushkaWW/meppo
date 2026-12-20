@@ -768,6 +768,21 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         {"role": "user", "content": "ОШИБКА: ты ещё НЕ внёс никаких изменений в файлы (propose_config не вызывался и не подтверждался). Запрещено отвечать через reply, что ты что-то исправил или настроил! Сформируй реальный propose_config (или propose_shell) для изменения файлов."}
                     ]
                     continue
+            valid_final = {"reply", "cancelled", "interview", "propose_config", "propose_shell", "propose_qml", "propose_skill", "propose_plugin"}
+            incomplete = (
+                intent not in valid_final
+                or (intent == "propose_shell" and not parsed.get("cmd"))
+                or (intent == "propose_qml" and not (parsed.get("name") and parsed.get("code")))
+                or (intent == "propose_plugin" and not (parsed.get("name") and parsed.get("code")))
+                or (intent == "propose_skill" and not (parsed.get("trigger") and parsed.get("actions")))
+            )
+            if incomplete:
+                last_error = f"неизвестный или неполный intent: {intent}"
+                messages += [
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": f"Ошибка формата: intent `{intent}` не поддерживается или не заполнены обязательные поля. Используй только web_search, read_file, inspect_system, propose_config, propose_shell (с cmd), interview или reply."},
+                ]
+                continue
             return parsed, dialog_history[-4:] + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
         prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Правка отклонена"
         return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []

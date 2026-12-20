@@ -66,9 +66,7 @@ ColumnLayout {
 
     ColumnLayout {
         visible: panel.pendingAction !== ""
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        Layout.alignment: Qt.AlignVCenter
+        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         spacing: 12
 
         Text {
