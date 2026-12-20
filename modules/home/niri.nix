@@ -22,7 +22,17 @@
     export REPLICA_STATE_DIR="${stateDir}"
     exec ${lib.getExe pkgs.python3} ${lib.escapeShellArg "${config.xdg.configHome}/quickshell/screen_overlay_helper.py"} "$@"
   '';
-  shellLaunch = ''"${lib.getExe' pkgs.bash "sh"}" "-c" "exec ${lib.getExe' pkgs.coreutils "env"} REPLICA_STATE_DIR=${stateDir} REPLICA_BIN_PATH=${desktopPath} PATH=${desktopPath} ${lib.getExe pkgs.quickshell} >/tmp/quickshell.log 2>&1"'';
+  quickshellWrapper = pkgs.writeShellScriptBin "replica-quickshell" ''
+    export REPLICA_STATE_DIR="${stateDir}"
+    export REPLICA_BIN_PATH="${desktopPath}"
+    export PATH="${desktopPath}"
+    if [ "$#" -eq 0 ]; then
+      exec ${lib.getExe pkgs.quickshell} >/tmp/quickshell.log 2>&1
+    else
+      exec ${lib.getExe pkgs.quickshell} "$@"
+    fi
+  '';
+  shellLaunch = ''"${lib.getExe quickshellWrapper}"'';
 in {
   home.packages = desktopTools ++ (with pkgs; [
     whisper-cpp-vulkan llama-cpp-vulkan kdePackages.qtdeclarative awww matugen overlay
