@@ -55,22 +55,16 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
         if q:
             return _inspect_command(["pgrep", "-fa", q])[:3500]
         out = _inspect_command(["ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu"])
-        return "
-".join(out.splitlines()[:25])[:3500]
+        return chr(10).join(out.splitlines()[:25])[:3500]
 
     if target == "hardware":
         chunks = []
         if shutil.which("sensors"):
-            chunks.append("$ sensors
-" + _inspect_command(["sensors"]))
-        chunks.append("$ free -h
-" + _inspect_command(["free", "-h"]))
+            chunks.append("$ sensors" + chr(10) + _inspect_command(["sensors"]))
+        chunks.append("$ free -h" + chr(10) + _inspect_command(["free", "-h"]))
         if shutil.which("lsblk"):
-            chunks.append("$ lsblk
-" + _inspect_command(["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS"]))
-        return "
-
-".join(chunks)[:3500]
+            chunks.append("$ lsblk" + chr(10) + _inspect_command(["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS"]))
+        return (chr(10) * 2).join(chunks)[:3500]
 
     if target == "logs":
         q = re.sub(r"[^a-zA-Z0-9_@.-]", "", str(query or "").strip())
