@@ -42,12 +42,10 @@ in {
   xdg.configFile."niri/config.kdl".text =
     let
       base = builtins.readFile ../../niri/config.kdl;
-      filteredBase = if hostName == "ninkear" then builtins.replaceStrings ["spawn-at-startup \"discord\"
-" "spawn-at-startup \"Telegram\"
-" "spawn-at-startup \"Throne\"
-"] ["" "spawn-at-startup \"Telegram\" \"-startintray\"
-" "spawn-at-startup \"Throne\" \"-tray\"
-"] base else base;
+      filteredBase = if hostName == "ninkear" then builtins.replaceStrings
+        [ "spawn-at-startup \"vesktop\"" "spawn-at-startup \"Telegram\"" "spawn-at-startup \"Throne\"" ]
+        [ "// spawn-at-startup \"vesktop\"" "spawn-at-startup \"Telegram\" \"-startintray\"" "spawn-at-startup \"Throne\" \"-tray\"" ]
+        base else base;
       configuredBase = builtins.replaceStrings
         [ ''spawn-at-startup "quickshell"'' ''spawn "quickshell"'' ''spawn "replica-overlay"'' ]
         [ ''spawn-at-startup ${shellLaunch}'' ''spawn ${shellLaunch}'' ''spawn "${lib.getExe overlay}"'' ]
@@ -106,6 +104,9 @@ in {
   '';
 
   #QUICKSHELL
+  xdg.configFile."autostart/vesktop.desktop" = lib.mkIf (hostName == "ninkear") {
+    source = config.lib.file.mkOutOfStoreSymlink "/dev/null";
+  };
   xdg.configFile."quickshell".source = config.lib.file.mkOutOfStoreSymlink "/home/kimo/meppo/replica";
 
   systemd.user.services.replica-runtime = {
