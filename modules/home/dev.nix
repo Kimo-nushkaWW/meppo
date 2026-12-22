@@ -85,6 +85,11 @@ in {
     '')
     gh
     go
+    gopls
+    delve
+    golangci-lint
+    gcc
+    gnumake
     zip
     unzip
     nixd
@@ -102,7 +107,17 @@ in {
       ]))
   ];
 
+  home.sessionVariables = {
+    GOPATH = "$HOME/go";
+    GOBIN = "$HOME/go/bin";
+  };
+
+  home.sessionPath = [ "$HOME/go/bin" ];
+
   home.shellAliases = {
+    gr = "go run";
+    gt = "go test ./...";
+    gb = "go build";
     mpull = "git -C ~/meppo pull --ff-only";
     mpush = "git -C ~/meppo add -A && git -C ~/meppo commit -m 'chore: update meppo' && git -C ~/meppo push";
     check-all = "git -C ~/meppo add -A && nix build ~/meppo#nixosConfigurations.sicily.config.system.build.toplevel --dry-run && nix build ~/meppo#nixosConfigurations.ninkear.config.system.build.toplevel --dry-run && nix flake check ~/meppo";

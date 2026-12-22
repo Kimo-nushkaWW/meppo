@@ -45,7 +45,20 @@
   "files.autoSave": "afterDelay",
   "files.autoSaveDelay": 1000,
   "gopls": {
-    "ui.navigation.expandWorkspaceToModule": true
+    "ui.navigation.expandWorkspaceToModule": true,
+    "ui.diagnostic.staticcheck": true
+  },
+  "go.lintTool": "golangci-lint",
+  "go.lintFlags": [
+    "--fast"
+  ],
+  "go.useLanguageServer": true,
+  "[go]": {
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "always"
+    },
+    "editor.defaultFormatter": "golang.go"
   },
   "nix.enableLanguageServer": true,
   "nix.formatterPath": "alejandra",
