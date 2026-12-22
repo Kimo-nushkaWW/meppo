@@ -286,12 +286,12 @@ def check_staged_source(full_path: str, source_sha256: str) -> str:
     return f"Файл {os.path.basename(full_path)} изменился после проверки."
 
 
-def validate_staged_changes(staged, cancel=None):
+def validate_staged_changes(staged, cancel=None, user_text=""):
     root = Path(_cfg("REPO_DIR", REPO_DIR)).resolve()
     for _, path, _, source_hash in staged:
         if error := check_staged_source(path, source_hash):
             raise ValidationError("Исходники", error)
-    return validate_proposal(root, staged, _validate_source, cancel)
+    return validate_proposal(root, staged, _validate_source, cancel, user_text=user_text)
 
 
 def _restore_entries(entries, verified=()):

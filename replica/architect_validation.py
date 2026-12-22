@@ -232,6 +232,7 @@ def validate_hosts(snapshot, cancel=None):
             rendered = root / "config.kdl"
             rendered.write_text(config, encoding="utf-8")
             _run(["niri", "validate", "-c", str(rendered)], cancel, check=f"Niri {name}")
+            hosts[name]["_digest"] = hashlib.sha256(json.dumps(hosts[name], sort_keys=True).encode()).hexdigest()
             del hosts[name]["niri"]
     return hosts
 
@@ -301,13 +302,16 @@ def _check_new_panel_registration(snapshot, paths, changes):
             raise ValidationError("Интеграция QML", f"Новая панель {path} не зарегистрирована в shell.qml. Для пользовательского виджета используй propose_qml.")
 
 
-def validate_proposal(root, changes, validate_source, cancel=None):
+def validate_proposal(root, changes, validate_source, cancel=None, user_text=""):
     """Run local checks against the final versions of all proposed files."""
     paths, nix, qml = _scope(root, changes)
     try:
         with tempfile.TemporaryDirectory(prefix="replica-proposal-") as directory:
             snapshot = Path(directory)
             fingerprint = source_snapshot(root, changes, cancel, snapshot)
+            mentioned_hosts = {h for h in HOST_OUTPUTS if re.search(rf"{re.escape(h)}", str(user_text or ""), re.IGNORECASE)}
+            single_host_scope = len(mentioned_hosts) == 1 and len(HOST_OUTPUTS) > 1
+            baseline_hosts = validate_hosts(snapshot, cancel) if (nix and single_host_scope) else {}
             qml_paths = [path for path in paths if path.suffix == ".qml"]
             affected = _qml_dependents(snapshot, qml_paths) if qml else []
             baseline = _qml_diagnostics(snapshot, [path for path in affected if (snapshot / path).is_file()], cancel)
@@ -333,6 +337,22 @@ def validate_proposal(root, changes, validate_source, cancel=None):
                 if invalid:
                     raise ValidationError("qmllint", "\n".join(invalid)[:2200])
             hosts = validate_hosts(snapshot, cancel) if nix else {}
+            if baseline_hosts and hosts:
+                unintended = [
+                    h for h in hosts
+                    if h not in mentioned_hosts and h in baseline_hosts
+                    and hosts[h].get("_digest") != baseline_hosts[h].get("_digest")
+                ]
+                if unintended:
+                    target_h = next(iter(mentioned_hosts))
+                    raise ValidationError(
+                        "Изоляция хостов",
+                        f"В запросе указан только хост {target_h}, но правка также меняет итоговую конфигурацию {', '.join(sorted(unintended))}. "
+                        f"Изолируй изменение условием по имени хоста (например, hostName == {target_h!r}) или в hosts/{target_h}/.",
+                    )
+            for h_cfg in hosts.values():
+                if isinstance(h_cfg, dict):
+                    h_cfg.pop("_digest", None)
             return fingerprint, hosts
     except (OSError, ValueError, KeyError) as error:
         raise ValidationError("Снимок конфигурации", str(error)) from error

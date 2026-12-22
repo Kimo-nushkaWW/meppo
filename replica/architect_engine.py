@@ -709,7 +709,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     invalid = validate_investigation(user_text, staged, investigation)
                 if not invalid:
                     try:
-                        fingerprint, hosts = validate_staged_changes(staged, active_cancel)
+                        fingerprint, hosts = validate_staged_changes(staged, active_cancel, user_text=user_text)
                     except ValidationError as error:
                         if error.check == "cancelled":
                             return {"intent": "cancelled"}, dialog_history
