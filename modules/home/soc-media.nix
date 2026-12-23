@@ -1,4 +1,4 @@
-{pkgs, inputs, ...}: let
+{pkgs, inputs, config, ...}: let
   recordRuntimeInputs = with pkgs; [
     wf-recorder
     jq
@@ -90,6 +90,12 @@ in {
     colorScheme = "rose-pine";
   };
 
+  home.sessionVariables = {
+    DICPATH = "${config.home.profileDirectory}/share/hunspell";
+  };
+  systemd.user.sessionVariables = {
+    DICPATH = "${config.home.profileDirectory}/share/hunspell";
+  };
   home.packages = with pkgs; [
     vesktop
     telegram-desktop
