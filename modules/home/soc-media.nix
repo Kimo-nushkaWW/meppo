@@ -93,6 +93,9 @@ in {
   home.packages = with pkgs; [
     vesktop
     telegram-desktop
+    hunspell
+    hunspellDicts.ru_RU
+    hunspellDicts.en_US
     pulseaudio
     playerctl
     wireplumber
