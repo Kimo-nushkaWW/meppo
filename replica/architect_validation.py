@@ -162,9 +162,22 @@ def _run(argv, cancel=None, timeout=10, check=None, accepted_codes=(0,)):
         raise ValidationError(check, f"{check}: {error}") from error
 
 
+def _split_changes(root, changes):
+    repo_items, ext_items = [], []
+    for item in changes:
+        p = Path(item[1])
+        try:
+            rel = p.relative_to(root)
+            repo_items.append((rel, item))
+        except ValueError:
+            ext_items.append((p, item))
+    return repo_items, ext_items
+
+
 def _scope(root, changes):
-    paths = [Path(path).relative_to(root) for _, path, _, _ in changes]
-    nix = any(path.suffix == ".nix" or path.parts[0] == "niri" for path in paths)
+    repo_items, _ = _split_changes(root, changes)
+    paths = [rel for rel, _ in repo_items]
+    nix = any(path.suffix == ".nix" or (path.parts and path.parts[0] == "niri") for path in paths)
     qml = any(path.suffix == ".qml" for path in paths)
     return paths, nix, qml
 
@@ -184,8 +197,12 @@ def source_snapshot(root, changes, cancel=None, destination=None):
         if nix or (qml and path.parts[0] == "replica") or (python and path.suffix == ".py"):
             files.add(path)
 
+    repo_items, ext_items = _split_changes(root, changes)
     digest = hashlib.sha256()
-    for path, (_, _, content, source_hash) in zip(paths, changes):
+    for ext_path, (_, _, content, source_hash) in ext_items:
+        digest.update(os.fsencode(str(ext_path)) + bytes([0]) + source_hash.encode("ascii") + bytes([0]))
+        digest.update(hashlib.sha256(content.encode("utf-8")).digest())
+    for path, (_, _, content, source_hash) in repo_items:
         digest.update(os.fsencode(path) + b"\0" + source_hash.encode("ascii") + b"\0")
         digest.update(hashlib.sha256(content.encode("utf-8")).digest())
     for path in sorted(files):
@@ -315,11 +332,12 @@ def validate_proposal(root, changes, validate_source, cancel=None, user_text="")
             qml_paths = [path for path in paths if path.suffix == ".qml"]
             affected = _qml_dependents(snapshot, qml_paths) if qml else []
             baseline = _qml_diagnostics(snapshot, [path for path in affected if (snapshot / path).is_file()], cancel)
-            for path, (_, _, content, _) in zip(paths, changes):
+            repo_items, ext_items = _split_changes(root, changes)
+            for path, (_, _, content, _) in repo_items:
                 candidate = snapshot / path
                 candidate.parent.mkdir(parents=True, exist_ok=True)
                 candidate.write_text(content, encoding="utf-8")
-            for path, (_, _, content, _) in zip(paths, changes):
+            for path, (_, _, content, _) in repo_items:
                 if cancel is not None and cancel.is_set():
                     raise ValidationError("cancelled", "Проверка отменена.")
                 if path.suffix == ".qml":
@@ -328,6 +346,11 @@ def validate_proposal(root, changes, validate_source, cancel=None, user_text="")
                     _run(["niri", "validate", "-c", str(snapshot / path)], cancel, check=f"KDL {path}")
                 elif error := validate_source(str(snapshot / path), content):
                     raise ValidationError(f"Синтаксис {path.suffix}", f"{path}: {error}")
+            for ext_path, (_, _, content, _) in ext_items:
+                if cancel is not None and cancel.is_set():
+                    raise ValidationError("cancelled", "Проверка отменена.")
+                if error := validate_source(str(ext_path), content):
+                    raise ValidationError(f"Синтаксис {ext_path.suffix}", f"{ext_path}: {error}")
             if qml:
                 _check_new_panel_registration(snapshot, paths, changes)
                 diagnostics = _qml_diagnostics(snapshot, affected, cancel)

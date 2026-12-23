@@ -67,13 +67,36 @@ def _format_python_syntax_error(source_code: str, error: SyntaxError) -> str:
 
 def _write_error(path: str) -> str:
     base = os.path.realpath(_cfg("REPO_DIR", REPO_DIR))
+    home = os.path.realpath(os.path.expanduser("~"))
+    if os.path.islink(path) and os.path.realpath(path).startswith("/nix/store/"):
+        return f"Файл {os.path.basename(path)} управляется Home Manager (/nix/store) — редактируй исходный модуль в ~/meppo."
     resolved = os.path.realpath(path)
-    relative = Path(os.path.relpath(resolved, base))
-    if not relative.parts or relative.parts[0] in {"..", ".git", ".aws", ".codex", ".agents"}:
-        return "Путь выходит за пределы доступных для правки файлов."
-    if relative.name in {"configuration.nix", "hardware-configuration.nix", "flake.lock", "architect_validation.py"}:
-        return f"Файл {relative.name} защищён от правок Replica."
-    return ""
+    if os.path.basename(resolved) in {"configuration.nix", "hardware-configuration.nix", "flake.lock", "architect_validation.py"}:
+        return f"Файл {os.path.basename(resolved)} защищён от правок Replica."
+    if resolved == base or resolved.startswith(base + os.sep):
+        relative = Path(os.path.relpath(resolved, base))
+        if not relative.parts or relative.parts[0] in {"..", ".git", ".aws", ".codex", ".agents"}:
+            return "Путь выходит за пределы доступных для правки файлов."
+        return ""
+    if resolved == home or resolved.startswith(home + os.sep):
+        blocked_dirs = [
+            os.path.join(home, ".config", "replica"),
+            os.path.join(home, ".ssh"),
+            os.path.join(home, ".gnupg"),
+            os.path.join(home, ".pki"),
+            os.path.join(home, ".aws"),
+            os.path.join(home, ".kube"),
+            os.path.join(home, ".codex"),
+            os.path.join(home, ".agents"),
+        ]
+        for bdir in blocked_dirs:
+            if resolved == bdir or resolved.startswith(bdir + os.sep):
+                return "Путь относится к защищённым настройкам/ключам."
+        bname = os.path.basename(resolved).lower()
+        if bname.endswith((".env", ".pem", ".key")) or bname.startswith(("id_rsa", "id_ed25519")) or any(w in bname for w in ("secret", "token", "credential", "password")):
+            return f"Файл {os.path.basename(resolved)} защищён от правок Replica."
+        return ""
+    return "Путь выходит за пределы домашнего каталога пользователя."
 
 
 def _validate_source(path: str, content: str) -> str:
@@ -148,14 +171,18 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
     if os.path.basename(rel_path) in {"voice_worker.py", "runtime_server.py"} and any(cli in new_text for cli in ("pactl", "wpctl", "nmcli", "bluetoothctl", "pw-cat", "pw-cli", "pw-loopback")):
         return False, f"Архитектурная ошибка: не размещай вызовы системных утилит (pactl/nmcli/bluetoothctl/pw-cli/pw-loopback и др.) в маршрутизаторе {rel_path}. Найди профильный модуль в README.md (например tts_engine.py для аудио) и реализуй логику там!", "", ""
     if create_file:
-        candidate = os.path.abspath(os.path.join(repo_root, rel_path))
-        if not isinstance(rel_path, str) or os.path.isabs(rel_path) or os.path.commonpath([repo_root, candidate]) != repo_root:
-            return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
+        raw_c = rel_path.strip()
+        if raw_c.startswith("~/") or raw_c.startswith("/"):
+            candidate = os.path.abspath(os.path.expanduser(raw_c))
+        else:
+            candidate = os.path.abspath(os.path.join(repo_root, raw_c))
+            if os.path.commonpath([repo_root, candidate]) != repo_root:
+                return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
         if error := _write_error(candidate):
             return False, error, "", ""
         if os.path.lexists(candidate):
             return False, f"Файл '{rel_path}' уже существует; create_file допускается только для нового файла.", "", ""
-        if Path(candidate).suffix not in {".py", ".qml", ".nix", ".kdl", ".md", ".txt", ".json"}:
+        if _is_binary_file(candidate):
             return False, f"Файл '{rel_path}' не является поддерживаемым текстовым файлом.", "", ""
         if not defer_validation and (error := _validate_source(candidate, new_text)):
             return False, error, "", ""
