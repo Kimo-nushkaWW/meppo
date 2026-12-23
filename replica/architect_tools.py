@@ -224,6 +224,31 @@ def _file_sha256(path: str) -> str:
     return digest.hexdigest()
 
 
+def _is_sensitive_read_path(real_path: str) -> bool:
+    norm = os.path.realpath(real_path)
+    blocked_roots = [
+        os.path.realpath(os.path.expanduser("~/.config/replica")),
+        os.path.realpath(os.path.expanduser("~/.ssh")),
+        os.path.realpath(os.path.expanduser("~/.gnupg")),
+        os.path.realpath(os.path.expanduser("~/.pki")),
+        os.path.realpath(os.path.expanduser("~/.aws")),
+        os.path.realpath(os.path.expanduser("~/.kube")),
+        "/etc/shadow",
+        "/etc/gshadow",
+        "/etc/sudoers",
+        "/root",
+    ]
+    for root in blocked_roots:
+        if norm == root or norm.startswith(root + os.sep):
+            return True
+    base = os.path.basename(norm).lower()
+    if base.endswith((".env", ".pem", ".key")) or base.startswith(("id_rsa", "id_ed25519")):
+        return True
+    if any(word in base for word in ("secret", "token", "credential", "password")):
+        return True
+    return False
+
+
 def _resolve_repo_file(rel_path: str) -> str | None:
     raw = str(rel_path or "").strip()
     if not raw:
@@ -231,7 +256,6 @@ def _resolve_repo_file(rel_path: str) -> str | None:
     repo_dir = _cfg("REPO_DIR", REPO_DIR)
     state_real = os.path.realpath(_cfg("STATE_DIR", STATE_DIR))
     config_real = os.path.realpath(os.path.expanduser("~/.config"))
-    blocked_cfg = os.path.realpath(os.path.expanduser("~/.config/replica"))
 
     for prefix in ("~/.local/state/replica/", state_real + "/", "plugins/"):
         if raw.startswith(prefix):
@@ -241,17 +265,12 @@ def _resolve_repo_file(rel_path: str) -> str | None:
             if candidate.startswith(base + os.sep) and os.path.isfile(candidate):
                 return candidate
 
-    for prefix in ("~/.config/", config_real + "/"):
-        if raw.startswith(prefix):
-            sub = raw[len(prefix):].lstrip("/")
-            candidate = os.path.realpath(os.path.join(config_real, sub))
-            if (
-                candidate.startswith(config_real + os.sep)
-                and candidate != blocked_cfg
-                and not candidate.startswith(blocked_cfg + os.sep)
-                and os.path.isfile(candidate)
-            ):
-                return candidate
+    if raw.startswith("~/") or raw.startswith("/"):
+        candidate = os.path.realpath(os.path.expanduser(raw))
+        if not _is_sensitive_read_path(candidate) and os.path.isfile(candidate):
+            return candidate
+        if not (candidate == os.path.realpath(repo_dir) or candidate.startswith(os.path.realpath(repo_dir) + os.sep)):
+            return None
 
     clean = raw
     if clean.startswith("~/meppo/"):
@@ -309,19 +328,26 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
     except re.error:
         pattern = re.compile(re.escape(query), re.IGNORECASE)
     repo_root = os.path.abspath(_cfg("REPO_DIR", REPO_DIR))
-    search_root = os.path.abspath(os.path.join(repo_root, path or "."))
-    try:
-        inside_repo = os.path.commonpath([repo_root, search_root]) == repo_root
-    except ValueError:
+    raw_path = str(path or "").strip()
+    if raw_path.startswith("~/") or raw_path.startswith("/"):
+        search_root = os.path.realpath(os.path.expanduser(raw_path))
+        if _is_sensitive_read_path(search_root) or not os.path.isdir(search_root):
+            return f"Папка поиска '{path}' недоступна или не найдена."
         inside_repo = False
-    if not inside_repo or not os.path.isdir(search_root):
-        return f"Папка поиска '{path}' не найдена в репозитории."
+    else:
+        search_root = os.path.abspath(os.path.join(repo_root, raw_path or "."))
+        try:
+            inside_repo = os.path.commonpath([repo_root, search_root]) == repo_root
+        except ValueError:
+            inside_repo = False
+        if not inside_repo or not os.path.isdir(search_root):
+            return f"Папка поиска '{path}' не найдена в репозитории."
     matches = []
     for root_dir, dirs, filenames in os.walk(search_root):
         dirs[:] = [directory for directory in dirs if directory != ".git"]
         for filename in filenames:
             full_path = os.path.join(root_dir, filename)
-            if _is_binary_file(full_path):
+            if _is_binary_file(full_path) or _is_sensitive_read_path(full_path):
                 continue
             try:
                 with open(full_path, "r", encoding="utf-8", errors="replace") as source:

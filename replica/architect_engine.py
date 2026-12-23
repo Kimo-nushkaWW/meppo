@@ -14,6 +14,7 @@ try:
     from .architect_prompt import ARCHITECT_PROMPT
     from .architect_validation import HOST_CONTEXT, ValidationError, hardware_context, validate_investigation
     from .architect_tools import (
+        _is_sensitive_read_path,
         BINARY_FILE_EXTENSIONS, LESSONS_FILE, REPO_DIR, STATE_DIR, _clean_search_text,
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
         _is_binary_file, _open_search_request, _range_text, _read_lessons,
@@ -29,6 +30,7 @@ except ImportError:
     from architect_prompt import ARCHITECT_PROMPT
     from architect_validation import HOST_CONTEXT, ValidationError, hardware_context, validate_investigation
     from architect_tools import (
+        _is_sensitive_read_path,
         BINARY_FILE_EXTENSIONS, LESSONS_FILE, REPO_DIR, STATE_DIR, _clean_search_text,
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
         _is_binary_file, _open_search_request, _range_text, _read_lessons,
@@ -411,16 +413,16 @@ def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_ste
 
 def _list_directory(rel_path: str) -> str:
     raw = str(rel_path or "").strip()
-    if raw.startswith("~/.local/state/replica") or raw.startswith(str(STATE_DIR)):
-        base = os.path.realpath(STATE_DIR)
-        sub = raw.replace("~/.local/state/replica", "", 1).replace(str(STATE_DIR), "", 1).lstrip("/")
-        target = os.path.realpath(os.path.join(base, sub)) if sub else base
+    if raw.startswith("~/") or raw.startswith("/"):
+        target = os.path.realpath(os.path.expanduser(raw))
     else:
         base = os.path.realpath(REPO_DIR)
         sub = raw.replace("~/meppo", "", 1).replace(str(REPO_DIR), "", 1).lstrip("/")
         target = os.path.realpath(os.path.join(base, sub)) if sub else base
-    if target != base and not target.startswith(base + os.sep):
-        return "Доступ разрешён только внутри ~/meppo и ~/.local/state/replica."
+        if target != base and not target.startswith(base + os.sep):
+            return f"Папка не найдена: {rel_path or '.'}"
+    if _is_sensitive_read_path(target):
+        return "Доступ к каталогу секретов запрещён."
     if not os.path.isdir(target):
         return f"Папка не найдена: {rel_path or '.'}"
     entries = []
@@ -428,6 +430,8 @@ def _list_directory(rel_path: str) -> str:
         if name == ".git":
             continue
         full = os.path.join(target, name)
+        if _is_sensitive_read_path(full):
+            continue
         entries.append(name + ("/" if os.path.isdir(full) else ""))
     return chr(10).join(entries) if entries else "(папка пуста)"
 
