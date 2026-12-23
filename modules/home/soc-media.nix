@@ -74,6 +74,15 @@
     runtimeInputs = recordRuntimeInputs;
     text = recordScript;
   };
+
+  ru_RU_utf8 = pkgs.runCommand "hunspell-dict-ru-ru-utf8" { nativeBuildInputs = [ pkgs.glibc.bin ]; } ''
+    mkdir -p $out/share/hunspell
+    # Перекодируем .aff и .dic из KOI8-R в UTF-8
+    iconv -f KOI8-R -t UTF-8 ${pkgs.hunspellDicts.ru_RU}/share/hunspell/ru_RU.aff > $out/share/hunspell/ru_RU.aff
+    iconv -f KOI8-R -t UTF-8 ${pkgs.hunspellDicts.ru_RU}/share/hunspell/ru_RU.dic > $out/share/hunspell/ru_RU.dic
+    # Исправляем заголовок SET в .aff файле, чтобы hunspell знал о смене кодировки
+    sed -i 's/^SET KOI8-R/SET UTF-8/' $out/share/hunspell/ru_RU.aff
+  '';
 in {
   imports = [inputs.spicetify-nix.homeManagerModules.default];
 
@@ -96,11 +105,20 @@ in {
   systemd.user.sessionVariables = {
     DICPATH = "${config.home.profileDirectory}/share/hunspell";
   };
+
+  home.file.".local/share/TelegramDesktop/tdata/dictionaries/ru_RU/ru_RU.aff" = {
+    source = "${ru_RU_utf8}/share/hunspell/ru_RU.aff";
+    force = true;
+  };
+  home.file.".local/share/TelegramDesktop/tdata/dictionaries/ru_RU/ru_RU.dic" = {
+    source = "${ru_RU_utf8}/share/hunspell/ru_RU.dic";
+    force = true;
+  };
   home.packages = with pkgs; [
     vesktop
     telegram-desktop
     hunspell
-    hunspellDicts.ru_RU
+    ru_RU_utf8
     hunspellDicts.en_US
     pulseaudio
     playerctl
