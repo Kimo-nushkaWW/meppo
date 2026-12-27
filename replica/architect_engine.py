@@ -458,7 +458,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         lessons_block = "\n--- МОЙ ЛИЧНЫЙ ОПЫТ ---\n- " + "\n- ".join(lessons) if lessons else ""
         host_context = f"{HOST_CONTEXT} Локальные наблюдения: {hardware_context()}"
         docs = Path(REPO_DIR) / "replica" / "docs"
-        doc_index = ", ".join(p.name for p in sorted(docs.glob("*.md")))[:1500]
+        doc_index = ", ".join(p.name for p in sorted(docs.glob("*.md")))
         shell = Path(REPO_DIR) / "replica" / "shell.qml"
         modules = []
         try:

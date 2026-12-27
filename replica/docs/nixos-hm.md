@@ -45,11 +45,11 @@ installed interactively does not make it available to a declarative service afte
 rebuild; add it to the relevant Nix module and its service PATH when necessary.
 ## Managed config files
 ```nix
-xdg.configFile."niri/config.kdl".source = ../../niri/config.kdl;
+xdg.configFile."niri/config.kdl".text = /* rendered per host in modules/home/niri.nix */ "...";
 xdg.configFile."quickshell".source =
   config.lib.file.mkOutOfStoreSymlink "/home/kimo/meppo/replica";
 ```
-The Niri file is copied/linked declaratively. Quickshell intentionally uses an
+The Niri file is rendered declaratively from the shared source with host-specific changes. Quickshell intentionally uses an
 out-of-store symlink for fast source iteration. Do not replace the latter with a
 store copy unless changing the development workflow on purpose.
 ## Home Manager user services
@@ -157,7 +157,7 @@ cannot show an executable missing from the service path or a runtime Python exce
 
 `whisper-cli` comes from `whisper-cpp-vulkan`; `llama-server` comes from
 `llama-cpp-vulkan`. The runtime starts the fast 3B server on `127.0.0.1:11435`
-and the architect server on `127.0.0.1:11436`. Piper and Sox are available to the
+while the architect uses configured cloud API providers. Piper and Sox are available to the
 user service because they are explicitly in its PATH; they are not currently listed
 in `home.packages`. `tts_engine.py` can fall back to `ffmpeg`, but **ffmpeg is not
 declared in this flake or runtime PATH**. Do not write a feature that assumes it.
@@ -220,3 +220,20 @@ Because Home Manager is integrated into the NixOS flake (`flake.nix`), always re
 - Both hosts share `configuration.nix`, `home.nix`, `modules/`, `niri/`, `matugen/`, and `replica/`.
 - Host-specific behavior is gated via `hostName` (`"sicily"` for desktop, `"ninkear"` for laptop).
 - Users can transfer files between hosts with `send-to <path>` (lands in `~/Drop/` on peer `.local` host) or `localsend`.
+
+
+## Host isolation, environment and external options
+
+Use `hostName == "sicily"` or `hostName == "ninkear"` for host-specific
+settings. `modules/home/niri.nix` renders desktop DP-1/DP-2 or laptop eDP-1,
+touchpad and brightness binds; inspect both results after changing shared settings.
+`home.sessionVariables` supplies the login environment; `systemd.user.sessionVariables`
+sets the user manager environment. `soc-media.nix` declares `DICPATH` in both because
+services and interactive applications can start from different environments.
+
+For assets, `soc-media.nix` uses `pkgs.runCommand` with `pkgs.glibc.bin` in
+`nativeBuildInputs` for `iconv`, converts Hunspell KOI8-R files to UTF-8 and updates
+`SET` in the affix file. `glibcLocales` is not the iconv executable package.
+Before choosing an external flake module option, inspect its pinned source with
+`fetch_url` or local `list_dir`/`read_file`, and use `run_readonly` with `nix eval`
+to check the actual evaluated option or value. Do not invent option names.

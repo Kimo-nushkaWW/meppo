@@ -86,7 +86,7 @@ Add a validator first. Bound numeric inputs, enum values, argv length, and execu
 resolution. Do not let a new voice field become a shell command. Use a confirmation
 hash for intentionally general `run_command` operations.
 ## Architect path
-Unknown configuration and development tasks escalate to the 14B architect in
+Unknown configuration and development tasks escalate to the cloud architect in
 `architect_engine.py`. It reads a bounded README map, uses `read_file`/`search_code`,
 stages edits, checks source hashes, then applies them with backups after confirmation.
 The architect must inspect `replica/docs/` for unfamiliar stack APIs. It uses plans
@@ -115,17 +115,39 @@ modules for both `sicily` and `ninkear`.
 
 `ARCHITECT_PROMPT` additionally permits `web_search`, `read_file`, `search_code`,
 `file_outline`, `propose_shell`, `interview`, `propose_plugin`, `propose_config`,
-`propose_qml`, `propose_skill`, and `handoff_to_14b` (or ordinary `reply`). It must
+`propose_qml` and `propose_skill` (or ordinary `reply`). It must
 start by returning a short `thought` and a 1–3 step `plan` before its first intent.
 
-For complex changes, make one atomic `propose_config` per file. A change uses exactly
-one of: `start_line`/`end_line` replacement, `insert_after_line`, a literal
-`old_text` replacement, or `create_file: true`. The file must have been read in the
-same session. `validate_and_stage_config()` checks containment below `~/meppo`, text
-type, format syntax (`niri validate -c`, `nix-instantiate --parse`, Python AST,
-`qmllint` when present), and source SHA-256. `apply_staged_config()` rechecks that
-hash, makes a timestamped backup, atomically records `evolution_log.json`, then
-writes. Never bypass either function or combine a multi-file change in one proposal.
+Group dependent changes in one `propose_config` batch. Each change uses one mode:
+exact `old_block`/`new_block` (or `old_text`/`new_text`), line replacement,
+`insert_after_line`, or `create_file` with `new_text`. Read existing files in the
+current session first. Projects under `~` are supported, subject to protected paths;
+source hashes are checked again before applying, with backups and an evolution log.
+Validation checks the complete staged result; availability and scope of syntax checks
+vary by file type. Do not bypass validators.
+
+### Tools and boundaries
+
+- `read_file`/`read_files`: up to eight paths, numbered bounded output; continue
+  from the next line when truncated. `list_dir` lists entries; `search_code` searches
+  regexes and `file_outline` summarizes structure.
+- Absolute readable paths include home, `/nix/store` and system wrappers such as
+  `/run/current-system/sw/bin`; sensitive paths and filenames are blocked, including
+  credentials and `~/.config/replica`. Permissions still apply. Never assume this
+  filename-based protection detects every secret in otherwise readable files.
+- `run_readonly` accepts one allowlisted argv command, with limited environment
+  overrides, no shell operators; `fetch_url` retrieves public HTTP(S) pages and
+  `web_search` finds sources. `inspect_system` provides targeted diagnostics;
+  `inspect_screen` observes the screen and `qa_widget` checks supported widgets.
+- `propose_shell` requests confirmation for one simple command; it must not launch
+  interactive GUI applications or lock screens. Use `propose_skill` for existing GUI
+  app actions. `propose_plugin` proposes a Python `handle(text)` plugin;
+  `propose_qml` proposes a registered widget; all require confirmation.
+- `validate_investigation` applies heuristics to bug reports; system bugs require
+  environment evidence and service search, and getter-only or error-hiding patches
+  can be rejected. Nix changes are evaluated in a disposable snapshot for both
+  hosts with `nix eval`; rendered Niri configurations and host isolation are checked.
+  Validation is not a substitute for diagnosing the actual host.
 
 Key interfaces (do not invent alternate names):
 
@@ -183,7 +205,7 @@ entry with the same trigger. The required minimal shape is:
 | --- | --- |
 | `runtime_server.py` | Unix JSON-lines server; `ReplicaRuntime.handle_command`, `voice_event`, `publish`, `start_recording`, `serve`, `stop`. Socket defaults to `$XDG_STATE_HOME/replica/runtime.sock`; commands are `start`, `stop`, `cancel`, `text_input`, `llm_on`, `llm_off`, `tts_on`, `tts_off`, `status`, `quiet_on`, `quiet_off`, `ping`. |
 | `voice_worker.py` | PipeWire capture, `listen_and_transcribe`, `parse_fast_intent`, `process_with_ai`, fast model lifecycle and architect delegation. |
-| `architect_engine.py` / `architect_prompt.py` | Model session, 7B-to-14B handoff, optional Groq review, the JSON-only architect policy. |
+| `architect_engine.py` / `architect_prompt.py` | Cloud model session and JSON-only architect policy. |
 | `architect_staging.py` / `architect_tools.py` | Validated staging/apply/plugin-QML writes; bounded repository read/search, SearXNG search and lessons. |
 | `capability_broker.py` | Intent validation and argv-only process launch; one-shot isolated plugin dispatch. |
 | `context_broker.py` | Cached Niri focused window and on-demand normal/primary selections via `get_context_snapshot`. |

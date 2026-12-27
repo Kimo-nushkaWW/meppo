@@ -170,6 +170,8 @@ class Audit:
     def scan_nix(self, path: Path) -> None:
         text = path.read_text(encoding="utf-8")
         for raw in RELATIVE_PATH.findall(text):
+            if raw == "./...":  # Go's recursive package pattern, not a Nix path.
+                continue
             self.add_local_reference(path, raw, "imports-or-source")
         if "/home/" in text:
             self.finding("warning", "hardcoded-home", "contains a hardcoded /home path", path)

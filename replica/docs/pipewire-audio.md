@@ -156,3 +156,6 @@ independently. An exit status alone does not prove audible output.
 4. Test one short capture and playback on the real target.
 5. Keep temporary WAV paths private and remove them after a completed workflow.
 6. Never send microphone audio to a remote service unless explicitly required.
+
+
+Use `inspect_system` target `audio` to inspect the live graph; use `run_readonly` for permitted status and journal queries. Check the actual default sink and source before changing loopbacks.

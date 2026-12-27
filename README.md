@@ -2,7 +2,7 @@
 
 Personal NixOS flake for an x86_64 desktop running Niri, Home Manager and a Quickshell-based Replica shell. Replica is inspired by Replica from *World Trigger* and is a local voice assistant, desktop control layer and self-extending workspace interface for this machine.
 
-The project is intentionally local-first: speech recognition and language models run on the desktop, while Replica can control the session, inspect the repository, propose changes and add approved plugins or QML panels.
+The project is intentionally local-first: speech recognition and the fast router run on the desktop; the architect uses a cloud API, while Replica can control the session, inspect the repository, propose changes and add approved plugins or QML panels.
 
 ## What Replica Does
 
@@ -14,14 +14,14 @@ Replica combines a Quickshell UI with a resident Python runtime:
 4. Common desktop commands are handled quickly: volume, media, applications, Niri window actions, recording, panels and local file search.
 5. Unknown requests, feature ideas, complaints about Replica and development requests are escalated to the stronger architect model; actions that change the system, repository or Replica itself require a spoken confirmation before they are applied.
 
-The architect can also ask for repository files listed in this README or retrieve documentation from the web before producing a final action. This keeps the README useful as both human documentation and a compact map for the local model.
+The architect can also ask for repository files listed in this README or retrieve documentation from the web before producing a final action. This keeps the README useful as both human documentation and a compact map for the architect.
 
 ## Assistant Workflow
 
-The fast and strong models use separate local `llama-server` instances:
+The fast router runs locally; the architect uses configured cloud providers (Groq or Gemini):
 
 - Fast router: port `11435`.
-- Architect: port `11436`, using a matching `*coder-14b*.gguf` model with a 12,288-token context, 18 GPU layers and 6 CPU threads.
+- Architect: cloud API, configured through the runtime environment.
 - Whisper model: `~/.local/share/replica/models/ggml-small.bin`.
 
 The architect supports these action types:
@@ -29,7 +29,7 @@ The architect supports these action types:
 - `propose_shell` - propose a one-time Linux command and wait for confirmation.
 - `interview` - ask for missing personal preferences before designing a feature.
 - `propose_plugin` - create a Python plugin with `handle(text: str) -> dict | None`.
-- `propose_config` - replace exact text fragments in one or more repository files after validating the complete change set.
+- `propose_config` - replace exact text fragments in one or more files under the home directory after validating the complete change set.
 - `propose_qml` - create a panel widget for the Replica module hub.
 - `read_file` and `web_search` - gather code or documentation context before making a proposal.
 
@@ -50,7 +50,7 @@ For generated panels, the expected root shape is a `ColumnLayout` with a `closeR
 ## Multi-Host Architecture (`sicily` Desktop & `ninkear` Laptop)
 
 This repository manages two NixOS machines under `hosts/`:
-- `sicily` (`hosts/sicily/hardware-configuration.nix`): Main AMD desktop with dual monitors, LACT GPU tuning, Jellyfin, Steam, and local 14B architect model.
+- `sicily` (`hosts/sicily/hardware-configuration.nix`): Main AMD desktop with dual monitors, LACT GPU tuning, Jellyfin, Steam, and a local fast router.
 - `ninkear` (`hosts/ninkear/hardware-configuration.nix`): Ninkear A15 Pro laptop (Ryzen 5 5500U, Radeon Vega 7, 16GB RAM, single `eDP-1` 1080p display, touchpad gestures, `brightnessctl`, `zramSwap`).
 - Cross-device file transfer: `send-to <path>` transfers files directly to `~/Drop/` on the peer machine (`sicily.local` <-> `ninkear.local`) over SSH/rsync, or via `localsend`.
 - Cross-device config sync: validate both hosts with `check-all` and push via `sync-push`; `sicily` pulls updates automatically via `meppo-git-pull.timer`.
@@ -59,10 +59,10 @@ This repository manages two NixOS machines under `hosts/`:
 
 - `.gitignore` - Ignores generated theme and local audit output.
 - `LICENSE` - Project license.
-- `flake.nix` - Declares flake inputs, the `sicily` NixOS configuration, and the local flake audit tool.
+- `flake.nix` - Declares flake inputs, both NixOS configurations, and the local flake audit tool.
 - `flake.lock` - Pins all flake inputs to exact revisions.
 - `configuration.nix` - Main NixOS configuration and system-wide packages.
-- `hardware-configuration.nix` - Machine-specific filesystems and detected hardware settings.
+- `hosts/sicily/hardware-configuration.nix`, `hosts/ninkear/hardware-configuration.nix` - Per-host filesystems and detected hardware settings.
 - `home.nix` - Home Manager entry point for user `kimo`.
 - `tools/flake-audit.py` - Deterministic local dependency graph and structural audit for this flake.
 
@@ -88,7 +88,6 @@ This repository manages two NixOS machines under `hosts/`:
 ### Niri
 
 - `niri/config.kdl` - Active Niri layout, outputs, startup programs, rules and keybindings.
-- `niri/config.example.kdl` - Upstream-style example Niri configuration kept for reference.
 - `niri/colors.kdl` - Tracked fallback included before Matugen generates runtime colors.
 
 ### Matugen
@@ -119,15 +118,19 @@ This repository manages two NixOS machines under `hosts/`:
 
 - `replica/runtime_server.py` - Persistent `replica-runtime` systemd user daemon. It exposes a private Unix socket and publishes JSON-lines `state`, `context`, `confirmation_required`, `proactive`, `result` and `error` events.
 - `replica/voice_worker.py` - Voice loop: PipeWire capture, Whisper transcription, fast 3B parsing/routing, context capture and escalation to the architect.
-- `replica/architect_engine.py` - 14B architect: gathers bounded repository context, prepares batch edits, verifies source SHA-256 before applying them, writes `evolution_log.json` and selects relevant lessons from `lessons.json`.
+- `replica/architect_engine.py` - Cloud architect: gathers bounded repository context, prepares batch edits, verifies source SHA-256 before applying them, writes `evolution_log.json` and selects relevant lessons from `lessons.json`.
 - `replica/docs/` - Local architect references:
   - `niri.md` - active KDL, IPC, workspace/window rules and Wayland clipboard.
   - `quickshell.md` - verified QML imports, surfaces, processes and widget-hub contract.
   - `pipewire-audio.md` - PipeWire/Pulse virtual microphone, mix and `pw-cat` recipes.
-  - `nixos-hm.md` - declared Nix packages, user service, Python and local-model/search services.
+  - `nixos-hm.md` - declared Nix packages, user service, Python and search services.
   - `replica-arch.md` - runtime intent contracts, staging, plugins, macros and core APIs.
   - `desktop-tools.md` - recording, screenshots, clipboard, notifications and Matugen workflow.
   - `system-hardware.md` - AMD/GPU, Bluetooth/PipeWire and observer boundaries.
+  - `external-packages.md` - flake integrations, package wrappers, dictionaries and Docker.
+  - `karpathy-coding.md` - focused implementation guidelines.
+  - `systematic-debugging.md` - investigation workflow.
+  - `verification-checklist.md` - verification before reporting results.
 - `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
 - `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
 - `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.
@@ -135,7 +138,7 @@ This repository manages two NixOS machines under `hosts/`:
 - `replica/capability_evolution_smoke_test.py` - Standalone smoke test for macro limits, plugin timeouts, staged-edit hash protection, backups and lesson selection.
 - `replica/test_system_observer.py` - Unit tests for observer metrics, duplicate/quiet-mode suppression and changed-file syntax-error reporting.
 - `~/.local/state/replica/skills.json` - User-created voice skills and macros.
-- `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica (all files under `~/.local/state/replica/` and `~/.config/` except `~/.config/replica/` are readable via `read_file`; never place plugins inside `~/meppo/plugins/`).
+- `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica (reads are subject to sensitive-path restrictions; never place plugins inside `~/meppo/plugins/`).
 - `~/.local/state/replica/custom_modules.json` - Runtime registry for generated QML panels.
 - `~/.local/state/replica/backups/` - Backups created before applying repository changes.
 - `~/.local/state/replica/evolution_log.json` - Audit trail for applied repository edits, including hashes, backups and rollback commands.
