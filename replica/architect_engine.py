@@ -628,7 +628,15 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         if intent == "sandbox_qml":
                             vis_res = json.dumps(_freefall.sandbox_qml(str(parsed.get("file", "")), active_cancel), ensure_ascii=False)
                         else:
-                            vis_res = json.dumps(_freefall.run_task(str(parsed.get("goal", "")), live=bool(parsed.get("live", False)), cancel_event=active_cancel), ensure_ascii=False)
+                            vis_res = json.dumps(
+                                _freefall.run_task(
+                                    str(parsed.get("goal", "")),
+                                    live=bool(parsed.get("live", False)),
+                                    cancel_event=active_cancel,
+                                    command=parsed.get("command"),
+                                ),
+                                ensure_ascii=False,
+                            )
                         messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат изолированной самопроверки:\n" + vis_res + "\nПроанализируй результат и продолжи."}]
                         continue
                     try:

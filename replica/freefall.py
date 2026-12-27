@@ -155,6 +155,8 @@ def run_task(goal: str, live: bool = False, cancel_event=None, command: list[str
         return {"ok": False, "cancelled": True}
     if _DANGEROUS.search(goal or ""):
         return {"ok": False, "error": "Опасное действие требует отдельного подтверждения."}
+    if command is not None and (not isinstance(command, list) or not command or not all(isinstance(part, str) and part for part in command)):
+        return {"ok": False, "error": "command должен быть непустым массивом строк."}
     argv = command or ["sh", "-lc", "printf '%s\\n' sandbox-task"]
     with tempfile.TemporaryDirectory(prefix="replica-task-") as workdir:
         result = _run_isolated(argv, workdir, timeout=60)

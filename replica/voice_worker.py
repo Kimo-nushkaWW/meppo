@@ -234,7 +234,6 @@ def start_background_job(text: str, selected_quote: str = "") -> str:
                         send_event("job", job_id=job_id, state="cancelled")
                     else:
                         _write_job_status(job_id, state="awaiting_confirmation", stage="confirmation", message=confirmation_text, result=pending)
-                        send_event("result", job_id=job_id, **pending)
                         send_event("job", job_id=job_id, state="awaiting_confirmation", result=pending)
                 else:
                     _write_job_status(job_id, state="done", stage="done", message="Задача завершена", result=parsed)
