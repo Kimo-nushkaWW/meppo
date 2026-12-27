@@ -67,7 +67,7 @@
   environment.systemPackages = [
     (pkgs.lib.hiPrio (pkgs.runCommand "qylock-lock-wrapped" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
       mkdir -p $out/bin
-      makeWrapper ${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/bin/qylock-lock $out/bin/qylock-lock         --prefix QML_IMPORT_PATH : "${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/share/qylock/imports"
+      makeWrapper ${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/bin/qylock-lock $out/bin/qylock-lock         --set-default QS_THEME "minecraft"         --prefix QML_IMPORT_PATH : "${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/share/qylock/imports"
     ''))
   ];
 
