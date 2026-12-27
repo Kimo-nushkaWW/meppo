@@ -51,7 +51,7 @@ _SLOT_COOLDOWNS: dict[str, float] = {}
 CLOUD_CONFIG_PATH = os.path.expanduser("~/.config/replica/coder_api.env")
 GROQ_READ_HISTORY_CHAR_LIMIT = 9_000
 MISTRAL_READ_HISTORY_CHAR_LIMIT = 28_000
-READ_FILE_CHAR_LIMIT = 14_000
+READ_FILE_CHAR_LIMIT = 24000_000
 LOG = logging.getLogger(__name__)
 
 
@@ -550,8 +550,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent in {"read_file", "read_files"} and isinstance(parsed.get("files"), list):
                 read_calls += 1
-                if read_calls > 8:
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит чтений файлов (8) в этой сессии исчерпан! У тебя уже есть весь нужный код выше — немедленно переходи к propose_config или reply."}]
+                if read_calls > 20:
+                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит чтений файлов (20) в этой сессии исчерпан! У тебя уже есть весь нужный код выше — немедленно переходи к propose_config или reply."}]
                     continue
                 files = []
                 if len(parsed["files"]) > 8:
@@ -579,7 +579,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         files.append(f"=== {rel_path} ===\n{chunk}{note}")
                     else:
                         files.append(f"=== {rel_path} === (файл не найден)")
-                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + ("\nТы уже прочитал несколько фрагментов — переходи к propose_config!" if step >= 3 else "\nТеперь проанализируй код и верни обычный JSON-текст (НЕ вызывай нативные function/tool calls).")}]
+                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + ("\nТы уже прочитал несколько фрагментов — переходи к propose_config!" if step >= 10 else "\nТеперь проанализируй код и верни обычный JSON-текст (НЕ вызывай нативные function/tool calls).")}]
                 continue
             if intent == "list_dir":
                 if search_calls >= 5:
