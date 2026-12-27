@@ -652,6 +652,9 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     if type(create_file) is not bool:
                         invalid = "create_file должен быть булевым."
                         break
+                    if not create_file and not full_path:
+                        invalid = f"Файл {rel_path} не найден от корня репозитория (пути указываются от ~/meppo, например replica/...). Проверь путь через list_dir или search_code."
+                        break
                     if not create_file and full_path not in read_hashes:
                         invalid = f"Прочитай актуальный файл {rel_path} через read_file."
                         break
