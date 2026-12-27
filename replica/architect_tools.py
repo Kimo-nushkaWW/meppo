@@ -554,3 +554,110 @@ def save_lesson(lesson_text: str) -> None:
     if normalized(clean) not in {normalized(item) for item in lessons}:
         with open(_cfg("LESSONS_FILE", LESSONS_FILE), "w", encoding="utf-8") as target:
             json.dump((lessons + [clean])[-25:], target, ensure_ascii=False, indent=2)
+
+
+def _is_private_url(parsed_url: urllib.parse.SplitResult) -> bool:
+    host = (parsed_url.hostname or "").strip().lower()
+    if not host or host in {"localhost", "0.0.0.0", "::1"} or host.endswith(".local"):
+        return True
+    if host.startswith(("127.", "10.", "192.168.", "169.254.")):
+        return True
+    if re.match(r"^172\.(?:1[6-9]|2\d|3[01])\.", host):
+        return True
+    return False
+
+
+def _html_to_text(page: str) -> str:
+    cleaned = re.sub(r"<(?:script|style|noscript|svg)[^>]*>.*?</(?:script|style|noscript|svg)>", " ", page, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<br\s*/?>|</(?:p|div|li|tr|h[1-6]|pre)>", "\n", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    lines = [" ".join(line.split()) for line in cleaned.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def fetch_url(url: str) -> str:
+    raw_url = str(url or "").strip()
+    if not raw_url:
+        return "URL пуст."
+    if not re.match(r"^https?://", raw_url, re.IGNORECASE):
+        raw_url = "https://" + raw_url
+    parts = urllib.parse.urlsplit(raw_url)
+    if parts.scheme.lower() not in {"http", "https"} or _is_private_url(parts):
+        return "Недопустимый или локальный URL."
+
+    opener = _cfg("_open_search_request", _open_search_request)
+    host = (parts.hostname or "").lower()
+    path_parts = [p for p in parts.path.split("/") if p]
+
+    if host == "github.com" and len(path_parts) >= 5 and path_parts[2] == "blob":
+        owner, repo_name, _, branch = path_parts[:4]
+        rel = "/".join(path_parts[4:])
+        raw_gh = f"https://githubusercontent.com{owner}/{repo_name}/{branch}/{rel}"
+        try:
+            req = urllib.request.Request(raw_gh, headers={"User-Agent": "Replica/1.0"})
+            with opener(req, 8, use_https_proxy=True) as resp:
+                body = resp.read(200_000).decode("utf-8", errors="replace")
+            return f"=== {raw_gh} ===\n{body[:7500]}"
+        except Exception as err:
+            return f"Не удалось загрузить файл GitHub ({raw_gh}): {err}"
+
+    if host == "github.com" and len(path_parts) >= 2:
+        owner, repo_name = path_parts[:2]
+        repo_name = repo_name.removesuffix(".git")
+        ref = ""
+        subpath = ""
+        if len(path_parts) >= 4 and path_parts[2] == "tree":
+            ref = path_parts[3]
+            subpath = "/".join(path_parts[4:])
+        api_url = f"https://github.com{owner}/{repo_name}/contents/{subpath}".rstrip("/")
+        if ref:
+            api_url += "?" + urllib.parse.urlencode({"ref": ref})
+        try:
+            req = urllib.request.Request(api_url, headers={"User-Agent": "Replica/1.0", "Accept": "application/vnd.github+json"})
+            with opener(req, 8, use_https_proxy=True) as resp:
+                data = json.loads(resp.read(200_000).decode("utf-8", errors="replace"))
+            if isinstance(data, list):
+                listing = []
+                readme_url = ""
+                flake_url = ""
+                for entry in data[:120]:
+                    if not isinstance(entry, dict):
+                        continue
+                    etype = entry.get("type", "")
+                    ename = str(entry.get("name", ""))
+                    listing.append(ename + ("/" if etype == "dir" else ""))
+                    if ename.lower() in {"readme.md", "readme"} and entry.get("download_url"):
+                        readme_url = str(entry["download_url"])
+                    elif ename == "flake.nix" and entry.get("download_url"):
+                        flake_url = str(entry["download_url"])
+                sections = [f"=== GitHub {owner}/{repo_name} ({subpath or chr(47)}) ===\nФайлы и папки:\n" + "\n".join(listing)]
+                for label, dl_url, cap in (("flake.nix", flake_url, 2200), ("README.md", readme_url, 4200)):
+                    if dl_url:
+                        try:
+                            r_req = urllib.request.Request(dl_url, headers={"User-Agent": "Replica/1.0"})
+                            with opener(r_req, 8, use_https_proxy=True) as r_resp:
+                                txt = r_resp.read(120_000).decode("utf-8", errors="replace")
+                            sections.append(f"=== {label} ===\n{txt[:cap]}")
+                        except Exception:
+                            pass
+                return "\n\n".join(sections)[:8000]
+            if isinstance(data, dict) and data.get("download_url"):
+                r_req = urllib.request.Request(str(data["download_url"]), headers={"User-Agent": "Replica/1.0"})
+                with opener(r_req, 8, use_https_proxy=True) as r_resp:
+                    txt = r_resp.read(200_000).decode("utf-8", errors="replace")
+                return f"=== {owner}/{repo_name}/{subpath} ===\n{txt[:7500]}"
+        except Exception:
+            pass
+
+    try:
+        req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Replica/1.0"})
+        with opener(req, 10, use_https_proxy=True) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            raw_bytes = resp.read(250_000)
+        text = raw_bytes.decode("utf-8", errors="replace")
+        if "html" in ctype or "<html" in text[:400].lower():
+            text = _html_to_text(text)
+        return f"=== {raw_url} ===\n{text[:7500]}" if text.strip() else f"Страница {raw_url} не содержит текста."
+    except Exception as err:
+        return f"Ошибка загрузки {raw_url}: {err}"

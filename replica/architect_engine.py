@@ -19,7 +19,7 @@ try:
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
         _is_binary_file, _open_search_request, _range_text, _read_lessons,
         _resolve_repo_file, _searx_results, _wikipedia_results, file_outline,
-        inspect_system, load_lessons, save_lesson, search_code, web_search_docs,
+        inspect_system, load_lessons, fetch_url, save_lesson, search_code, web_search_docs,
     )
     from .architect_staging import (
         BACKUPS_DIR, CUSTOM_MODULES_FILE, EVOLUTION_LOG_FILE, PLUGINS_DIR,
@@ -35,7 +35,7 @@ except ImportError:
         _duckduckgo_lite_results, _format_numbered_lines, _format_search_results,
         _is_binary_file, _open_search_request, _range_text, _read_lessons,
         _resolve_repo_file, _searx_results, _wikipedia_results, file_outline,
-        inspect_system, load_lessons, save_lesson, search_code, web_search_docs,
+        inspect_system, load_lessons, fetch_url, save_lesson, search_code, web_search_docs,
     )
     from architect_staging import (
         BACKUPS_DIR, CUSTOM_MODULES_FILE, EVOLUTION_LOG_FILE, PLUGINS_DIR,
@@ -603,7 +603,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 msg_txt = "Результат визуального анализа экрана (VLM):" + chr(10) + vis_res + chr(10) + "Теперь прочитай нужный QML-файл через read_file и предложи точное исправление через propose_config (или ответь пользователю)."
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": msg_txt}]
                 continue
-            if intent in {"search_code", "file_outline", "web_search"}:
+            if intent in {"search_code", "file_outline", "web_search", "fetch_url"}:
                 if intent == "search_code":
                     query = str(parsed.get("query", ""))
                     path = str(parsed.get("path", ""))
@@ -615,6 +615,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     prompt = f"Результаты поиска по коду:\n{result}\n" + ("Хватит искать по коду — выбери самый подходящий найденный файл и справочник из replica/docs/, прочитай их через read_file и переходи к propose_config!" if step >= 2 else "Теперь прочитай нужный файл через read_file и дай финальный точный JSON-ответ.")
                 elif intent == "file_outline":
                     prompt = f"Быстрый обзор структуры файла:\n{file_outline(str(parsed.get('file', '')))}\nТеперь дай финальный точный JSON-ответ."
+                elif intent == "fetch_url":
+                    prompt = "Содержимое по ссылке:" + chr(10) + fetch_url(str(parsed.get("url", ""))) + chr(10) + "Теперь проанализируй полученные данные (при необходимости прочитай подпапки/файлы через fetch_url или read_file) и сформируй точный JSON-ответ."
                 else:
                     prompt = f"Вот документация из сети:\n{web_search_docs(str(parsed.get('query', '')))}\nТеперь сформируй финальный точный JSON-ответ."
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": prompt}]
