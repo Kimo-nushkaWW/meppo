@@ -211,7 +211,11 @@ def _daily_retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
     match = re.search(r"try again in\s+(?:(\d+)m)?([0-9.]+)s", detail, re.IGNORECASE)
     if match:
         return float(match.group(1) or 0) * 60 + float(match.group(2))
-    return 24 * 60 * 60
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    now_pt = datetime.now(ZoneInfo("America/Los_Angeles"))
+    reset_pt = (now_pt + timedelta(days=1)).replace(hour=0, minute=2, second=0, microsecond=0)
+    return min(max(300.0, (reset_pt - now_pt).total_seconds()), 14400.0)
 
 
 def _open_cloud_request(request: urllib.request.Request, timeout: int):
@@ -317,7 +321,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
-        if upcoming_waits and not failures and waited < 65.0 and round_index + 1 < max_wait_rounds:
+        if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
             wait_seconds = min(min(upcoming_waits) + 0.5, 65.0 - waited)
             if wait_seconds > 0 and not active_cancel.wait(wait_seconds):
                 waited += wait_seconds
