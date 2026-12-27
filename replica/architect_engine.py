@@ -103,7 +103,7 @@ def _get_cloud_providers() -> list[dict]:
             "name": "gemini",
             "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "keys": gemini_keys,
-            "models": _split_values(setting("REPLICA_GEMINI_MODELS")) or ["gemini-2.5-pro", "gemini-2.5-flash"],
+            "models": _split_values(setting("REPLICA_GEMINI_MODELS")) or ["gemini-4-helium", "gemini-3-flash-preview", "gemini-3.1-flash-lite"],
             "context_tokens": GEMINI_CONTEXT_TOKEN_LIMIT,
             "max_tokens": 16384,
             "response_format": {"type": "json_object"},
