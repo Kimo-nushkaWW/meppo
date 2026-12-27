@@ -103,8 +103,9 @@ def _get_cloud_providers() -> list[dict]:
             "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "keys": gemini_keys,
             "models": _split_values(setting("REPLICA_GEMINI_MODELS")) or ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.8-flash", "gemma-4-31b-it", "gemini-3.1-flash-lite"],
-            "history_limit": 60_000,
+            "history_limit": 350_000,
             "max_tokens": 16384,
+            "response_format": {"type": "json_object"},
         })
     groq_keys = keys("REPLICA_GROQ")
     if groq_keys:
@@ -161,8 +162,9 @@ def _compact_read_history(messages: list[dict], char_limit: int) -> None:
     if not read_messages:
         return
     fixed_chars = total_chars - sum(len(message["content"]) for message in read_messages)
+    cap = GROQ_READ_HISTORY_CHAR_LIMIT if char_limit <= GROQ_READ_HISTORY_CHAR_LIMIT else char_limit
     per_read_limit = min(
-        GROQ_READ_HISTORY_CHAR_LIMIT,
+        cap,
         max(0, (char_limit - fixed_chars) // len(read_messages)),
     )
     for message in read_messages[:-1]:
@@ -239,7 +241,7 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
     for provider in providers:
         keys = provider["keys"]
         key_order = list(range(len(keys)))
-        if provider["name"] == "groq" and keys:
+        if provider["name"] in {"groq", "gemini"} and keys:
             offset = step % len(keys)
             key_order = key_order[offset:] + key_order[:offset]
         for model in provider["models"]:
@@ -285,7 +287,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                response_context = _open_cloud_request(request, timeout=12)
+                response_context = _open_cloud_request(request, timeout=25)
                 with response_context as response:
                     with _active_http_lock:
                         _active_http_response = response
