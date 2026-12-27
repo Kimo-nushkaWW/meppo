@@ -61,7 +61,7 @@
   #qylock
   programs.qylock = {
     enable = true;
-    theme = "enfield";
+    theme = "minecraft";
     sddm.enable = true;
     quickshell.enable = true;
   };
