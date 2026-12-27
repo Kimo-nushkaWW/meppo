@@ -7,5 +7,8 @@
   "[Питание] Проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов: TLP и power-profiles-daemon нельзя включать одновременно.",
   "NixOS: проверяй эффективные services.tlp.enable и services.power-profiles-daemon.enable для обоих хостов. TLP и power-profiles-daemon нельзя включать одновременно.",
   "[Общее] Пользователь отменил действие 'power'.",
-  "[Niri] Пользователь отклонил конкретный вариант в niri/config.kdl (цель: 'Исправление бинда Mod+X для открытия центрального меню', фрагмент: ''). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
+  "[Niri] Пользователь отклонил конкретный вариант в niri/config.kdl (цель: 'Исправление бинда Mod+X для открытия центрального меню', фрагмент: ''). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла.",
+  "[NixOS] При подключении внешних flake-инпутов в flake.nix всегда указывай inputs.nixpkgs.follows = \"nixpkgs\", иначе расхождение версий Mesa и Qt6 с /run/opengl-driver/lib вызывает SIGABRT при создании графического контекста.",
+  "[Quickshell / QML] В сторонних Qt6/Quickshell-обёртках проверяй скрипт в /run/current-system/sw/bin/ и /nix/store/ через read_file: если задан только устаревший QML2_IMPORT_PATH, точечно оборачивай бинарник через makeWrapper --prefix QML_IMPORT_PATH.",
+  "[Общее] При добавлении системных пакетов в pkgs.runCommand помни, что iconv в nixpkgs находится в pkgs.glibc.bin, а не в pkgs.glibcLocales."
 ]

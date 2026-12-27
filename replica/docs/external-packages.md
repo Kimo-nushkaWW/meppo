@@ -109,3 +109,5 @@ may require a new login. Diagnosing a running daemon is separate:
 `run_readonly` permits only specific Docker inspection subcommands; it does not
 permit container creation, image pulls, daemon changes or shell operators. Report
 when Docker is unavailable or access is denied instead of assuming activation.
+
+- Всегда добавляй `inputs.nixpkgs.follows = "nixpkgs"` для внешних flake-инпутов в `flake.nix`, иначе рассинхрон версий Mesa/Qt6 с `/run/opengl-driver/lib` вызывает `QSGRenderLoop::handleContextCreationFailure` (`SIGABRT`).

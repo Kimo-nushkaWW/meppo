@@ -1,5 +1,4 @@
-{
-  lib,pkgs, hostName ? "sicily", ...}: {
+{lib,pkgs, hostName ? "sicily", inputs, ...}: {
   #SERVICES
   #sddm
   services.displayManager.sddm = {
@@ -65,6 +64,12 @@
     sddm.enable = true;
     quickshell.enable = true;
   };
+  environment.systemPackages = [
+    (pkgs.lib.hiPrio (pkgs.runCommand "qylock-lock-wrapped" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+      mkdir -p $out/bin
+      makeWrapper ${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/bin/qylock-lock $out/bin/qylock-lock         --prefix QML_IMPORT_PATH : "${inputs.qylock.packages.${pkgs.stdenv.hostPlatform.system}.qylock-quickshell}/share/qylock/imports"
+    ''))
+  ];
 
   programs.thunar = {
     enable = true;

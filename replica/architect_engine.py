@@ -513,7 +513,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             if not isinstance(intent, str):
                 messages.append({"role": "user", "content": "Верни JSON-объект со строковым полем intent."})
                 continue
-            LOG.debug("Architect step %d: %s", step, intent)
+            LOG.info("Architect step %d: %s", step, intent)
             if intent in {"final", "answer", "message", "reply"}:
                 rt = parsed.get("text") or parsed.get("answer") or parsed.get("message") or parsed.get("response") or parsed.get("content")
                 if isinstance(rt, str) and rt.strip():
