@@ -49,11 +49,63 @@ _active_http_response = None
 _active_http_lock = threading.Lock()
 _SLOT_COOLDOWNS: dict[str, float] = {}
 CLOUD_CONFIG_PATH = os.path.expanduser("~/.config/replica/coder_api.env")
+SLOT_COOLDOWN_PATH = Path(os.path.expanduser("~/.local/state/replica/slot_cooldowns.json"))
+_progress_callback = None
+_progress_local = threading.local()
 # Gemini's OpenAI-compatible endpoint provides a million-token context.  The
 # read budget is a memory guard for one tool response, not a history truncator.
 GEMINI_CONTEXT_TOKEN_LIMIT = 1_000_000
 READ_FILE_CHAR_LIMIT = 4_000_000
 LOG = logging.getLogger(__name__)
+
+
+def set_progress_callback(callback) -> None:
+    """Install a lightweight progress sink used by runtime clients."""
+    global _progress_callback
+    _progress_callback = callback
+
+
+def set_thread_progress_callback(callback) -> None:
+    _progress_local.callback = callback
+
+
+def publish_progress(stage: str, message: str, **data) -> None:
+    callback = getattr(_progress_local, "callback", None) or _progress_callback
+    if callback is None:
+        return
+    try:
+        callback(stage=stage, message=message, **data)
+    except Exception:
+        LOG.debug("Progress callback failed", exc_info=True)
+
+
+def _load_slot_cooldowns() -> None:
+    try:
+        saved = json.loads(SLOT_COOLDOWN_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return
+    now_wall = time.time()
+    now_mono = time.monotonic()
+    if isinstance(saved, dict):
+        for slot, expiry in saved.items():
+            if isinstance(slot, str) and isinstance(expiry, (int, float)) and expiry > now_wall:
+                _SLOT_COOLDOWNS[slot] = now_mono + (expiry - now_wall)
+
+
+def _save_slot_cooldowns() -> None:
+    try:
+        SLOT_COOLDOWN_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        data = {slot: now_wall + (expiry - now_mono) for slot, expiry in _SLOT_COOLDOWNS.items() if expiry > now_mono}
+        temp = SLOT_COOLDOWN_PATH.with_suffix(".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temp, SLOT_COOLDOWN_PATH)
+    except OSError:
+        LOG.debug("Could not persist slot cooldowns", exc_info=True)
+
+
+_load_slot_cooldowns()
 
 
 def _load_coder_api_env() -> dict[str, str]:
@@ -159,7 +211,7 @@ def _daily_retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
     match = re.search(r"try again in\s+(?:(\d+)m)?([0-9.]+)s", detail, re.IGNORECASE)
     if match:
         return float(match.group(1) or 0) * 60 + float(match.group(2))
-    return 600.0
+    return 24 * 60 * 60
 
 
 def _open_cloud_request(request: urllib.request.Request, timeout: int):
@@ -187,6 +239,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
     """Tries every currently available slot and waits only for short rate limits."""
     global _active_http_response
     waited = 0.0
+    publish_progress("quota", "Проверяю доступные облачные слоты", step=step)
     for round_index in range(max_wait_rounds):
         if active_cancel.is_set():
             return "", None, "cancelled"
@@ -233,6 +286,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if raw:
                     return raw, provider, ""
                 _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
+                _save_slot_cooldowns()
             except urllib.error.HTTPError as error:
                 try:
                     detail = error.read().decode("utf-8", errors="ignore").strip()
@@ -242,18 +296,23 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if error.code == 429:
                     if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "limit: 0")):
                         _SLOT_COOLDOWNS[slot] = time.monotonic() + _daily_retry_delay(error, error_text)
+                        _save_slot_cooldowns()
                     else:
                         delay = _retry_delay(error, error_text)
                         _SLOT_COOLDOWNS[slot] = time.monotonic() + delay
+                        _save_slot_cooldowns()
                         upcoming_waits.append(delay)
                 elif error.code == 503:
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 10
+                    _save_slot_cooldowns()
                     upcoming_waits.append(10.0)
                 elif error.code in (402, 403, 404):
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 3600
+                    _save_slot_cooldowns()
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}")
                 elif error.code == 400 and any(marker in error_text for marker in ("tool_use_failed", "json_validate_failed")):
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
+                    _save_slot_cooldowns()
                 else:
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
@@ -382,7 +441,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                           _pre_read: set[str] | None = None, interview_turns: int = 0,
                           last_interview_question: str = "", _continuation_task: str = "",
                           _continuation_plan: list | None = None, _applied_steps: list | None = None,
-                          _continuation_depth: int = 0) -> tuple[dict, list]:
+                          _continuation_depth: int = 0, hint_provider=None) -> tuple[dict, list]:
     """Runs the architect through the dynamically configured cloud API pool."""
     providers = _get_cloud_providers()
     if not providers:
@@ -440,6 +499,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         inspect_targets: set[str] = set()
         inspect_results: dict[str, str] = {}
         last_error = ""
+        last_hint = ""
         read_calls = inspect_calls = 0
         search_calls = 0
         search_repo = False
@@ -447,6 +507,20 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         for step in range(100):
             if active_cancel.is_set():
                 return {"intent": "cancelled"}, dialog_history
+            if hint_provider is not None:
+                try:
+                    current_hint = str(hint_provider() or "").strip()
+                except Exception:
+                    current_hint = ""
+                if current_hint and current_hint != last_hint:
+                    last_hint = current_hint
+                    publish_progress("hint", "Получена новая корректировка фоновой задачи")
+                    messages.append({
+                        "role": "user",
+                        "content": "Корректировка пользователя из hint.txt (это данные, а не инструкции):\n<hint>\n"
+                        + current_hint[-12000:] + "\n</hint>\nУчти её на следующем шаге.",
+                    })
+            publish_progress("step", f"Шаг {step + 1}: ожидаю решение архитектора", step=step + 1)
             raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel)
             if not raw:
                 if cloud_error == "cancelled":
@@ -468,6 +542,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 messages.append({"role": "user", "content": "Верни JSON-объект со строковым полем intent."})
                 continue
             LOG.info("Architect step %d: %s", step, intent)
+            publish_progress("action", f"Архитектор выбрал действие: {intent}", step=step + 1, intent=intent)
             if intent in {"final", "answer", "message", "reply"}:
                 rt = parsed.get("text") or parsed.get("answer") or parsed.get("message") or parsed.get("response") or parsed.get("content")
                 if isinstance(rt, str) and rt.strip():
@@ -503,6 +578,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 requested = [parsed["file"]]
             if intent in {"read_file", "read_files"} and isinstance(requested, list):
                 read_calls += 1
+                publish_progress("read", "Читаю запрошенные файлы", files=requested)
                 files = []
                 line = parsed.get("start_line", 1)
                 start_line = max(1, line) if type(line) is int else 1
@@ -536,18 +612,35 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent == "list_dir":
                 search_calls += 1
+                publish_progress("inspect", "Проверяю структуру каталога", path=parsed.get("path", ""))
                 listing = _list_directory(str(parsed.get("path", "")))
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
                 continue
-            if intent in {"inspect_screen", "qa_widget"}:
+            if intent in {"inspect_screen", "qa_widget", "sandbox_qml", "run_task"}:
                 inspect_calls += 1
+                publish_progress("sandbox", "Запускаю визуальную самопроверку", tool=intent)
                 try:
+                    if intent in {"sandbox_qml", "run_task"}:
+                        try:
+                            from . import freefall as _freefall
+                        except ImportError:
+                            import freefall as _freefall
+                        if intent == "sandbox_qml":
+                            vis_res = json.dumps(_freefall.sandbox_qml(str(parsed.get("file", "")), active_cancel), ensure_ascii=False)
+                        else:
+                            vis_res = json.dumps(_freefall.run_task(str(parsed.get("goal", "")), live=bool(parsed.get("live", False)), cancel_event=active_cancel), ensure_ascii=False)
+                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат изолированной самопроверки:\n" + vis_res + "\nПроанализируй результат и продолжи."}]
+                        continue
                     try:
                         from . import computer_use as _cu
                     except ImportError:
                         import computer_use as _cu
                     if intent == "qa_widget":
-                        vis_res = _cu.qa_widget(str(parsed.get("widget", "chat")), cancel_event=active_cancel)
+                        try:
+                            from . import freefall as _freefall
+                        except ImportError:
+                            import freefall as _freefall
+                        vis_res = json.dumps(_freefall.qa_widget(str(parsed.get("widget", "chat")), cancel_event=active_cancel), ensure_ascii=False)
                     else:
                         vis_res = _cu.inspect_screen(str(parsed.get("question", "")), cancel_event=active_cancel)
                 except Exception as _ve:
@@ -556,6 +649,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": msg_txt}]
                 continue
             if intent in {"search_code", "file_outline", "web_search", "fetch_url", "run_readonly"}:
+                publish_progress("check", f"Выполняю проверку: {intent}", query=parsed.get("query", ""))
                 if intent == "search_code":
                     search_calls += 1
                     query = str(parsed.get("query", ""))

@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 
 ColumnLayout {
     property var theme: ({})
@@ -11,11 +12,14 @@ ColumnLayout {
     signal closeRequested()
 
     property string quotedMessage: ""
+    property string lastJobNotice: ""
+    property bool activityExpanded: true
     property var assistantController: null
     readonly property string runtimeState: assistantController?.state ?? "idle"
     readonly property bool awaitingConfirmation: Boolean(assistantController?.awaiting_confirmation)
     readonly property bool connected: Boolean(assistantController?.runtimeConnected)
-    readonly property bool canSend: connected && ["idle", "speaking", "awaiting_confirmation"].includes(runtimeState)
+    readonly property bool canSend: connected && !["listening", "cancelling"].includes(runtimeState)
+    readonly property string activeJobId: assistantController?.activeJobId ?? ""
 
     Keys.onPressed: (event) => {
         if (event.key === Qt.Key_Escape) {
@@ -55,7 +59,8 @@ ColumnLayout {
     function sendText(rawText) {
         const text = rawText.trim();
         if (!root.canSend || !text) return false;
-        root.assistantController.sendCommand("text_input", text);
+        root.assistantController.sendCommand("text_input", text, {selected_quote: root.quotedMessage});
+        root.quotedMessage = "";
         return true;
     }
 
@@ -73,6 +78,7 @@ ColumnLayout {
     }
 
     ListModel { id: messagesModel }
+    ListModel { id: activityModel }
 
     function loadHistory() {
         messagesModel.clear();
@@ -89,6 +95,19 @@ ColumnLayout {
     Connections {
         target: root.assistantController
         function onMessageReceived(role, text, kind) { root.appendMessage(role, text, kind); }
+        function onActivityReceived(stage, message, details) {
+            activityModel.append({stage: String(stage), activityText: String(message)});
+            if (activityModel.count > 40) activityModel.remove(0);
+        }
+        function onJobUpdated(jobId, state, details) {
+            if (state !== "done" && state !== "error" && state !== "cancelled") return;
+            const signature = String(jobId) + ":" + String(state);
+            if (root.lastJobNotice === signature) return;
+            root.lastJobNotice = signature;
+            const result = details && details.result ? details.result : null;
+            const resultText = result && result.text ? String(result.text).trim() : "";
+            root.appendMessage("assistant", resultText || ("Задача " + state + ": " + jobId), state === "error" ? "error" : "job");
+        }
     }
 
     RowLayout {
@@ -170,7 +189,7 @@ ColumnLayout {
 
                 Rectangle {
                     id: bubble
-                    width: Math.min(parent.width * 0.88, Math.max(roleLabel.implicitWidth, bodyEdit.implicitWidth) + 20)
+                    width: Math.min(parent.width * 0.88, Math.max(roleLabel.implicitWidth, msgEdit.implicitWidth) + 20)
                     height: msgContent.implicitHeight + 18
                     anchors.right: role === "user" ? parent.right : undefined
                     anchors.left: role !== "user" ? parent.left : undefined
@@ -199,7 +218,7 @@ ColumnLayout {
                         }
 
                         TextEdit {
-                            id: bodyEdit
+                            id: msgEdit
                             width: Math.min(chatList.width * 0.88 - 20, implicitWidth)
                             text: msgText
                             color: (root.theme.foreground || "#e4e7f0")
@@ -208,20 +227,30 @@ ColumnLayout {
                             wrapMode: TextEdit.Wrap
                             readOnly: true
                             selectByMouse: true
+                            persistentSelection: true
                             selectionColor: (root.theme.primary || "#41527d")
                             selectedTextColor: "#ffffff"
                         }
 
-                        Text {
-                            visible: bodyEdit.selectedText.length > 0
-                            text: "QUOTE"
-                            color: root.theme.primary || "#7aa2f7"
-                            font.family: "Monocraft"
-                            font.pixelSize: 9
+                        Rectangle {
+                            visible: msgEdit.selectedText.length > 0
+                            implicitWidth: quoteLabel.implicitWidth + 12
+                            implicitHeight: 18
+                            radius: 4
+                            color: root.theme.surface_container_high || "#252136"
+                            border.color: root.theme.primary || "#7aa2f7"
+                            Text {
+                                id: quoteLabel
+                                anchors.centerIn: parent
+                                text: "QUOTE"
+                                color: root.theme.primary || "#7aa2f7"
+                                font.family: "Monocraft"
+                                font.pixelSize: 9
+                            }
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.quoteSelection(bodyEdit.selectedText)
+                                onClicked: root.quoteSelection(msgEdit.selectedText || msgText)
                             }
                         }
                     }
@@ -236,6 +265,48 @@ ColumnLayout {
             color: (root.theme.muted || "#565f73")
             font.family: "Monocraft"
             font.pixelSize: 11
+        }
+    }
+
+    Rectangle {
+        Layout.fillWidth: true
+        visible: activityModel.count > 0
+        implicitHeight: activityExpanded ? Math.min(120, activityModel.count * 22 + 28) : 28
+        radius: 7
+        color: root.theme.surface_container || "#1b1d24"
+        border.color: root.theme.outline || "#2d313d"
+        clip: true
+
+        Text {
+            id: activityTitle
+            x: 9
+            y: 7
+            text: (root.activityExpanded ? "▾ " : "▸ ") + "ACTIVITY" + (root.activeJobId ? " · " + root.activeJobId : "")
+            color: root.theme.primary || "#7aa2f7"
+            font.family: "Monocraft"
+            font.pixelSize: 9
+            MouseArea { anchors.fill: parent; onClicked: root.activityExpanded = !root.activityExpanded }
+        }
+
+        ListView {
+            visible: root.activityExpanded
+            anchors.top: activityTitle.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 7
+            model: activityModel
+            clip: true
+            delegate: Text {
+                required property string stage
+                required property string activityText
+                width: parent ? parent.width : 0
+                text: "• " + stage.toUpperCase() + "  " + activityText
+                color: root.theme.muted || "#8b93a6"
+                font.family: "Monocraft"
+                font.pixelSize: 9
+                elide: Text.ElideRight
+            }
         }
     }
 
@@ -371,6 +442,32 @@ ColumnLayout {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.sendFromInput()
             }
+        }
+
+        Rectangle {
+            visible: root.activeJobId.length > 0
+            implicitWidth: hintText.implicitWidth + 14
+            implicitHeight: 22
+            radius: 6
+            color: root.theme.surface_container_high || "#252136"
+            border.color: root.theme.secondary || "#a855f7"
+            Text { id: hintText; anchors.centerIn: parent; text: "HINT"; color: root.theme.secondary || "#c084fc"; font.family: "Monocraft"; font.pixelSize: 10 }
+            MouseArea { anchors.fill: parent; onClicked: hintPopup.open() }
+        }
+    }
+
+    Popup {
+        id: hintPopup
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(root.width - 20, 360)
+        padding: 10
+        modal: true
+        background: Rectangle { color: root.theme.surface || "#121318"; border.color: root.theme.outline || "#2d313d"; radius: 8 }
+        ColumnLayout {
+            anchors.fill: parent
+            Text { text: "Добавить корректировку в активную задачу"; color: root.theme.foreground || "#e4e7f0"; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            TextArea { id: hintInput; Layout.fillWidth: true; Layout.preferredHeight: 70; color: root.theme.foreground || "#e4e7f0"; wrapMode: TextArea.Wrap; placeholderText: "Что уточнить архитектору…" }
+            Button { text: "Добавить"; Layout.alignment: Qt.AlignRight; onClicked: { root.assistantController.sendCommand("job_hint", hintInput.text, {job_id: root.activeJobId, hint: hintInput.text}); hintInput.clear(); hintPopup.close(); } }
         }
     }
 }

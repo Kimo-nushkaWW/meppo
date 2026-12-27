@@ -187,6 +187,7 @@ PanelWindow {
         z: 25
         visible: (win.replicaScreen?.name === win.screen.name) && !win.isExpanded
         clockEnabled: win.clockEnabled
+        jobAlive: win.assistantController?.jobAlive ?? false
         statusIcon: win.awaitingConfirmation ? "?"
             : (win.voiceState === "listening" ? "●"
                 : (win.voiceState === "thinking_hard" || win.voiceState === "processing" ? "⋯"

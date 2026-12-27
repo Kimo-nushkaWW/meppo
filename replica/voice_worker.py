@@ -15,6 +15,7 @@ import time
 import urllib.request
 import wave
 import shutil
+import uuid
 
 import architect_engine
 import memory_store
@@ -77,6 +78,181 @@ llm_enabled = True
 
 chat_history = []
 cancel_event = threading.Event()
+JOB_ROOT = os.path.join(STATE_DIR, "jobs")
+_job_lock = threading.Lock()
+_job_threads: dict[str, threading.Thread] = {}
+_job_cancel: dict[str, threading.Event] = {}
+
+
+def _job_status_path(job_id: str) -> str:
+    return os.path.join(JOB_ROOT, job_id, "status.json")
+
+
+def _write_job_status(job_id: str, **updates) -> dict:
+    directory = os.path.join(JOB_ROOT, job_id)
+    os.makedirs(os.path.join(directory, "scratch"), exist_ok=True, mode=0o700)
+    path = _job_status_path(job_id)
+    try:
+        current = json.loads(open(path, encoding="utf-8").read()) if os.path.exists(path) else {}
+    except (OSError, ValueError):
+        current = {}
+    current.update(updates)
+    current.update({"job_id": job_id, "pid": os.getpid(), "heartbeat": time.time()})
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump(current, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+    os.replace(temporary, path)
+    return current
+
+
+def should_background(text: str, background: bool = False) -> bool:
+    """Select background execution only by an explicit user request or flag."""
+    if background:
+        return True
+    lowered = text.casefold()
+    return bool(re.search(r"(?:в\s+фон(?:е|овом)|фонов(?:ую|ая)\s+задач|запусти\s+в\s+фоне)", lowered))
+
+
+def list_background_jobs() -> list[dict]:
+    result = []
+    if not os.path.isdir(JOB_ROOT):
+        return result
+    for name in sorted(os.listdir(JOB_ROOT), reverse=True)[:30]:
+        path = _job_status_path(name)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                status = json.load(stream)
+            if isinstance(status, dict):
+                result.append(status)
+        except (OSError, ValueError):
+            continue
+    return result
+
+
+def append_job_hint(job_id: str, hint: str) -> bool:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", job_id or "") or not hint.strip():
+        return False
+    path = os.path.join(JOB_ROOT, job_id, "hint.txt")
+    if not os.path.isdir(os.path.dirname(path)):
+        return False
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(hint.strip() + "\n")
+    _write_job_status(job_id, hint_available=True)
+    return True
+
+
+def cancel_background_job(job_id: str) -> bool:
+    with _job_lock:
+        event = _job_cancel.get(job_id)
+    if event is None:
+        return False
+    event.set()
+    _write_job_status(job_id, state="cancelling", stage="cancel", message="Отмена запрошена")
+    return True
+
+
+def start_background_job(text: str, selected_quote: str = "") -> str:
+    job_id = f"job-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    job_event = threading.Event()
+    _write_job_status(job_id, state="queued", stage="queued", message="Задача поставлена в очередь", selected_quote=selected_quote)
+    with _job_lock:
+        _job_cancel[job_id] = job_event
+
+    def proposal_confirmation(parsed: dict) -> str | None:
+        intent = parsed.get("intent")
+        parsed["_job_id"] = job_id
+        if intent == "propose_config":
+            if not parsed.get("_staged_list"):
+                return None
+            message = "Применить проверенные правки в репозитории? Скажи «да»."
+            if parsed.get("_validated_hosts"):
+                message += " Проверены конфигурации NixOS и Niri для " + ", ".join(parsed["_validated_hosts"]) + "."
+            previews = []
+            for change in (parsed.get("_changes") or [])[:3]:
+                preview = change.get("_diff_preview") or (
+                    f"Было: {change.get('old_text', '').strip()[:55]}\n"
+                    f"Стало: {change.get('new_text', '').strip()[:55]}"
+                )
+                previews.append(f"[{change.get('file')}]\n{preview}")
+            return message + ("\n" + "\n".join(previews) if previews else "")
+        if intent == "propose_qml" and parsed.get("name") and parsed.get("code"):
+            return parsed.get("confirm_text") or f"Создать виджет '{parsed.get('title', parsed['name'])}'? Скажи 'да'."
+        if intent == "propose_plugin" and parsed.get("name") and parsed.get("code"):
+            return parsed.get("confirm_text") or f"Установить плагин '{parsed['name']}'? Скажи 'да'."
+        if intent == "propose_skill" and parsed.get("trigger") and parsed.get("actions"):
+            valid, error = capability_broker.validate_macro_actions(parsed["actions"])
+            if not valid:
+                parsed.clear()
+                parsed.update({"intent": "reply", "text": f"Навык отклонён: {error}"})
+                return None
+            return parsed.get("confirm_text") or f"Создать навык '{parsed['trigger']}'? Скажи 'да'."
+        if intent == "propose_shell" and parsed.get("cmd"):
+            approved, detail = capability_broker.request_run_command_confirmation(parsed["cmd"])
+            if not approved:
+                parsed.clear()
+                parsed.update({"intent": "reply", "text": detail})
+                return None
+            parsed["command_hash"] = detail
+            return parsed.get("confirm_text") or f"Выполнить команду: {parsed['cmd']}? Скажи 'да'."
+        return None
+
+    def run() -> None:
+        heartbeat_stop = threading.Event()
+        def heartbeat() -> None:
+            while not heartbeat_stop.wait(2.0):
+                _write_job_status(job_id, state="running")
+        threading.Thread(target=heartbeat, name=f"replica-heartbeat-{job_id}", daemon=True).start()
+        def progress(stage="step", message="", **data):
+            _write_job_status(job_id, state="running", stage=stage, message=message, **{k: v for k, v in data.items() if isinstance(v, (str, int, float, bool))})
+            send_event("progress", job_id=job_id, stage=stage, message=message, **data)
+        architect_engine.set_thread_progress_callback(progress)
+        try:
+            request_context = f"Фоновая задача {job_id}. Черновики храни в scratch/."
+            if selected_quote.strip():
+                request_context += f"\n<selected_quote>\n{selected_quote.strip()[:4000]}\n</selected_quote>"
+            hint_path = os.path.join(JOB_ROOT, job_id, "hint.txt")
+            def read_hint() -> str:
+                try:
+                    with open(hint_path, encoding="utf-8") as stream:
+                        return stream.read()
+                except OSError:
+                    return ""
+            parsed, _ = architect_engine.run_architect_session(
+                text, [], stop_fast_llm, start_fast_llm, request_context, job_event,
+                hint_provider=read_hint,
+            )
+            if job_event.is_set():
+                _write_job_status(job_id, state="cancelled", stage="cancel", message="Задача отменена")
+                send_event("job", job_id=job_id, state="cancelled")
+            else:
+                confirmation_text = proposal_confirmation(parsed) if isinstance(parsed, dict) else None
+                if confirmation_text and parsed.get("intent") in {"propose_config", "propose_qml", "propose_plugin", "propose_skill", "propose_shell"}:
+                    pending = request_confirmation(parsed, confirmation_text)
+                    if pending.get("intent") == "cancelled":
+                        _write_job_status(job_id, state="cancelled", stage="cancel", message="Задача отменена")
+                        send_event("job", job_id=job_id, state="cancelled")
+                    else:
+                        _write_job_status(job_id, state="awaiting_confirmation", stage="confirmation", message=confirmation_text, result=pending)
+                        send_event("result", job_id=job_id, **pending)
+                        send_event("job", job_id=job_id, state="awaiting_confirmation", result=pending)
+                else:
+                    _write_job_status(job_id, state="done", stage="done", message="Задача завершена", result=parsed)
+                    send_event("job", job_id=job_id, state="done", result=parsed)
+        except Exception as error:
+            _write_job_status(job_id, state="error", stage="error", message=str(error), error=type(error).__name__)
+            send_event("job", job_id=job_id, state="error", error=str(error))
+        finally:
+            heartbeat_stop.set()
+            with _job_lock:
+                _job_threads.pop(job_id, None)
+                _job_cancel.pop(job_id, None)
+
+    thread = threading.Thread(target=run, name=f"replica-job-{job_id}", daemon=True)
+    with _job_lock:
+        _job_threads[job_id] = thread
+    thread.start()
+    return job_id
 
 
 def set_context_broker(broker) -> None:
@@ -335,7 +511,13 @@ def _computer_use(mode: str, target: str) -> dict:
     import computer_use
 
     if mode == "qa":
-        result = computer_use.qa_widget(target, cancel_event=cancel_event)
+        try:
+            import freefall
+            result = freefall.qa_widget(target, cancel_event=cancel_event)
+            if isinstance(result, dict):
+                result = json.dumps(result, ensure_ascii=False)
+        except Exception:
+            result = computer_use.qa_widget(target, cancel_event=cancel_event)
     else:
         result = computer_use.run_task(target, live=(mode == "live"), cancel_event=cancel_event)
     return {"intent": "reply", "text": result}
@@ -358,6 +540,9 @@ def parse_fast_intent(text: str) -> dict | None:
         return {"intent": "reply", "text": memory_store.summarize_memories()}
     t_early = re.sub(r"[^\w\s]", "", text.lower()).strip()
     if t_early:
+        if any(marker in t_early for marker in ("что там с задач", "статус задач", "проверь черновик", "покажи задачи")):
+            jobs = list_background_jobs()[:8]
+            return {"intent": "reply", "text": json.dumps(jobs, ensure_ascii=False, indent=2) if jobs else "Активных фоновых задач нет."}
         m_qa = re.match(r"^(?:протестируй|проверь)\s+виджет\s+(.+)$", t_early)
         if m_qa:
             w_raw = m_qa.group(1).strip()
@@ -495,11 +680,16 @@ def request_confirmation(item: dict, text: str) -> dict:
 def delegate_to_architect(text: str, request_context: str | None = None,
                           _continuation_task: str = "", _continuation_plan: list | None = None,
                           _applied_steps: list | None = None, _continuation_depth: int = 0,
-                          _pre_read: set[str] | None = None, display_text: str | None = None) -> dict:
+                          _pre_read: set[str] | None = None, display_text: str | None = None,
+                          selected_quote: str = "") -> dict:
     global pending_item, chat_history, interview_turns, last_interview_question
+    architect_engine.set_progress_callback(lambda stage="step", message="", **data: send_event("progress", stage=stage, message=message, **data))
     send_event("state", state="thinking_hard")
+    context = request_context or context_for_request(text)
+    if selected_quote.strip():
+        context += f"\n<selected_quote>\n{selected_quote.strip()[:4000]}\n</selected_quote>"
     parsed, new_hist = architect_engine.run_architect_session(
-        text, chat_history, stop_fast_llm, start_fast_llm, request_context or context_for_request(text), cancel_event,
+        text, chat_history, stop_fast_llm, start_fast_llm, context, cancel_event,
         interview_turns=interview_turns, last_interview_question=last_interview_question,
         _continuation_task=_continuation_task, _continuation_plan=_continuation_plan,
         _applied_steps=_applied_steps, _continuation_depth=_continuation_depth, _pre_read=_pre_read,
@@ -821,12 +1011,16 @@ def _remember_fast_reply(user_text: str, result: dict) -> None:
         ])
 
 
-def handle_user_text(text: str) -> None:
+def handle_user_text(text: str, selected_quote: str = "", background: bool = False) -> None:
     clean = text.strip()
     try:
         if not clean or cancel_event.is_set():
             return
         send_event("debug", stage="whisper", text=clean)
+        if should_background(clean, background):
+            job_id = start_background_job(clean, selected_quote)
+            send_event("result", intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
+            return
         memory_store.auto_observe_message(clean)
         result = parse_fast_intent(clean) or process_with_ai(clean)
         if not cancel_event.is_set() and result.get("intent") != "cancelled":

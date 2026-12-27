@@ -19,9 +19,16 @@ QtObject {
     property bool runtimeConnected: false
     property int requestSequence: 0
     property var pendingCommands: []
+    property var activity: []
+    property string activeJobId: ""
+    property real jobHeartbeat: 0
+    property real heartbeatClock: Date.now() / 1000
+    readonly property bool jobAlive: activeJobId.length > 0 && (heartbeatClock - jobHeartbeat) < 12
 
     signal openPanelRequested(string panelId)
     signal messageReceived(string role, string text, string kind)
+    signal activityReceived(string stage, string message, var details)
+    signal jobUpdated(string jobId, string state, var details)
 
     property FileView historyFile: FileView {
         path: assistant.historyPath
@@ -83,6 +90,23 @@ QtObject {
                                 assistant.messageReceived("user", assistant.lastUserUtterance, "request");
                             }
                         }
+                    } else if (msg.event === "progress") {
+                        const stage = String(msg.stage || "step");
+                        const activityText = String(msg.message || stage);
+                        assistant.activity = assistant.activity.concat([{
+                            stage: stage, message: activityText, timestamp: Date.now(), job_id: String(msg.job_id || "")
+                        }]).slice(-40);
+                        if (msg.job_id) {
+                            assistant.activeJobId = String(msg.job_id);
+                            assistant.jobHeartbeat = Date.now() / 1000;
+                        }
+                        assistant.activityReceived(stage, activityText, msg);
+                    } else if (msg.event === "job") {
+                        const jid = String(msg.job_id || "");
+                        if (jid && !["done", "error", "cancelled"].includes(String(msg.state || ""))) assistant.activeJobId = jid;
+                        else if (jid) assistant.activeJobId = "";
+                        assistant.jobHeartbeat = Date.now() / 1000;
+                        assistant.jobUpdated(jid, String(msg.state || ""), msg);
                     } else if (msg.event === "proactive") {
                         assistant.messageReceived("assistant", msg.text || "", "proactive");
                         assistant.lastText = msg.text || "";
@@ -90,6 +114,10 @@ QtObject {
                         assistant.appendHistory("proactive", msg.text || "Системное предупреждение");
                     } else if (msg.event === "result") {
                         const result = msg.result || msg;
+                        if (result.job_id || msg.job_id) {
+                            assistant.activeJobId = String(result.job_id || msg.job_id);
+                            assistant.jobHeartbeat = Date.now() / 1000;
+                        }
                         const utterance = result.transcript || result.user_text || msg.transcript || msg.user_text;
                         if (utterance) assistant.lastUserUtterance = String(utterance).trim();
                         assistant.lastText = result.raw_speech || result.text || "";
@@ -127,6 +155,13 @@ QtObject {
         onTriggered: assistant.startRuntimeClient()
     }
 
+    property Timer heartbeatTimer: Timer {
+        interval: 2000
+        repeat: true
+        running: true
+        onTriggered: assistant.heartbeatClock = Date.now() / 1000
+    }
+
     Component.onCompleted: startRuntimeClient()
 
     function historyText(value: var, fallback: string): string {
@@ -158,13 +193,17 @@ QtObject {
         for (let i = 0; i < commands.length; i++) runtime.write(commands[i]);
     }
 
-    function sendCommand(cmd: string, text: string): void {
+    function sendCommand(cmd: string, text: string, extra = null): void {
         requestSequence += 1;
-        const message = JSON.stringify({
+        const command = {
             id: "quickshell-" + Date.now() + "-" + requestSequence,
             cmd: cmd,
             text: text
-        }) + "\n";
+        };
+        if (extra && typeof extra === "object") {
+            for (const key in extra) command[key] = extra[key];
+        }
+        const message = JSON.stringify(command) + "\n";
         if (!runtimeConnected) {
             if (cmd === "cancel") pendingCommands = [];
             pendingCommands = pendingCommands.concat([message]).slice(-8);

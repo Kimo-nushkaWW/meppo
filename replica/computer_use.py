@@ -1,6 +1,9 @@
 import base64, json, os, re, socket, subprocess, sys, time, urllib.error, urllib.request
 
-from screen_overlay_helper import executable, focused_output, update_items
+try:
+    from screen_overlay_helper import executable, focused_output, update_items
+except ImportError:
+    from .screen_overlay_helper import executable, focused_output, update_items
 
 ENV_FILE = os.path.expanduser("~/.config/replica/coder_api.env")
 
@@ -61,7 +64,13 @@ def call_gemini_vision(prompt, images_b64, max_tokens=2048, cancel_event=None):
     }
     raw_body = json.dumps(payload).encode("utf-8")
     last_err = "Ошибка запроса"
-    models = list(dict.fromkeys(cfg["models"] + ["gemini-2.5-flash", "gemini-2.0-flash"]))
+    try:
+        import architect_engine
+        models = list(dict.fromkeys(cfg["models"] + ["gemini-3.1-flash-lite"] + [m for p in architect_engine._get_cloud_providers() for m in p.get("models", [])]))
+    except Exception:
+        models = list(dict.fromkeys(cfg["models"] + ["gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"]))
+    proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy})) if proxy else urllib.request
     deadline = time.monotonic() + 30
     for model in models:
         for key in cfg["keys"]:
@@ -77,7 +86,7 @@ def call_gemini_vision(prompt, images_b64, max_tokens=2048, cancel_event=None):
                 url, data=raw_body, headers={"Content-Type": "application/json", "x-goog-api-key": key},
             )
             try:
-                with urllib.request.urlopen(req, timeout=min(20, remaining)) as resp:
+                with opener.open(req, timeout=min(20, remaining)) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                     cands = data.get("candidates") or []
                     if cands:

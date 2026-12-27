@@ -17,6 +17,7 @@ Item {
     property string statusIcon: "○"
     property color statusColor: (orbit.theme.foreground || "#cbd5e1")
     property color statusBorderColor: (orbit.theme.primary || "#78689d")
+    property bool jobAlive: false
     signal openClockRequested()
     signal statusClicked()
 
@@ -95,8 +96,8 @@ Item {
 
         Text {
             anchors.centerIn: parent
-            text: orbit.statusIcon
-            color: orbit.statusColor
+            text: orbit.jobAlive ? "◌" : orbit.statusIcon
+            color: orbit.jobAlive ? (orbit.theme.secondary || "#c084fc") : orbit.statusColor
             font.pixelSize: orbit.statusIcon === "⋯" ? 18 : 16
             font.bold: true
         }
