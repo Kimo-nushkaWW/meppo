@@ -488,6 +488,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         inspect_results: dict[str, str] = {}
         last_error = ""
         read_calls = inspect_calls = 0
+        search_calls = 0
         search_repo = False
         clean_history_len = None
         for step in range(30):
@@ -581,6 +582,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + ("\nТы уже прочитал несколько фрагментов — переходи к propose_config!" if step >= 3 else "\nТеперь проанализируй код и верни обычный JSON-текст (НЕ вызывай нативные function/tool calls).")}]
                 continue
             if intent == "list_dir":
+                if search_calls >= 5:
+                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит поисков исчерпан. Не вызывай search_code/list_dir — прочитай уже найденный файл через read_file и переходи к propose_config."}]
+                    continue
+                search_calls += 1
                 listing = _list_directory(str(parsed.get("path", "")))
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
                 continue
@@ -605,6 +610,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent in {"search_code", "file_outline", "web_search", "fetch_url", "run_readonly"}:
                 if intent == "search_code":
+                    if search_calls >= 5:
+                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит поисков исчерпан. Не вызывай search_code/list_dir — прочитай уже найденный файл через read_file и переходи к propose_config."}]
+                        continue
+                    search_calls += 1
                     query = str(parsed.get("query", ""))
                     path = str(parsed.get("path", ""))
                     search_queries.append(query)
