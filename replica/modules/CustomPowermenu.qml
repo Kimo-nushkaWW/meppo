@@ -65,6 +65,7 @@ ColumnLayout {
     }
 
     RowLayout {
+        visible: panel.pendingMeta !== null
         Layout.fillWidth: true
         spacing: 8
 
@@ -79,7 +80,7 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: panel.pendingMeta ? ("CONFIRM // " + panel.pendingMeta.label) : "POWER ACTIONS"
+            text: panel.pendingMeta ? ("CONFIRM // " + panel.pendingMeta.label) : ""
             color: (panel.pendingMeta && panel.pendingMeta.danger)
                 ? (panel.theme.error || "#f7768e")
                 : (panel.theme.primary || "#7aa2f7")
@@ -245,6 +246,7 @@ ColumnLayout {
                 }
 
                 Rectangle {
+                    id: confirmYesBtn
                     readonly property color accentColor: (panel.pendingMeta && panel.pendingMeta.danger)
                         ? (panel.theme.error || "#f7768e")
                         : (panel.theme.primary || "#7aa2f7")
@@ -253,9 +255,9 @@ ColumnLayout {
                     Layout.preferredHeight: 36
                     radius: 8
                     color: confirmYesMouse.containsMouse
-                        ? accentColor
+                        ? confirmYesBtn.accentColor
                         : (panel.theme.surface_container_high || "#252834")
-                    border.color: accentColor
+                    border.color: confirmYesBtn.accentColor
                     border.width: 1
 
                     Text {
@@ -263,7 +265,7 @@ ColumnLayout {
                         text: "YES"
                         color: confirmYesMouse.containsMouse
                             ? (panel.theme.on_primary || "#11131a")
-                            : accentColor
+                            : confirmYesBtn.accentColor
                         font.family: "Monocraft"
                         font.pixelSize: 11
                         font.bold: true
