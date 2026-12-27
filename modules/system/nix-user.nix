@@ -6,7 +6,7 @@ nixpkgs.config.allowUnfree = true;
   users.users.kimo = {
     isNormalUser = true;
     shell = pkgs.fish;
-    extraGroups = ["wheel" "i2c" "networkmanager"];
+    extraGroups = ["wheel" "i2c" "networkmanager" "docker"];
     packages = with pkgs; [tree];
   };
 

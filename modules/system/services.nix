@@ -83,4 +83,6 @@
     group = "users";
   };
 
+  virtualisation.docker.enable = true;
+
 }
