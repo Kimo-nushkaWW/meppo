@@ -500,7 +500,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 return {"intent": "reply", "text": "Облачные слоты временно недоступны или исчерпали квоты. Попробуй чуть позже."}, dialog_history
             try:
                 clean_raw = raw[raw.find("{"):raw.rfind("}") + 1] if "{" in raw and "}" in raw else raw
-                parsed = json.loads(clean_raw)
+                parsed, _ = json.JSONDecoder().raw_decode(clean_raw)
             except json.JSONDecodeError as je:
                 last_error = f"Ошибка парсинга JSON ({je.msg} на позиции {je.pos}). Проверь экранирование кавычек и переносов строк внутри JSON и верни валидный JSON!"
                 if clean_history_len is None:
