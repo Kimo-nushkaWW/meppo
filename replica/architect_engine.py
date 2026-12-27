@@ -49,9 +49,10 @@ _active_http_response = None
 _active_http_lock = threading.Lock()
 _SLOT_COOLDOWNS: dict[str, float] = {}
 CLOUD_CONFIG_PATH = os.path.expanduser("~/.config/replica/coder_api.env")
-GROQ_READ_HISTORY_CHAR_LIMIT = 9_000
-MISTRAL_READ_HISTORY_CHAR_LIMIT = 28_000
-READ_FILE_CHAR_LIMIT = 120000_000
+# Gemini's OpenAI-compatible endpoint provides a million-token context.  The
+# read budget is a memory guard for one tool response, not a history truncator.
+GEMINI_CONTEXT_TOKEN_LIMIT = 1_000_000
+READ_FILE_CHAR_LIMIT = 4_000_000
 LOG = logging.getLogger(__name__)
 
 
@@ -102,80 +103,12 @@ def _get_cloud_providers() -> list[dict]:
             "name": "gemini",
             "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "keys": gemini_keys,
-            "models": _split_values(setting("REPLICA_GEMINI_MODELS")) or ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.8-flash", "gemma-4-31b-it", "gemini-3.1-flash-lite"],
-            "history_limit": 350_000,
+            "models": _split_values(setting("REPLICA_GEMINI_MODELS")) or ["gemini-2.5-pro", "gemini-2.5-flash"],
+            "context_tokens": GEMINI_CONTEXT_TOKEN_LIMIT,
             "max_tokens": 16384,
             "response_format": {"type": "json_object"},
         })
-    groq_keys = keys("REPLICA_GROQ")
-    if groq_keys:
-        providers.append({
-            "name": "groq", "url": "https://api.groq.com/openai/v1/chat/completions",
-            "keys": groq_keys,
-            "models": _split_values(setting("REPLICA_GROQ_MODELS")) or ["openai/gpt-oss-120b"],
-            "history_limit": GROQ_READ_HISTORY_CHAR_LIMIT, "max_tokens": 3500,
-            "reasoning_effort": "low",
-        })
-    extra_raw = setting("REPLICA_EXTRA_APIS")
-    if extra_raw:
-        try:
-            extras = json.loads(extra_raw)
-        except json.JSONDecodeError:
-            LOG.warning("REPLICA_EXTRA_APIS must be a JSON list")
-            extras = []
-        if isinstance(extras, list):
-            for index, extra in enumerate(extras):
-                if not isinstance(extra, dict):
-                    continue
-                extra_keys = extra.get("keys", [])
-                extra_models = extra.get("models", [])
-                if isinstance(extra_keys, str):
-                    extra_keys = _split_values(extra_keys)
-                if isinstance(extra_models, str):
-                    extra_models = _split_values(extra_models)
-                if not isinstance(extra_keys, list) or not isinstance(extra_models, list):
-                    continue
-                normalized_keys = list(dict.fromkeys(str(key).strip() for key in extra_keys if str(key).strip()))
-                normalized_models = list(dict.fromkeys(str(model).strip() for model in extra_models if str(model).strip()))
-                url = str(extra.get("url") or "").strip()
-                if url and normalized_keys and normalized_models:
-                    providers.append({
-                        "name": str(extra.get("name") or f"extra-{index}"), "url": url,
-                        "keys": normalized_keys, "models": normalized_models,
-                        "history_limit": int(extra.get("history_limit") or MISTRAL_READ_HISTORY_CHAR_LIMIT),
-                        "max_tokens": int(extra.get("max_tokens") or 4000),
-                        "response_format": {"type": "json_object"},
-                    })
     return providers
-
-
-def _compact_read_history(messages: list[dict], char_limit: int) -> None:
-    """Keeps tool-produced context under a provider's request budget."""
-    total_chars = sum(len(message.get("content", "")) for message in messages)
-    if total_chars <= char_limit:
-        return
-    read_messages = [
-        message for message in messages
-        if isinstance(message.get("content"), str)
-        and message["content"].startswith(("Содержимое запрошенных файлов:", "Результаты поиска по коду:", "Вот документация из сети:"))
-    ]
-    if not read_messages:
-        return
-    fixed_chars = total_chars - sum(len(message["content"]) for message in read_messages)
-    cap = GROQ_READ_HISTORY_CHAR_LIMIT if char_limit <= GROQ_READ_HISTORY_CHAR_LIMIT else char_limit
-    per_read_limit = min(
-        cap,
-        max(0, (char_limit - fixed_chars) // len(read_messages)),
-    )
-    for message in read_messages[:-1]:
-        message["content"] = message["content"][:per_read_limit]
-    if sum(len(m.get("content", "")) for m in messages) > char_limit:
-        read_messages[-1]["content"] = read_messages[-1]["content"][:per_read_limit]
-
-
-def _compact_groq_read_history(messages: list[dict]) -> None:
-    """Compatibility wrapper for callers that explicitly compact Groq history."""
-    _compact_read_history(messages, GROQ_READ_HISTORY_CHAR_LIMIT)
 
 
 def set_cancel_event(event: threading.Event) -> None:
@@ -270,7 +203,6 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     upcoming_waits.append(remaining)
                 continue
             request_messages = [dict(message) for message in messages]
-            _compact_read_history(request_messages, provider["history_limit"])
             request_messages = [m for m in request_messages if str(m.get("content") or "").strip()]
             if request_messages and request_messages[-1].get("role") == "assistant":
                 request_messages.append({"role": "user", "content": "Продолжай."})
@@ -415,10 +347,16 @@ def _review_staged_diff(user_text: str, rel_path: str, diff_text: str, prior_ste
 
 def _list_directory(rel_path: str) -> str:
     raw = str(rel_path or "").strip()
+    repo_base = os.path.realpath(REPO_DIR)
+    state_base = os.path.realpath(STATE_DIR)
     if raw.startswith("~/") or raw.startswith("/"):
         target = os.path.realpath(os.path.expanduser(raw))
+        allowed = (target == repo_base or target.startswith(repo_base + os.sep) or
+                   target == state_base or target.startswith(state_base + os.sep))
+        if not allowed:
+            return f"Папка не найдена: {rel_path or '.'}"
     else:
-        base = os.path.realpath(REPO_DIR)
+        base = repo_base
         sub = raw.replace("~/meppo", "", 1).replace(str(REPO_DIR), "", 1).lstrip("/")
         target = os.path.realpath(os.path.join(base, sub)) if sub else base
         if target != base and not target.startswith(base + os.sep):
@@ -490,7 +428,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         )
         system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
-        messages = [{"role": "system", "content": system_prompt}] + (dialog_history[-4:] if (_continuation_plan or _handoff_package) else []) + [{"role": "user", "content": request}]
+        # Gemini has a million-token context.  Preserve the full continuation
+        # history so the model can correlate diagnostics, files, and prior
+        # proposals instead of seeing an arbitrary four-message tail.
+        messages = [{"role": "system", "content": system_prompt}] + list(dialog_history or []) + [{"role": "user", "content": request}]
         read_in_session = set(_pre_read or ())
         read_hashes = {}
         read_complete_paths: set[str] = set()
@@ -503,7 +444,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         search_calls = 0
         search_repo = False
         clean_history_len = None
-        for step in range(30):
+        for step in range(100):
             if active_cancel.is_set():
                 return {"intent": "cancelled"}, dialog_history
             raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel)
@@ -546,32 +487,29 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             if intent == "interview":
                 question = str(parsed.get("text") or "").strip()
                 repeated = bool(last_interview_question) and difflib.SequenceMatcher(None, question, last_interview_question).ratio() > 0.65
-                if interview_turns >= 2 or repeated:
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Этот вопрос уже задан или лимит уточнений (2) исчерпан. Переходи к чтению файлов через read_file и предлагай решение через propose_config, propose_qml или reply."}]
+                if repeated:
+                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Этот вопрос уже задан. Используй уже полученные данные, прочитай нужные файлы сам и продолжи задачу через propose_config, propose_qml или reply."}]
                     continue
             if intent == "inspect_system":
                 inspect_calls += 1
-                if inspect_calls > 3:
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит системных диагностик (3) исчерпан. Перейди к read_file, propose_config или reply."}]
-                    continue
                 inspect_target = str(parsed.get("target", "logs")).strip().lower()
                 inspect_targets.add(inspect_target)
                 result = inspect_system(inspect_target, str(parsed.get("query", "")))
                 inspect_results[inspect_target] = result
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат read-only диагностики системы:\n" + result + "\nТеперь проанализируй результат; при необходимости перейди к read_file, затем propose_config, либо ответь через reply. После диагностики разрешён interview только для уточнения пользовательского поведения."}]
                 continue
-            if intent in {"read_file", "read_files"} and isinstance(parsed.get("files"), list):
+            requested = parsed.get("files")
+            if intent == "read_file" and requested is None and isinstance(parsed.get("file"), str):
+                requested = [parsed["file"]]
+            if intent in {"read_file", "read_files"} and isinstance(requested, list):
                 read_calls += 1
-                if read_calls > 30:
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит чтений файлов (30) в этой сессии исчерпан! У тебя уже есть весь нужный код выше — немедленно переходи к propose_config или reply."}]
-                    continue
                 files = []
-                if len(parsed["files"]) > 8:
-                    files.append("За один вызов доступны первые 8 файлов; запроси остальные отдельно.")
                 line = parsed.get("start_line", 1)
                 start_line = max(1, line) if type(line) is int else 1
+                end_value = parsed.get("end_line")
+                end_line_limit = end_value if type(end_value) is int and end_value >= start_line else None
                 budget = READ_FILE_CHAR_LIMIT
-                requested_files = parsed["files"][:8]
+                requested_files = [item for item in requested if isinstance(item, str)]
                 for rel_path in requested_files:
                     if not isinstance(rel_path, str):
                         files.append("(путь должен быть строкой)")
@@ -584,27 +522,24 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         lines = data.decode("utf-8", errors="replace").splitlines(keepends=True)
                         read_hashes[full_path] = hashlib.sha256(data).hexdigest()
                         read_in_session.add(os.path.realpath(full_path))
-                        chunk, end_line = _format_numbered_lines(lines, start_line, budget // max(1, len(requested_files)))
+                        visible_lines = lines
+                        if end_line_limit is not None:
+                            visible_lines = lines[:end_line_limit]
+                        chunk, end_line = _format_numbered_lines(visible_lines, start_line, budget // max(1, len(requested_files)))
                         if end_line >= len(lines):
                             read_complete_paths.add(os.path.realpath(full_path))
                         note = f"\n[Показаны строки {start_line}-{end_line} из {len(lines)}. Для продолжения вызови read_file с start_line={end_line + 1}]" if end_line < len(lines) else ""
                         files.append(f"=== {rel_path} ===\n{chunk}{note}")
                     else:
                         files.append(f"=== {rel_path} === (файл не найден)")
-                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + ("\nТы уже прочитал несколько фрагментов — переходи к propose_config!" if step >= 15 else "\nТеперь проанализируй код и верни обычный JSON-текст (НЕ вызывай нативные function/tool calls).")}]
+                messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое запрошенных файлов:\n" + "\n\n".join(files) + "\nПроанализируй данные и выбери следующий необходимый инструмент или верни обычный JSON-ответ (НЕ вызывай нативные function/tool calls)."}]
                 continue
             if intent == "list_dir":
-                if search_calls >= 5:
-                    messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит поисков исчерпан. Не вызывай search_code/list_dir — прочитай уже найденный файл через read_file и переходи к propose_config."}]
-                    continue
                 search_calls += 1
                 listing = _list_directory(str(parsed.get("path", "")))
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Содержимое папки:" + chr(10) + listing + chr(10) + "Теперь прочитай нужный файл через read_file и переходи к следующему шагу."}]
                 continue
             if intent in {"inspect_screen", "qa_widget"}:
-                if inspect_calls >= 3:
-                    messages.append({"role": "user", "content": "Лимит диагностик исчерпан. Используй уже полученные наблюдения."})
-                    continue
                 inspect_calls += 1
                 try:
                     try:
@@ -622,18 +557,14 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent in {"search_code", "file_outline", "web_search", "fetch_url", "run_readonly"}:
                 if intent == "search_code":
-                    if search_calls >= 5:
-                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Лимит поисков исчерпан. Не вызывай search_code/list_dir — прочитай уже найденный файл через read_file и переходи к propose_config."}]
-                        continue
                     search_calls += 1
                     query = str(parsed.get("query", ""))
                     path = str(parsed.get("path", ""))
                     search_queries.append(query)
                     search_repo = search_repo or path.strip() in {"", ".", "./"}
                     result = search_code(query, path, parsed.get("context_lines", 3), read_in_session)
-                    search_results.append(result[:3500])
-                    result = result[:3_500]
-                    prompt = f"Результаты поиска по коду:\n{result}\n" + ("Хватит искать по коду — выбери самый подходящий найденный файл и справочник из replica/docs/, прочитай их через read_file и переходи к propose_config!" if step >= 2 else "Теперь прочитай нужный файл через read_file и дай финальный точный JSON-ответ.")
+                    search_results.append(result)
+                    prompt = f"Результаты поиска по коду:\n{result}\nПроанализируй совпадения и прочитай нужные файлы через read_file, если для решения не хватает контекста."
                 elif intent == "file_outline":
                     prompt = f"Быстрый обзор структуры файла:\n{file_outline(str(parsed.get('file', '')))}\nТеперь дай финальный точный JSON-ответ."
                 elif intent == "run_readonly":
@@ -725,12 +656,12 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 investigation = {
                     "complete_files": sorted(read_complete_paths),
                     "read_files": sorted(read_in_session),
-                    "search_queries": search_queries[-12:],
-                    "search_results": search_results[-6:],
+                    "search_queries": search_queries,
+                    "search_results": search_results,
                     "search_repo": search_repo,
                     "inspect_targets": sorted(inspect_targets),
                     "environment": "environment" in inspect_targets,
-                    "environment_output": inspect_results.get("environment", "")[:5000],
+                    "environment_output": inspect_results.get("environment", ""),
                     "service_search": any(
                         _SERVICE_SEARCH_MARKERS.search(query) and "Совпадений" not in result
                         for query, result in zip(search_queries, search_results)
@@ -818,7 +749,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     {"role": "user", "content": f"Ошибка формата: intent `{intent}` не поддерживается или не заполнены обязательные поля. Используй только web_search, read_file, inspect_system, propose_config, propose_shell (с cmd), interview или reply."},
                 ]
                 continue
-            return parsed, dialog_history[-4:] + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
+            return parsed, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
         prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Правка отклонена"
         return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
     except Exception as error:

@@ -34,6 +34,15 @@ def test_macro_validation() -> None:
     assert not broker.validate_macro_actions([{"intent": "reply"}] * 9)[0]
 
 
+def test_shell_policy_and_repository_boundaries() -> None:
+    broker = CapabilityBroker()
+    assert not broker.validate_run_command("echo swaylock")[0]
+    assert not broker.validate_run_command("quickshell --version")[0]
+    assert broker.validate_run_command("echo ok")[0]
+    assert architect_tools._resolve_repo_file("/tmp/not-a-repository-file") is None
+    assert "недоступна" in architect_tools.search_code("needle", "/tmp")
+
+
 def test_split_modules_keep_engine_path_overrides(temp_dir: Path) -> None:
     project = temp_dir / "split-project"
     project.mkdir()
@@ -649,7 +658,7 @@ def test_reviewer_requires_affirmative_verdict() -> None:
             assert not architect_engine._review_staged_diff("task", "file", "diff", providers=[{}])[0]
 
 
-def test_cloud_interview_limit_and_cancellation() -> None:
+def test_cloud_interview_repetition_and_cancellation() -> None:
     responses = iter([
         {"intent": "interview", "text": "Какой вариант?"},
         {"intent": "reply", "text": "Готово"},
@@ -659,7 +668,8 @@ def test_cloud_interview_limit_and_cancellation() -> None:
     ) as request:
         result, _ = architect_engine.run_architect_session(
             "Проверь", [], None, None, cancel_event=threading.Event(),
-            interview_turns=2, _pre_read={"replica/docs/replica-arch.md"},
+            interview_turns=2, last_interview_question="Какой вариант?",
+            _pre_read={"replica/docs/replica-arch.md"},
         )
         assert result["intent"] == "reply"
         cancelled = threading.Event()
@@ -693,6 +703,7 @@ def test_screen_geometry_and_in_place_state(temp_dir: Path) -> None:
 
 def _run_smoke_tests() -> None:
     test_macro_validation()
+    test_shell_policy_and_repository_boundaries()
     test_confirmation_requires_an_unambiguous_reply()
     test_config_continuation_starts_next_stage_and_stops_at_depth_limit()
     test_recording_completion_keeps_a_new_request_id()
@@ -706,7 +717,7 @@ def _run_smoke_tests() -> None:
         test_code_navigation_and_range_editing(temp_dir)
     test_web_search_uses_searxng_and_falls_back()
     test_cloud_rotates_rate_limited_models()
-    test_cloud_interview_limit_and_cancellation()
+    test_cloud_interview_repetition_and_cancellation()
     with tempfile.TemporaryDirectory() as temp:
         test_cloud_plan_revalidates_and_reviews_revisions(Path(temp))
     with tempfile.TemporaryDirectory() as temp:

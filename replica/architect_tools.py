@@ -20,6 +20,8 @@ STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
     os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
 )
 LESSONS_FILE = os.path.join(STATE_DIR, "lessons.json")
+TOOL_OUTPUT_CHAR_LIMIT = 4_000_000
+
 BINARY_FILE_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".xz",
     ".tar", ".7z", ".onnx", ".gguf", ".wav", ".mp3", ".mp4", ".pyc", ".so", ".bin",
@@ -54,9 +56,9 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
     if target == "processes":
         q = re.sub(r"[^a-zA-Z0-9_.-]", "", str(query or "").strip())
         if q:
-            return _inspect_command(["pgrep", "-fa", q])[:3500]
+            return _inspect_command(["pgrep", "-fa", q])[:TOOL_OUTPUT_CHAR_LIMIT]
         out = _inspect_command(["ps", "-eo", "pid,comm,%cpu,%mem", "--sort=-%cpu"])
-        return chr(10).join(out.splitlines()[:25])[:3500]
+        return chr(10).join(out.splitlines()[:100])[:TOOL_OUTPUT_CHAR_LIMIT]
 
     if target == "hardware":
         chunks = []
@@ -65,41 +67,42 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
         chunks.append("$ free -h" + chr(10) + _inspect_command(["free", "-h"]))
         if shutil.which("lsblk"):
             chunks.append("$ lsblk" + chr(10) + _inspect_command(["lsblk", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS"]))
-        return (chr(10) * 2).join(chunks)[:3500]
+        return (chr(10) * 2).join(chunks)[:TOOL_OUTPUT_CHAR_LIMIT]
 
     if target == "logs":
         q = re.sub(r"[^a-zA-Z0-9_@.-]", "", str(query or "").strip())
         if not q or q in {"replica", "replica-runtime", "replica-runtime.service"}:
             return _inspect_command(
                 ["journalctl", "--user", "-u", "replica-runtime.service", "-n", "40", "--no-pager"]
-            )[:3500]
+            )[:TOOL_OUTPUT_CHAR_LIMIT]
         chunks = []
         if q in {"quickshell", "qs"}:
             qs_log = "/tmp/quickshell.log"
             if os.path.exists(qs_log):
                 try:
-                    tail_lines = open(qs_log, encoding="utf-8", errors="replace").readlines()[-60:]
+                    tail_lines = open(qs_log, encoding="utf-8", errors="replace").readlines()[-200:]
                     if tail_lines:
                         chunks.append("$ tail -n 60 /tmp/quickshell.log" + chr(10) + "".join(tail_lines).strip())
                 except OSError as error:
                     chunks.append(f"Не удалось прочитать /tmp/quickshell.log: {error}")
         if q in {"quickshell", "qs"} and shutil.which("qs"):
-            chunks.append("$ qs -p /home/kimo/meppo/replica log" + chr(10) + _inspect_command(["qs", "-p", "/home/kimo/meppo/replica", "log"]))
+            repo_path = os.path.join(_cfg("REPO_DIR", REPO_DIR), "replica")
+            chunks.append(f"$ qs -p {repo_path} log" + chr(10) + _inspect_command(["qs", "-p", repo_path, "log"]))
         unit_out = _inspect_command(["journalctl", "--user", "-u", q, "-n", "40", "--no-pager"])
         if "No entries" not in unit_out and "не выполнена" not in unit_out:
             chunks.append(f"$ journalctl --user -u {q}" + chr(10) + unit_out)
         comm_out = _inspect_command(["journalctl", "--user", f"_COMM={q}", "-n", "40", "--no-pager"])
         if "No entries" not in comm_out and comm_out != unit_out:
             chunks.append(f"$ journalctl --user _COMM={q}" + chr(10) + comm_out)
-        return ((chr(10) + chr(10)).join(chunks) or f"Логи для {q} не найдены в user journal.")[:3500]
+        return ((chr(10) + chr(10)).join(chunks) or f"Логи для {q} не найдены в user journal.")[:TOOL_OUTPUT_CHAR_LIMIT]
     if target == "which":
         values = [item for item in re.split(r"[\s,]+", str(query or "")) if item]
         binaries = list(dict.fromkeys(values or _INSPECT_DEFAULT_BINARIES))
-        return "\n".join(f"{binary}: {shutil.which(binary) or 'не найден'}" for binary in binaries)[:3500]
+        return "\n".join(f"{binary}: {shutil.which(binary) or 'не найден'}" for binary in binaries)[:TOOL_OUTPUT_CHAR_LIMIT]
     if target == "audio":
         if not shutil.which("wpctl"):
             return "wpctl: не найден в PATH"
-        return _inspect_command(["wpctl", "status"])[:3500]
+        return _inspect_command(["wpctl", "status"])[:TOOL_OUTPUT_CHAR_LIMIT]
     if target == "network":
         outputs = []
         if shutil.which("nmcli"):
@@ -112,13 +115,13 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
             outputs.append("$ bluetoothctl show\n" + _inspect_command(["bluetoothctl", "show"]))
         else:
             outputs.append("bluetoothctl: не найден в PATH")
-        return "\n\n".join(outputs)[:3500]
+        return "\n\n".join(outputs)[:TOOL_OUTPUT_CHAR_LIMIT]
     if target == "windows":
         if not shutil.which("niri"):
             return "niri: не найден в PATH"
         return ("$ niri msg -j windows\n" + _inspect_command(["niri", "msg", "-j", "windows"]) +
                 "\n\n$ niri msg -j workspaces\n" +
-                _inspect_command(["niri", "msg", "-j", "workspaces"]))[:3500]
+                _inspect_command(["niri", "msg", "-j", "workspaces"]))[:TOOL_OUTPUT_CHAR_LIMIT]
 
     if target == "environment":
         requested = [item for item in re.split(r"[\s,]+", str(query or "")) if item]
@@ -183,7 +186,7 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
             lines.append(f"quickshell PATH: {qs_path}")
             if missing_dirs:
                 lines.append(f"quickshell PATH missing NixOS profile dirs: {', '.join(missing_dirs)}")
-        return "\n".join(lines)[:5000]
+        return "\n".join(lines)[:TOOL_OUTPUT_CHAR_LIMIT]
 
     clean_query = str(query or "").strip()
     if not clean_query:
@@ -195,9 +198,9 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
     if candidate.endswith(".qml"):
         if not shutil.which("qmllint"):
             return "qmllint: не найден в PATH"
-        return _inspect_command(["qmllint", candidate])[:3500]
+        return _inspect_command(["qmllint", candidate])[:TOOL_OUTPUT_CHAR_LIMIT]
     if candidate.endswith(".py"):
-        return _inspect_command(["python3", "-m", "py_compile", candidate])[:3500]
+        return _inspect_command(["python3", "-m", "py_compile", candidate])[:TOOL_OUTPUT_CHAR_LIMIT]
     return "test_import разрешён только для файлов .qml и .py."
 
 
@@ -268,9 +271,11 @@ def _resolve_repo_file(rel_path: str) -> str | None:
 
     if raw.startswith("~/") or raw.startswith("/"):
         candidate = os.path.realpath(os.path.expanduser(raw))
-        if not _is_sensitive_read_path(candidate) and os.path.isfile(candidate):
+        repo_real = os.path.realpath(repo_dir)
+        allowed_external = candidate == repo_real or candidate.startswith(repo_real + os.sep) or candidate.startswith(state_real + os.sep)
+        if allowed_external and not _is_sensitive_read_path(candidate) and os.path.isfile(candidate):
             return candidate
-        if not (candidate == os.path.realpath(repo_dir) or candidate.startswith(os.path.realpath(repo_dir) + os.sep)):
+        if not allowed_external:
             return None
 
     clean = raw
@@ -321,7 +326,7 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
     if not isinstance(query, str) or not query:
         return "Поисковый запрос пуст."
     try:
-        context_lines = max(2, min(15, int(context_lines)))
+        context_lines = max(0, min(50, int(context_lines)))
     except (TypeError, ValueError):
         context_lines = 3
     try:
@@ -332,9 +337,12 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
     raw_path = str(path or "").strip()
     if raw_path.startswith("~/") or raw_path.startswith("/"):
         search_root = os.path.realpath(os.path.expanduser(raw_path))
-        if _is_sensitive_read_path(search_root) or not os.path.isdir(search_root):
+        try:
+            inside_repo = os.path.commonpath([repo_root, search_root]) == repo_root
+        except ValueError:
+            inside_repo = False
+        if not inside_repo or _is_sensitive_read_path(search_root) or not os.path.isdir(search_root):
             return f"Папка поиска '{path}' недоступна или не найдена."
-        inside_repo = False
     else:
         search_root = os.path.abspath(os.path.join(repo_root, raw_path or "."))
         try:
@@ -358,11 +366,11 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
             for line_number, line in enumerate(lines, start=1):
                 if pattern.search(line):
                     matches.append((os.path.relpath(full_path, repo_root), line_number, line.rstrip("\r\n"), lines))
-                    if len(matches) == 20:
+                    if len(matches) == 200:
                         break
-            if len(matches) == 20:
+            if len(matches) == 200:
                 break
-        if len(matches) == 20:
+        if len(matches) == 200:
             break
     if not matches:
         return f"Совпадений по '{query}' не найдено."
@@ -370,7 +378,7 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
         rendered, marked = [], set()
         for rel_path, line_number, _line, lines in matches:
             marked.add(os.path.realpath(os.path.join(repo_root, rel_path)))
-            chunk, _ = _format_numbered_lines(lines, max(1, line_number - context_lines), 10_000)
+            chunk, _ = _format_numbered_lines(lines, max(1, line_number - context_lines), TOOL_OUTPUT_CHAR_LIMIT)
             rendered.append(f"=== {rel_path}:{line_number} ===\n{chunk.rstrip()}")
         if _read_in_session is not None:
             _read_in_session.update(marked)
@@ -386,8 +394,13 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
 
 
 def file_outline(rel_path: str) -> str:
-    dir_candidate = os.path.realpath(os.path.join(REPO_DIR, rel_path.strip().lstrip("/")))
-    if os.path.isdir(dir_candidate) and dir_candidate.startswith(os.path.realpath(REPO_DIR)):
+    repo_real = os.path.realpath(_cfg("REPO_DIR", REPO_DIR))
+    dir_candidate = os.path.realpath(os.path.join(repo_real, rel_path.strip().lstrip("/")))
+    try:
+        inside_repo = os.path.commonpath([repo_real, dir_candidate]) == repo_real
+    except ValueError:
+        inside_repo = False
+    if os.path.isdir(dir_candidate) and inside_repo:
         items = sorted(f for f in os.listdir(dir_candidate) if not f.startswith(".") and f != "__pycache__")
         return f"Содержимое папки {rel_path}: " + ", ".join(items)
     full_path = _resolve_repo_file(rel_path)
@@ -594,12 +607,12 @@ def fetch_url(url: str) -> str:
     if host == "github.com" and len(path_parts) >= 5 and path_parts[2] == "blob":
         owner, repo_name, _, branch = path_parts[:4]
         rel = "/".join(path_parts[4:])
-        raw_gh = f"https://githubusercontent.com{owner}/{repo_name}/{branch}/{rel}"
+        raw_gh = f"https://raw.githubusercontent.com/{owner}/{repo_name}/{branch}/{rel}"
         try:
             req = urllib.request.Request(raw_gh, headers={"User-Agent": "Replica/1.0"})
             with opener(req, 8, use_https_proxy=True) as resp:
-                body = resp.read(200_000).decode("utf-8", errors="replace")
-            return f"=== {raw_gh} ===\n{body[:7500]}"
+                body = resp.read(TOOL_OUTPUT_CHAR_LIMIT).decode("utf-8", errors="replace")
+            return f"=== {raw_gh} ===\n{body[:TOOL_OUTPUT_CHAR_LIMIT]}"
         except Exception as err:
             return f"Не удалось загрузить файл GitHub ({raw_gh}): {err}"
 
@@ -617,7 +630,7 @@ def fetch_url(url: str) -> str:
         try:
             req = urllib.request.Request(api_url, headers={"User-Agent": "Replica/1.0", "Accept": "application/vnd.github+json"})
             with opener(req, 8, use_https_proxy=True) as resp:
-                data = json.loads(resp.read(200_000).decode("utf-8", errors="replace"))
+                data = json.loads(resp.read(TOOL_OUTPUT_CHAR_LIMIT).decode("utf-8", errors="replace"))
             if isinstance(data, list):
                 listing = []
                 readme_url = ""
@@ -633,21 +646,21 @@ def fetch_url(url: str) -> str:
                     elif ename == "flake.nix" and entry.get("download_url"):
                         flake_url = str(entry["download_url"])
                 sections = [f"=== GitHub {owner}/{repo_name} ({subpath or chr(47)}) ===\nФайлы и папки:\n" + "\n".join(listing)]
-                for label, dl_url, cap in (("flake.nix", flake_url, 2200), ("README.md", readme_url, 4200)):
+                for label, dl_url, cap in (("flake.nix", flake_url, TOOL_OUTPUT_CHAR_LIMIT), ("README.md", readme_url, TOOL_OUTPUT_CHAR_LIMIT)):
                     if dl_url:
                         try:
                             r_req = urllib.request.Request(dl_url, headers={"User-Agent": "Replica/1.0"})
                             with opener(r_req, 8, use_https_proxy=True) as r_resp:
-                                txt = r_resp.read(120_000).decode("utf-8", errors="replace")
+                                txt = r_resp.read(TOOL_OUTPUT_CHAR_LIMIT).decode("utf-8", errors="replace")
                             sections.append(f"=== {label} ===\n{txt[:cap]}")
                         except Exception:
                             pass
-                return "\n\n".join(sections)[:8000]
+                return "\n\n".join(sections)[:TOOL_OUTPUT_CHAR_LIMIT]
             if isinstance(data, dict) and data.get("download_url"):
                 r_req = urllib.request.Request(str(data["download_url"]), headers={"User-Agent": "Replica/1.0"})
                 with opener(r_req, 8, use_https_proxy=True) as r_resp:
-                    txt = r_resp.read(200_000).decode("utf-8", errors="replace")
-                return f"=== {owner}/{repo_name}/{subpath} ===\n{txt[:7500]}"
+                    txt = r_resp.read(TOOL_OUTPUT_CHAR_LIMIT).decode("utf-8", errors="replace")
+                return f"=== {owner}/{repo_name}/{subpath} ===\n{txt[:TOOL_OUTPUT_CHAR_LIMIT]}"
         except Exception:
             pass
 
@@ -655,11 +668,11 @@ def fetch_url(url: str) -> str:
         req = urllib.request.Request(raw_url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Replica/1.0"})
         with opener(req, 10, use_https_proxy=True) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
-            raw_bytes = resp.read(250_000)
+            raw_bytes = resp.read(TOOL_OUTPUT_CHAR_LIMIT)
         text = raw_bytes.decode("utf-8", errors="replace")
         if "html" in ctype or "<html" in text[:400].lower():
             text = _html_to_text(text)
-        return f"=== {raw_url} ===\n{text[:7500]}" if text.strip() else f"Страница {raw_url} не содержит текста."
+        return f"=== {raw_url} ===\n{text[:TOOL_OUTPUT_CHAR_LIMIT]}" if text.strip() else f"Страница {raw_url} не содержит текста."
     except Exception as err:
         return f"Ошибка загрузки {raw_url}: {err}"
 
@@ -758,4 +771,4 @@ def run_readonly(cmd: str, env_overrides: dict | None = None) -> str:
         combined = f"Команда завершилась с кодом {result.returncode}."
     elif result.returncode:
         combined = f"Код {result.returncode}:\n{combined}"
-    return combined[:4500]
+    return combined[:TOOL_OUTPUT_CHAR_LIMIT]

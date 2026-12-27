@@ -2,6 +2,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from replica.system_observer import SystemObserver
 
@@ -111,6 +114,7 @@ class SystemObserverTests(unittest.TestCase):
             self.assertEqual(observer.config.quiet_start, "23:00")
             self.assertEqual(observer.config.quiet_end, "07:00")
             self.assertFalse(observer.config.quiet_mode)
+            observer.config.quiet_start = observer.config.quiet_end = "00:00"
             self.assertFalse(observer._is_quiet())
 
 

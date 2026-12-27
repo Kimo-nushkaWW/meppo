@@ -35,6 +35,41 @@ CUSTOM_MODULES_FILE = os.path.join(STATE_DIR, "custom_modules.json")
 _CHANGE_LOCK = threading.RLock()
 
 
+def _backup_existing(path: Path) -> str:
+    """Create and verify a state backup before a non-staged write."""
+    if not path.exists():
+        return ""
+    backups = Path(_cfg("BACKUPS_DIR", BACKUPS_DIR))
+    backups.mkdir(parents=True, exist_ok=True)
+    source_hash = _file_sha256(str(path))
+    backup = backups / f"{path.name}.{time.time_ns()}.bak"
+    shutil.copy2(path, backup)
+    if _file_sha256(str(backup)) != source_hash:
+        backup.unlink(missing_ok=True)
+        raise OSError(f"Не удалось проверить бэкап {path.name}.")
+    return str(backup)
+
+
+def _atomic_write(path: Path, content: str) -> str:
+    """Write UTF-8 bytes atomically and return the installed SHA-256."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = content.encode("utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="wb", delete=False) as target:
+        temp_path = Path(target.name)
+        target.write(data)
+        target.flush()
+        os.fsync(target.fileno())
+    try:
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    installed = _file_sha256(str(path))
+    expected = hashlib.sha256(data).hexdigest()
+    if installed != expected:
+        raise OSError(f"Контрольная сумма записи {path.name} не совпала.")
+    return installed
+
+
 def _engine_module():
     package = __package__
     return sys.modules.get(f"{package}.architect_engine" if package else "architect_engine")
@@ -425,9 +460,18 @@ def save_validated_plugin(name: str, code: str) -> tuple[bool, str]:
     except SyntaxError as error:
         return False, f"Синтаксическая ошибка в сгенерированном коде: {error}"
     plugins_dir = _cfg("PLUGINS_DIR", PLUGINS_DIR)
-    os.makedirs(plugins_dir, exist_ok=True)
-    with open(os.path.join(plugins_dir, f"{safe_name}.py"), "w", encoding="utf-8") as target:
-        target.write(code)
+    plugin_path = Path(plugins_dir) / f"{safe_name}.py"
+    backup = ""
+    try:
+        backup = _backup_existing(plugin_path)
+        _atomic_write(plugin_path, code)
+    except OSError as error:
+        if backup:
+            try:
+                shutil.copyfile(backup, plugin_path)
+            except OSError:
+                pass
+        return False, f"Не удалось сохранить плагин: {error}"
     return True, f"Плагин '{safe_name}.py' проверен и подключён!"
 
 
@@ -474,26 +518,28 @@ def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code
         return False, error
     modules.append({"id": module_id, "name": title.upper()[:20], "desc": desc[:50], "type": "panel", "file": f"modules/{filename}", "w": width, "h": height, "enabled": True, "pinned": False})
     try:
-        original = module_path.read_bytes() if module_path.exists() else None
-        module_path.write_text(code, encoding="utf-8")
+        registry_path = Path(modules_file)
+        module_backup = _backup_existing(module_path)
+        registry_backup = _backup_existing(registry_path)
         try:
-            with open(modules_file, "a+", encoding="utf-8") as target:
-                target.seek(0)
-                previous_registry = target.read()
-                try:
-                    target.truncate(0)
-                    target.write(json.dumps(modules, ensure_ascii=False, indent=2) + "\n")
-                    target.flush()
-                except OSError:
-                    target.seek(0)
-                    target.truncate()
-                    target.write(previous_registry)
-                    raise
+            _atomic_write(module_path, code)
         except OSError:
-            if original is None:
-                module_path.unlink()
+            if module_backup:
+                shutil.copyfile(module_backup, module_path)
             else:
-                module_path.write_bytes(original)
+                module_path.unlink(missing_ok=True)
+            raise
+        try:
+            _atomic_write(registry_path, json.dumps(modules, ensure_ascii=False, indent=2) + "\n")
+        except OSError:
+            if module_backup:
+                shutil.copyfile(module_backup, module_path)
+            else:
+                module_path.unlink(missing_ok=True)
+            if registry_backup:
+                shutil.copyfile(registry_backup, registry_path)
+            else:
+                registry_path.unlink(missing_ok=True)
             raise
     except OSError as error:
         return False, f"Не удалось зарегистрировать виджет: {error}"

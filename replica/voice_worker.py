@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import atexit
+import hashlib
 import json
 import math
 import os
@@ -13,6 +14,7 @@ import threading
 import time
 import urllib.request
 import wave
+import shutil
 
 import architect_engine
 import memory_store
@@ -30,7 +32,6 @@ capability_broker = CapabilityBroker()
 WHISPER_MODEL = os.path.join(MODELS_DIR, "ggml-small.bin")
 
 FAST_LLM_PORT = 11435
-STRONG_LLM_PORT = 11436
 
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 800
@@ -190,8 +191,46 @@ def save_skill(skill_obj: dict):
         "desc": skill_obj.get("desc", ""),
         "actions": skill_obj["actions"],
     })
-    with open(SKILLS_FILE, "w", encoding="utf-8") as f:
-        json.dump(skills, f, ensure_ascii=False, indent=2)
+    target = os.path.abspath(SKILLS_FILE)
+    payload = json.dumps(skills, ensure_ascii=False, indent=2) + "\n"
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    backup = ""
+    if os.path.isfile(target):
+        backups = os.path.join(STATE_DIR, "backups")
+        os.makedirs(backups, exist_ok=True)
+        with open(target, "rb") as source:
+            source_bytes = source.read()
+        digest = hashlib.sha256(source_bytes).hexdigest()
+        backup = os.path.join(backups, f"skills.json.{time.time_ns()}.bak")
+        with open(backup, "wb") as saved:
+            saved.write(source_bytes)
+        with open(backup, "rb") as saved:
+            if hashlib.sha256(saved.read()).hexdigest() != digest:
+                return False, "Не удалось проверить бэкап skills.json."
+    temporary = f"{target}.tmp-{os.getpid()}"
+    try:
+        with open(temporary, "w", encoding="utf-8") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary, target)
+        with open(target, "rb") as installed:
+            if hashlib.sha256(installed.read()).hexdigest() != hashlib.sha256(payload.encode()).hexdigest():
+                if backup:
+                    shutil.copyfile(backup, target)
+                return False, "Контрольная сумма skills.json не совпала."
+    except OSError as error:
+        if backup:
+            try:
+                shutil.copyfile(backup, target)
+            except OSError:
+                pass
+        return False, f"Не удалось сохранить skills.json: {error}"
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
     return True, ""
 
 
@@ -218,7 +257,7 @@ def start_fast_llm():
             "-m", model_file,
             "-ngl", "99",
             "-t", "4",
-            "-c", "1024",
+            "-c", "8192",
             "-np", "1",
             "--port", str(FAST_LLM_PORT),
             "--host", "127.0.0.1",
@@ -285,16 +324,10 @@ def check_custom_skills(text: str) -> dict | None:
         if matched:
             actions = skill.get("actions", [])
             desc = skill.get("desc") or skill.get("trigger") or "навык"
-            if any(isinstance(a, dict) and a.get("intent") == "run_command" for a in actions):
-                global pending_item
-                pending_item = {"intent": "macro_confirmed", "actions": actions, "desc": desc}
-                send_event("confirmation_required", awaiting_confirmation=True)
-                return {"intent": "reply", "text": f"Подтверди запуск навыка: {desc}?"}
-            return {
-                "intent": "macro",
-                "actions": actions,
-                "text": f"Выполняю: {desc}",
-            }
+            global pending_item
+            pending_item = {"intent": "macro_confirmed", "actions": actions, "desc": desc}
+            send_event("confirmation_required", awaiting_confirmation=True)
+            return {"intent": "reply", "text": f"Подтверди запуск навыка: {desc}?"}
     return None
 
 
@@ -371,7 +404,15 @@ def parse_fast_intent(text: str) -> dict | None:
         t,
     ):
         return {"intent": "loopback_mic", "enabled": None, "text": "Переключаю виртуальный микрофон."}
-    return architect_engine.run_installed_plugins(text)
+    plugin_result = architect_engine.run_installed_plugins(text)
+    if isinstance(plugin_result, dict) and plugin_result.get("intent") in {
+        "app", "volume", "media", "niri", "record", "run_command", "macro", "power",
+    }:
+        actions = plugin_result.get("actions") if plugin_result.get("intent") == "macro" else [plugin_result]
+        pending_item = {"intent": "macro_confirmed", "actions": actions, "desc": "плагин"}
+        send_event("confirmation_required", awaiting_confirmation=True)
+        return {"intent": "reply", "text": "Подтверди действие плагина?"}
+    return plugin_result
 
 def search_local_system(query: str) -> str:
     results = []
@@ -709,14 +750,14 @@ def process_with_ai(text: str) -> dict:
     if not llm_enabled:
         return {"intent": "reply", "text": f"Распознано: {text}"}
 
-    # 3. Быстрая маршрутизация через 3B
+    # Быстрая локальная маршрутизация для коротких бытовых команд.
     if not fast_llm_proc or fast_llm_proc.poll() is not None:
         start_fast_llm()
 
     try:
         request_context = context_for_request(text)
         user_message = text + ("\n\n" + request_context if request_context else "")
-        msgs = chat_history[-6:] + [{"role": "user", "content": user_message}]
+        msgs = list(chat_history) + [{"role": "user", "content": user_message}]
         raw = query_llm_server(
             FAST_LLM_PORT,
             FAST_SYSTEM_PROMPT,
@@ -758,7 +799,7 @@ def process_with_ai(text: str) -> dict:
                 return {"intent": "app", "argv": [app_bin, found_path], "text": f"Открываю {found_path}"}
             return {"intent": "reply", "text": f"Не нашёл файл '{parsed['query']}'."}
 
-        # Если 3B модель не знает команду -> передаём 7B архитектору, чтобы он предложил shell-команду с подтверждением!
+        # Неизвестные задачи передаются облачному архитектору с подтверждением действий.
         if parsed.get("intent") == "escalate" or "не умею" in parsed.get("text", "").lower():
             return delegate_to_architect(text, request_context)
 
@@ -778,7 +819,6 @@ def _remember_fast_reply(user_text: str, result: dict) -> None:
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": str(result["text"])},
         ])
-        del chat_history[:-10]
 
 
 def handle_user_text(text: str) -> None:

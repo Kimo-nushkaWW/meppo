@@ -12,11 +12,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 MAX_MACRO_STEPS = 8
+COMMAND_OUTPUT_LIMIT = 4_000_000
 MACRO_INTENTS = {"app", "volume", "media", "niri", "record", "ui", "reply", "run_command"}
 NIRI_ACTIONS = {
     "close-window": 0,
@@ -33,6 +35,13 @@ DANGEROUS_COMMAND_PATTERNS = (
     r"\b(?:shutdown|reboot|poweroff|halt)\b",
 )
 SHELL_SYNTAX = re.compile(r"(?:[|;&<>`]|\$\(|\n|\r)")
+# propose_shell is a command executor, never a launcher for an interactive
+# desktop or a lock screen.  Those intents have their own explicit contracts.
+GUI_COMMANDS = {
+    "quickshell", "qs", "swaylock", "gtklock", "i3lock", "waylock",
+    "gnome-screensaver-command", "loginctl",
+}
+GUI_COMMAND_PATTERNS = re.compile(r"\b(?:lock-session|swaylock|gtklock|i3lock|waylock)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -58,6 +67,7 @@ class CapabilityBroker:
     def __init__(self, confirmation_ttl: float = 60.0):
         self.confirmation_ttl = confirmation_ttl
         self._confirmations: dict[str, float] = {}
+        self._confirmation_lock = threading.Lock()
 
     @staticmethod
     def command_hash(command: str) -> str:
@@ -129,6 +139,8 @@ class CapabilityBroker:
             return False, "Команда содержит некорректные кавычки."
         if not argv or not shutil.which(argv[0]):
             return False, "Исполняемый файл команды не найден."
+        if os.path.basename(argv[0]) in GUI_COMMANDS or GUI_COMMAND_PATTERNS.search(command):
+            return False, "GUI и блокировщики экрана запрещены через propose_shell."
         return True, argv
 
     def request_run_command_confirmation(self, command: object) -> tuple[bool, str]:
@@ -137,13 +149,15 @@ class CapabilityBroker:
             return False, str(detail)
         command_hash = self.command_hash(str(command))
         now = time.monotonic()
-        self._confirmations = {key: expiry for key, expiry in self._confirmations.items() if expiry >= now}
-        self._confirmations[command_hash] = now + self.confirmation_ttl
+        with self._confirmation_lock:
+            self._confirmations = {key: expiry for key, expiry in self._confirmations.items() if expiry >= now}
+            self._confirmations[command_hash] = now + self.confirmation_ttl
         return True, command_hash
 
     def _consume_confirmation(self, operation: RunCommand) -> tuple[bool, str]:
         expected_hash = self.command_hash(operation.command)
-        expires_at = self._confirmations.pop(operation.confirmation_hash, None)
+        with self._confirmation_lock:
+            expires_at = self._confirmations.pop(operation.confirmation_hash, None)
         if operation.confirmation_hash != expected_hash or expires_at is None:
             return False, "Подтверждение для этой команды не найдено."
         if time.monotonic() > expires_at:
@@ -185,9 +199,9 @@ class CapabilityBroker:
             err = (res.stderr or "").strip()
             parts = [f"exit_code={res.returncode}"]
             if out:
-                parts.append("STDOUT:" + chr(10) + out[:3500])
+                parts.append("STDOUT:" + chr(10) + out[:COMMAND_OUTPUT_LIMIT])
             if err:
-                parts.append("STDERR:" + chr(10) + err[:1500])
+                parts.append("STDERR:" + chr(10) + err[:COMMAND_OUTPUT_LIMIT])
             if not out and not err:
                 parts.append("(вывод пуст)")
             return True, chr(10).join(parts)

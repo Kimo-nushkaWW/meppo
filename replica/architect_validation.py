@@ -156,7 +156,7 @@ def _run(argv, cancel=None, timeout=10, check=None, accepted_codes=(0,)):
                     proc.kill()
             if proc.returncode not in accepted_codes:
                 detail = re.sub(r"\x1b\[[0-9;]*m", "", stderr or stdout).strip()
-                raise ValidationError(check, f"{check}: {detail[-2200:] or proc.returncode}")
+                raise ValidationError(check, f"{check}: {detail[-100_000:] or proc.returncode}")
             return stdout
     except OSError as error:
         raise ValidationError(check, f"{check}: {error}") from error
@@ -326,7 +326,7 @@ def validate_proposal(root, changes, validate_source, cancel=None, user_text="")
         with tempfile.TemporaryDirectory(prefix="replica-proposal-") as directory:
             snapshot = Path(directory)
             fingerprint = source_snapshot(root, changes, cancel, snapshot)
-            mentioned_hosts = {h for h in HOST_OUTPUTS if re.search(rf"{re.escape(h)}", str(user_text or ""), re.IGNORECASE)}
+            mentioned_hosts = {h for h in HOST_OUTPUTS if re.search(rf"\b{re.escape(h)}\b", str(user_text or ""), re.IGNORECASE)}
             single_host_scope = len(mentioned_hosts) == 1 and len(HOST_OUTPUTS) > 1
             baseline_hosts = validate_hosts(snapshot, cancel) if (nix and single_host_scope) else {}
             qml_paths = [path for path in paths if path.suffix == ".qml"]
