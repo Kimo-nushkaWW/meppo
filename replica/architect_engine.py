@@ -466,7 +466,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         try:
             shell_text = shell.read_text(encoding="utf-8")
             for m in re.finditer(r'name:\s*"([^"]+)"[^{}]*?file:\s*"(modules/[^"\n]+\.qml)"', shell_text, re.S):
-                modules.append(f"{m.group(1)} ({m.group(2)})")
+                modules.append(f"{m.group(1)} (replica/{m.group(2)})")
         except OSError:
             pass
         custom_mods = Path(os.path.expanduser(os.environ.get("REPLICA_STATE_DIR", "~/.local/state/replica"))) / "custom_modules.json"
@@ -477,7 +477,17 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     modules.append(f"{label} ({item['file']})" if label else item["file"])
         except Exception:
             pass
-        index = f"\nМодули shell: {', '.join(modules)[:1500]}. Документация replica/docs/: {doc_index}. Читай нужное по запросу."
+        repo_root = Path(REPO_DIR)
+        live_files = []
+        for sub in ("replica", "replica/modules", "modules/system", "modules/home"):
+            d = repo_root / sub
+            if d.is_dir():
+                live_files.extend(f"{sub}/{f.name}" for f in sorted(d.iterdir()) if f.is_file() and f.suffix in {".qml", ".py", ".nix"})
+        index = (
+            chr(10) + "Модули shell: " + ", ".join(modules)[:1500] + "."
+            + chr(10) + "Файлы репозитория: " + ", ".join(live_files)[:2500] + "."
+            + chr(10) + f"Документация replica/docs/: {doc_index}. Читай нужное по запросу."
+        )
         system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
         messages = [{"role": "system", "content": system_prompt}] + (dialog_history[-4:] if (_continuation_plan or _handoff_package) else []) + [{"role": "user", "content": request}]
