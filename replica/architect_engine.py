@@ -141,13 +141,13 @@ def _slot_id(provider: dict, model: str, key_idx: int) -> str:
 def _retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
     retry_after = error.headers.get("Retry-After") if error.headers else None
     try:
-        return float(retry_after) + 1.5
+        return float(retry_after) + 0.5
     except (TypeError, ValueError):
         pass
     match = re.search(r"try again in\s+(?:(\d+)m)?([0-9.]+)s", detail, re.IGNORECASE)
     if match:
         return float(match.group(1) or 0) * 60 + float(match.group(2)) + 1.5
-    return 15.0
+    return 8.0
 
 
 def _daily_retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
@@ -199,7 +199,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
             cooldown = _SLOT_COOLDOWNS.get(slot, 0.0)
             if cooldown > now:
                 remaining = cooldown - now
-                if remaining <= 75:
+                if remaining <= 65.0:
                     upcoming_waits.append(remaining)
                 continue
             request_messages = [dict(message) for message in messages]
@@ -258,8 +258,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
-        if upcoming_waits and not failures and waited < 75 and round_index + 1 < max_wait_rounds:
-            wait_seconds = min(min(upcoming_waits), 75 - waited)
+        if upcoming_waits and not failures and waited < 65.0 and round_index + 1 < max_wait_rounds:
+            wait_seconds = min(min(upcoming_waits) + 0.5, 65.0 - waited)
             if wait_seconds > 0 and not active_cancel.wait(wait_seconds):
                 waited += wait_seconds
                 continue

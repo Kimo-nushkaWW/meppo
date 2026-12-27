@@ -97,9 +97,27 @@ ColumnLayout {
         netBtCmdProc.running = true;
     }
 
-    function connectWifi(ssid) {
-        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-connect", ssid];
+    property string pendingWifiSsid: ""
+    property bool wifiPasswordVisible: false
+
+    function openWifiPassword(ssid) {
+        hub.pendingWifiSsid = ssid;
+        hub.wifiPasswordVisible = false;
+        wifiPassInput.text = "";
+        hub.viewMode = "wifi-password";
+        wifiPassFocusTimer.restart();
+    }
+
+    function connectWifi(ssid, password) {
+        const cmd = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-connect", ssid];
+        if (password && String(password).length > 0) {
+            cmd.push(String(password));
+        }
+        netBtCmdProc.command = cmd;
         netBtCmdProc.running = true;
+        hub.pendingWifiSsid = "";
+        hub.wifiPasswordVisible = false;
+        wifiPassInput.text = "";
         hub.viewMode = "main";
     }
 
@@ -187,7 +205,18 @@ ColumnLayout {
     readonly property var unpinnedPanels: panelModules.filter(m => !m.pinned)
 
     onVisibleChanged: if (visible) { hub.viewMode = "main"; hub.forceActiveFocus(); }
-    Keys.onEscapePressed: { if (hub.viewMode !== "main") hub.viewMode = "main"; else hub.closeRequested(); }
+    Keys.onEscapePressed: {
+        if (hub.viewMode === "wifi-password") {
+            hub.pendingWifiSsid = "";
+            hub.wifiPasswordVisible = false;
+            wifiPassInput.text = "";
+            hub.viewMode = "wifi";
+        } else if (hub.viewMode !== "main") {
+            hub.viewMode = "main";
+        } else {
+            hub.closeRequested();
+        }
+    }
 
     RowLayout {
         visible: hub.viewMode !== "main"
@@ -198,11 +227,26 @@ ColumnLayout {
             implicitWidth: 26; implicitHeight: 26; radius: 13
             color: backMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
             Text { anchors.centerIn: parent; text: "←"; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 12 }
-            MouseArea { id: backMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: hub.viewMode = "main" }
+            MouseArea {
+                id: backMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (hub.viewMode === "wifi-password") {
+                        hub.pendingWifiSsid = "";
+                        hub.wifiPasswordVisible = false;
+                        wifiPassInput.text = "";
+                        hub.viewMode = "wifi";
+                    } else {
+                        hub.viewMode = "main";
+                    }
+                }
+            }
         }
         Text {
             Layout.fillWidth: true
-            text: hub.viewMode === "settings" ? "Module Settings" : (hub.viewMode === "all" ? "All Modules" : (hub.viewMode === "audio" ? "Audio Output" : (hub.viewMode === "wifi" ? "Wi-Fi Networks" : (hub.viewMode === "bluetooth" ? "Bluetooth Devices" : ""))))
+            text: hub.viewMode === "settings" ? "Module Settings" : (hub.viewMode === "all" ? "All Modules" : (hub.viewMode === "audio" ? "Audio Output" : (hub.viewMode === "wifi" ? "Wi-Fi Networks" : (hub.viewMode === "wifi-password" ? "Wi-Fi Password" : (hub.viewMode === "bluetooth" ? "Bluetooth Devices" : "")))))
             color: hub.theme.muted || "#94a3b8"; font.family: "Monocraft"; font.pixelSize: 10; font.bold: true
         }
     }
@@ -523,18 +567,180 @@ ColumnLayout {
         Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6
         model: hub.wifiNetworks
         delegate: Rectangle {
+            id: wifiRow
             required property var modelData
             width: ListView.view.width; height: 42; radius: 12
-            color: modelData.active ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
-            border.color: modelData.active ? (hub.theme.primary || "#7aa2f7") : "transparent"
-            border.width: modelData.active ? 1.5 : 0
+            color: wifiRow.modelData.active ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
+            border.color: wifiRow.modelData.active ? (hub.theme.primary || "#7aa2f7") : "transparent"
+            border.width: wifiRow.modelData.active ? 1.5 : 0
             RowLayout {
                 anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
-                Text { Layout.fillWidth: true; text: modelData.ssid; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 11; elide: Text.ElideRight }
-                Text { text: modelData.signal + "%"; color: hub.theme.muted || "#94a3b8"; font.family: "Monocraft"; font.pixelSize: 9 }
+                Text { Layout.fillWidth: true; text: wifiRow.modelData.ssid; color: hub.theme.foreground || "#e6e8ef"; font.family: "Monocraft"; font.pixelSize: 11; elide: Text.ElideRight }
+                Text { visible: Boolean(wifiRow.modelData.secure && !wifiRow.modelData.known); text: "locked"; color: hub.theme.muted || "#94a3b8"; font.family: "Monocraft"; font.pixelSize: 8 }
+                Text { text: wifiRow.modelData.signal + "%"; color: hub.theme.muted || "#94a3b8"; font.family: "Monocraft"; font.pixelSize: 9 }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: hub.connectWifi(modelData.ssid) }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (wifiRow.modelData.secure && !wifiRow.modelData.known) {
+                        hub.openWifiPassword(wifiRow.modelData.ssid);
+                    } else {
+                        hub.connectWifi(wifiRow.modelData.ssid, "");
+                    }
+                }
+            }
         }
+    }
+
+    Timer {
+        id: wifiPassFocusTimer
+        interval: 20
+        repeat: false
+        onTriggered: {
+            if (hub.viewMode === "wifi-password") {
+                wifiPassInput.forceActiveFocus();
+            }
+        }
+    }
+
+    ColumnLayout {
+        visible: hub.viewMode === "wifi-password"
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: 10
+
+        Text {
+            Layout.fillWidth: true
+            text: "Password for " + hub.pendingWifiSsid
+            color: hub.theme.foreground || "#e6e8ef"
+            font.family: "Monocraft"
+            font.pixelSize: 11
+            font.bold: true
+            elide: Text.ElideRight
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 40
+                radius: 10
+                color: hub.theme.surface_container_high || "#252834"
+                border.color: wifiPassInput.activeFocus ? (hub.theme.primary || "#7aa2f7") : (hub.theme.outline || "#475569")
+                border.width: 1
+
+                TextInput {
+                    id: wifiPassInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: hub.theme.foreground || "#e6e8ef"
+                    font.family: "Monocraft"
+                    font.pixelSize: 12
+                    echoMode: hub.wifiPasswordVisible ? TextInput.Normal : TextInput.Password
+                    clip: true
+                    Keys.onReturnPressed: {
+                        if (wifiPassInput.text.length > 0) {
+                            hub.connectWifi(hub.pendingWifiSsid, wifiPassInput.text);
+                        }
+                    }
+                    Keys.onEnterPressed: {
+                        if (wifiPassInput.text.length > 0) {
+                            hub.connectWifi(hub.pendingWifiSsid, wifiPassInput.text);
+                        }
+                    }
+                    Keys.onEscapePressed: {
+                        hub.pendingWifiSsid = "";
+                        hub.wifiPasswordVisible = false;
+                        wifiPassInput.text = "";
+                        hub.viewMode = "wifi";
+                    }
+                }
+            }
+
+            Rectangle {
+                implicitWidth: 56
+                implicitHeight: 40
+                radius: 10
+                color: hub.theme.surface_container || "#1b1d24"
+                border.color: hub.theme.outline || "#475569"
+                border.width: 1
+                Text {
+                    anchors.centerIn: parent
+                    text: hub.wifiPasswordVisible ? "Hide" : "Show"
+                    color: hub.theme.muted || "#94a3b8"
+                    font.family: "Monocraft"
+                    font.pixelSize: 10
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        hub.wifiPasswordVisible = !hub.wifiPasswordVisible;
+                        wifiPassInput.forceActiveFocus();
+                    }
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 36
+                radius: 10
+                color: cancelPassMouse.containsMouse ? (hub.theme.surface_container_high || "#252834") : (hub.theme.surface_container || "#1b1d24")
+                Text {
+                    anchors.centerIn: parent
+                    text: "Cancel"
+                    color: hub.theme.foreground || "#e6e8ef"
+                    font.family: "Monocraft"
+                    font.pixelSize: 10
+                }
+                MouseArea {
+                    id: cancelPassMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        hub.pendingWifiSsid = "";
+                        hub.wifiPasswordVisible = false;
+                        wifiPassInput.text = "";
+                        hub.viewMode = "wifi";
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 36
+                radius: 10
+                opacity: wifiPassInput.text.length > 0 ? 1.0 : 0.5
+                color: hub.theme.primary || "#7aa2f7"
+                Text {
+                    anchors.centerIn: parent
+                    text: "Connect"
+                    color: hub.theme.on_primary || "#11131a"
+                    font.family: "Monocraft"
+                    font.pixelSize: 10
+                    font.bold: true
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: wifiPassInput.text.length > 0
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: hub.connectWifi(hub.pendingWifiSsid, wifiPassInput.text)
+                }
+            }
+        }
+
+        Item { Layout.fillHeight: true }
     }
 
     ListView {
