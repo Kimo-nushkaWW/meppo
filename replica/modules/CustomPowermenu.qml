@@ -64,32 +64,7 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
-        visible: panel.pendingMeta !== null
-        Layout.fillWidth: true
-        spacing: 8
 
-        Rectangle {
-            implicitWidth: 6
-            implicitHeight: 6
-            radius: 3
-            color: (panel.pendingMeta && panel.pendingMeta.danger)
-                ? (panel.theme.error || "#f7768e")
-                : (panel.theme.primary || "#7aa2f7")
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: panel.pendingMeta ? ("CONFIRM // " + panel.pendingMeta.label) : ""
-            color: (panel.pendingMeta && panel.pendingMeta.danger)
-                ? (panel.theme.error || "#f7768e")
-                : (panel.theme.primary || "#7aa2f7")
-            font.family: "Monocraft"
-            font.pixelSize: 11
-            font.bold: true
-            elide: Text.ElideRight
-        }
-    }
 
     ColumnLayout {
         visible: panel.pendingAction === ""
