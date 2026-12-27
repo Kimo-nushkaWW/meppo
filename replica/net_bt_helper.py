@@ -18,18 +18,26 @@ def status():
             if len(parts) == 3 and parts[0] == "wifi" and parts[1] == "connected" and parts[2]:
                 active_ssid = parts[2]
                 break
-        out = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi", "list", "--rescan", "no"])
+        known = {l.strip() for l in run(["nmcli", "-t", "-f", "NAME", "con", "show"]).splitlines()}
+        out = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"])
         seen = set()
         for l in out.splitlines():
             p = l.split(":")
-            if len(p) >= 3 and p[1] and p[1] not in seen:
-                seen.add(p[1])
-                act = (p[0] == "yes") or (p[1] == active_ssid)
+            if len(p) >= 4 and p[1] and p[1] not in seen:
+                ssid = p[1]
+                seen.add(ssid)
+                act = (p[0] == "yes") or (ssid == active_ssid)
                 if act and not active_ssid:
-                    active_ssid = p[1]
-                res["wifi_list"].append({"ssid": p[1], "signal": p[2], "active": act})
+                    active_ssid = ssid
+                res["wifi_list"].append({
+                    "ssid": ssid, 
+                    "signal": p[2], 
+                    "active": act, 
+                    "secure": bool(p[3].strip() and p[3].strip() != "--"),
+                    "known": ssid in known
+                })
         if active_ssid and active_ssid not in seen:
-            res["wifi_list"].insert(0, {"ssid": active_ssid, "signal": "100", "active": True})
+            res["wifi_list"].insert(0, {"ssid": active_ssid, "signal": "100", "active": True, "secure": False, "known": True})
         if res["wifi_on"]:
             res["wifi_name"] = active_ssid if active_ssid else "Disconnected"
     if shutil.which("bluetoothctl"):
@@ -59,9 +67,13 @@ if __name__ == "__main__":
         run(["nmcli", "radio", "wifi", "off" if st == "enabled" else "on"])
     elif cmd == "wifi-connect" and len(sys.argv) > 2:
         ssid = sys.argv[2]
-        r = subprocess.run(["nmcli", "connection", "up", ssid], capture_output=True, text=True, timeout=15)
-        if r.returncode != 0:
-            run(["nmcli", "dev", "wifi", "connect", ssid])
+        password = sys.argv[3] if len(sys.argv) > 3 else None
+        if password:
+            run(["nmcli", "dev", "wifi", "connect", ssid, "password", password])
+        else:
+            r = subprocess.run(["nmcli", "connection", "up", ssid], capture_output=True, text=True, timeout=15)
+            if r.returncode != 0:
+                run(["nmcli", "dev", "wifi", "connect", ssid])
     elif cmd == "bt-toggle":
         sh = run(["bluetoothctl", "show"])
         if "Powered: yes" not in sh:

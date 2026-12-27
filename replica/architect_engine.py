@@ -672,7 +672,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 previews, diffs = [], []
                 if not invalid:
                     for _, path, content, source_hash in staged:
-                        relative = Path(path).relative_to(Path(REPO_DIR).resolve()).as_posix()
+                        try:
+                            relative = Path(path).relative_to(Path(REPO_DIR).resolve()).as_posix()
+                        except ValueError:
+                            relative = str(path)
                         data = Path(path).read_bytes() if source_hash else b""
                         if source_hash and hashlib.sha256(data).hexdigest() != source_hash:
                             invalid = f"{relative} изменился после чтения."
