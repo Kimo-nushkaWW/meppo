@@ -232,3 +232,10 @@ ownership to `ScreenOverlay.qml`.
 - Для подготовки файлов перед отображением используй `Process` (`onExited`) или выполняй декодирование внутри одного `sh -c` процесса перед выдачей списка в `StdioCollector`.
 - В QML `Component { id: myButton ... }` НЕ создаёт новый тег `MyButton { }` — для повторяющихся кнопок используй `Repeater` с `model` или обычные `Rectangle`.
 - Язык интерфейса и метаданных новых модулей: `title` (`name`), `desc` и подписи кнопок/заголовков в UI пиши на коротком, простом английском в едином стиле с остальными панелями (`Timer`, `Apps`, `Clipboard`, `Power`), а по-русски отвечай только пользователю в чате.
+
+
+## Отладка Qt6/Quickshell-обёрток и lockscreen в NixOS
+- Сплошной красный экран в Niri при блокировке означает падение QML-клиента протокола `ext-session-lock-v1` при загрузке.
+- В сторонних Qt6/Quickshell-пакетах скрипты-обёртки часто экспортируют только устаревший `QML2_IMPORT_PATH`, который Qt 6 игнорирует при заданном `QML_IMPORT_PATH` (из-за чего не находятся локальные QML-модули из `share/<пакет>/imports`).
+- При диагностике сначала прочитай обёртку `/run/current-system/sw/bin/<имя>` и запускаемый скрипт в `/nix/store/` через `read_file`, а затем проверь `.qml` с нужным `QML_IMPORT_PATH` через `run_readonly` (`qmllint`).
+- Декларативно такие импорты лечатся пробросом каталога в `environment.sessionVariables.QML_IMPORT_PATH` или обёрткой `pkgs.symlinkJoin` + `makeWrapper` (`--prefix QML_IMPORT_PATH : ...`).
