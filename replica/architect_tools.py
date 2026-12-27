@@ -1,6 +1,7 @@
 """Repository, web-search, and lesson helpers for the architect engine."""
 
 from __future__ import annotations
+import shlex
 
 import hashlib
 import html
@@ -661,3 +662,100 @@ def fetch_url(url: str) -> str:
         return f"=== {raw_url} ===\n{text[:7500]}" if text.strip() else f"Страница {raw_url} не содержит текста."
     except Exception as err:
         return f"Ошибка загрузки {raw_url}: {err}"
+
+
+_READONLY_PURE_BINS = {
+    "qmllint", "ldd", "strings", "file", "readelf", "objdump", "nm",
+    "stat", "readlink", "realpath", "which", "type", "uname", "lscpu",
+    "lsblk", "lsusb", "lspci", "free", "df", "uptime", "ps", "pgrep",
+    "id", "groups", "env", "printenv", "locale", "wc", "head", "tail",
+    "diff", "sha256sum", "md5sum", "hunspell", "fc-list", "fc-match",
+}
+
+def _validate_readonly_argv(args: list[str]) -> str:
+    if not args:
+        return "Пустая команда."
+    bin_name = os.path.basename(args[0])
+    sub = args[1] if len(args) > 1 else ""
+    if bin_name in _READONLY_PURE_BINS:
+        return ""
+    if bin_name == "nix":
+        clean_args = [a for a in args[1:] if not a.startswith("-")]
+        op = clean_args[0] if clean_args else ""
+        sub_op = clean_args[1] if len(clean_args) > 1 else ""
+        if op in {"eval", "path-info", "derivation", "show-derivation", "search"}:
+            return ""
+        if op == "flake" and sub_op in {"metadata", "show", "check", "info"}:
+            return ""
+        return "Для nix в run_readonly разрешены только eval, path-info, show-derivation, search и flake metadata/show/check."
+    if bin_name == "nix-instantiate":
+        if any(f in args[1:] for f in ("--parse", "--eval")):
+            return ""
+        return "Для nix-instantiate разрешены только --parse и --eval."
+    if bin_name == "niri":
+        if sub == "validate":
+            return ""
+        if sub == "msg" and len(args) > 2 and args[2] in {"outputs", "windows", "workspaces", "focused-output", "focused-window", "layers", "version"}:
+            return ""
+        return "Для niri в run_readonly разрешены только validate и read-only запросы msg."
+    if bin_name == "git":
+        clean_args = [a for a in args[1:] if not a.startswith("-")]
+        git_sub = clean_args[0] if clean_args else ""
+        if git_sub in {"status", "diff", "log", "show", "branch", "tag", "rev-parse", "ls-files", "ls-remote"}:
+            return ""
+        return "Для git в run_readonly разрешены только status, diff, log, show, branch, tag, rev-parse, ls-files, ls-remote."
+    if bin_name == "systemctl":
+        clean_args = [a for a in args[1:] if not a.startswith("-")]
+        sc_sub = clean_args[0] if clean_args else ""
+        if sc_sub in {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files", "list-timers", "cat", "show"}:
+            return ""
+        return "Для systemctl в run_readonly разрешены только status, is-*, list-*, cat и show."
+    if bin_name == "journalctl":
+        return ""
+    if bin_name in {"python", "python3"}:
+        if sub in {"-V", "--version"} or (sub == "-m" and len(args) > 2 and args[2] in {"py_compile", "ast", "json.tool"}):
+            return ""
+        return "Для python в run_readonly разрешены только -m py_compile/ast/json.tool и --version."
+    if bin_name == "go":
+        if sub in {"vet", "version", "env", "list", "doc"}:
+            return ""
+        return "Для go в run_readonly разрешены только vet, version, env, list, doc."
+    if bin_name == "cargo":
+        if sub in {"check", "metadata", "--version"}:
+            return ""
+        return "Для cargo в run_readonly разрешены только check, metadata, --version."
+    if bin_name == "docker":
+        if sub in {"ps", "images", "info", "version", "inspect", "logs"}:
+            return ""
+        return "Для docker в run_readonly разрешены только ps, images, info, version, inspect, logs."
+    return f"Команда \x27{bin_name}\x27 не входит в read-only проверки; для просмотра файлов используй read_file/list_dir."
+
+def run_readonly(cmd: str, env_overrides: dict | None = None) -> str:
+    raw_cmd = str(cmd or "").strip()
+    if not raw_cmd:
+        return "Команда пуста."
+    if any(op in raw_cmd for op in ("&&", "||", ";", "|", "`", "$(", ">", "<")):
+        return "В run_readonly запрещены shell-операторы (&&, |, ;, >, <) — передавай одну прямую команду."
+    try:
+        args = shlex.split(raw_cmd)
+    except ValueError as err:
+        return f"Ошибка разбора команды: {err}"
+    if err_msg := _validate_readonly_argv(args):
+        return err_msg
+    run_env = os.environ.copy()
+    if isinstance(env_overrides, dict):
+        for k, v in env_overrides.items():
+            if isinstance(k, str) and isinstance(v, str) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
+                run_env[k] = v
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=12, check=False, env=run_env)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"Команда {raw_cmd} не выполнена: {error}"
+    out = (result.stdout or "").strip()
+    err = (result.stderr or "").strip()
+    combined = "\n".join(part for part in (out, err) if part).strip()
+    if not combined:
+        combined = f"Команда завершилась с кодом {result.returncode}."
+    elif result.returncode:
+        combined = f"Код {result.returncode}:\n{combined}"
+    return combined[:4500]
