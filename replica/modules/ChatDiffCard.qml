@@ -55,14 +55,14 @@ Rectangle {
             anchors.rightMargin: 8
             spacing: 7
 
-            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 11 }
-            Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 9; elide: Text.ElideMiddle }
-            Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 8 }
+            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14 }
+            Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 11; elide: Text.ElideMiddle }
+            Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 10 }
             Text {
                 z: 2
                 text: "Copy"
                 color: root.theme.primary
-                font.pixelSize: 8
+                font.pixelSize: 10
                 MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.diff) }
             }
             MouseArea { z: -1; anchors.fill: parent; onClicked: root.expanded = !root.expanded }
@@ -100,7 +100,7 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: modelData.startsWith("+") && !modelData.startsWith("+++") ? root.theme.tertiary : (modelData.startsWith("-") && !modelData.startsWith("---") ? root.theme.error : root.theme.muted)
                         font.family: "monospace"
-                        font.pixelSize: 9
+                        font.pixelSize: 11
                         wrapMode: Text.WrapAnywhere
                     }
                 }
@@ -109,9 +109,9 @@ Rectangle {
             Row {
                 spacing: 9
                 topPadding: 5
-                Text { text: "Open"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: { if (root.displayFile && root.displayFile !== "Proposed changes") Quickshell.execDetached(["codium", root.displayFile]); root.openRequested(root.displayFile) } } }
-                Text { text: "Apply"; color: root.theme.tertiary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.applyRequested() } }
-                Text { text: "Reject"; color: root.theme.error; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.rejectRequested() } }
+                Text { text: "Open"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: { if (root.displayFile && root.displayFile !== "Proposed changes") Quickshell.execDetached(["codium", root.displayFile]); root.openRequested(root.displayFile) } } }
+                Text { text: "Apply"; color: root.theme.tertiary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.applyRequested() } }
+                Text { text: "Reject"; color: root.theme.error; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.rejectRequested() } }
             }
         }
     }

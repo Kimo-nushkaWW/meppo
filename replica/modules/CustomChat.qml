@@ -467,7 +467,11 @@ ColumnLayout {
 
     Connections {
         target: root.assistantController
-        function onActiveThreadIdChanged() { root.restorePanelState() }
+        function onActiveThreadIdChanged() {
+            root.restorePanelState()
+            root.approvalVisibility = root.awaitingConfirmation ? 1 : 0
+            root.approvalReveal = root.approvalExpanded ? 1 : 0
+        }
         function onMessageReceived(role, text, kind, attachments) {
             if (role === "user" && kind === "request" && messagesModel.count && messagesModel.get(messagesModel.count - 1).role === "user") return
             if (role === "assistant" && messagesModel.count > 0) {
@@ -489,13 +493,12 @@ ColumnLayout {
                 let lastIdx = messagesModel.count - 1
                 let last = messagesModel.get(lastIdx)
                 // Привязываем активность к последнему сообщению ассистента или создаем новое, если последнее от юзера
-                if (last.role === "assistant" || last.role === "error") targetIdx = lastIdx
+                if (last.role === "assistant" || last.role === "error" || last.kind === "thinking") targetIdx = lastIdx
             }
             
             if (targetIdx !== -1) {
                 let last = messagesModel.get(targetIdx)
-                let act = last.activity || []
-                // В QML ListModel.setProperty для массивов требует переприсваивания
+                let act = Array.from(last.activity || [])
                 act.push(entry)
                 messagesModel.setProperty(targetIdx, "activity", act)
             } else {

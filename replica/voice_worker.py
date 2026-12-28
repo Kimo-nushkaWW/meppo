@@ -949,7 +949,8 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 task = item.get("_continuation_task")
                 depth = item.get("_continuation_depth", 0)
                 plan = [str(s).strip() for s in (item.get("_continuation_plan") or []) if str(s).strip()]
-                if task and plan and isinstance(depth, int) and depth < 3:
+                max_depth = 3 if plan else 1
+                if task and isinstance(depth, int) and depth < max_depth:
                     applied_steps = list(item.get("_applied_steps") or [])
                     if item.get("desc"):
                         applied_steps.append(item["desc"])
