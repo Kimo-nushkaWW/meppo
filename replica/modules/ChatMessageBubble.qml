@@ -9,6 +9,7 @@ Item {
     property string kind: "reply"
     property string timestamp: ""
     property var attachments: []
+    property var activity: []
     readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || /(^|\n)\+[^\n]*\n(?:[^\n]*\n)?-/.test(root.messageText) || /(^|\n)-[^\n]*\n(?:[^\n]*\n)?\+/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
     readonly property bool isCode: root.kind === "code" || new RegExp(String.fromCharCode(96).repeat(3) + "(?!diff|patch)", "i").test(root.messageText)
     readonly property bool boxed: root.role === "user" || root.role === "error" || root.isDiff || root.isCode
@@ -72,6 +73,19 @@ Item {
                         Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: modelData.name || "attachment"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
                     }
                 }
+            }
+
+            ChatTimeline {
+                visible: root.role !== "user" && root.activity && (root.activity.count > 0 || root.activity.length > 0)
+                width: parent.width
+                theme: root.theme
+                entries: root.activity
+                expanded: true
+                running: root.kind === "thinking"
+                topSpacing: 2
+                bottomSpacing: 4
+                onHintRequested: root.retryRequested(root.messageText)
+                onCancelRequested: root.rejectRequested()
             }
 
             ChatDiffCard { visible: root.isDiff; width: parent.width; file: ""; diff: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText); onApplyRequested: root.applyRequested(); onRejectRequested: root.rejectRequested() }

@@ -55,8 +55,6 @@ ColumnLayout {
     focus: true
 
     ListModel { id: messagesModel }
-    ListModel { id: activityModel }
-
     function currentThread() { return root.assistantController?.currentChatThread() || null }
     function stateLabel() {
         if (!root.connected) return "Offline"
@@ -118,7 +116,8 @@ ColumnLayout {
                 msgText: String(item.msgText || ""),
                 kind: String(item.kind || "reply"),
                 timestamp: String(item.timestamp || ""),
-                attachments: root.plainAttachments(item.attachments)
+                attachments: root.plainAttachments(item.attachments),
+                activity: item.activity || []
             })
         }
         return result
@@ -132,16 +131,10 @@ ColumnLayout {
     }
     function savePanelState() {
         if (!root.assistantController || root.restoringState) return
-        const activity = []
-        for (let i = 0; i < activityModel.count; i++) {
-            const item = activityModel.get(i)
-            activity.push(root.activityEntry(item.stage, item.activityText || item.message, item))
-        }
         root.assistantController.updateChatThread({
             messages: root.messagesSnapshot(),
             draft: composer.inputText(),
             quote: root.quotedMessage,
-            activity: activity,
             activityExpanded: root.activityExpanded,
             background: root.backgroundMode,
             model: composer.selectedModel,
@@ -152,7 +145,7 @@ ColumnLayout {
         const clean = String(text || "").trim()
         if (!clean) return
         if (messagesModel.count >= 80) messagesModel.remove(0)
-        messagesModel.append({role: role, msgText: clean, kind: kind || "reply", timestamp: new Date().toISOString(), attachments: attachments || []})
+        messagesModel.append({role: role, msgText: clean, kind: kind || "reply", timestamp: new Date().toISOString(), attachments: attachments || [], activity: []})
         if (!root.restoringState) root.assistantController.updateChatThread({messages: root.messagesSnapshot()})
         Qt.callLater(() => { if (chatList.count) chatList.positionViewAtEnd() })
     }
@@ -179,11 +172,9 @@ ColumnLayout {
     }
     function loadHistory() {
         messagesModel.clear()
-        activityModel.clear()
         const thread = root.currentThread()
         if (thread) {
-            for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: []}, entry))
-            for (const entry of (thread.activity || [])) activityModel.append(root.activityEntry(entry.stage, entry.activityText || entry.message, entry))
+            for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: [], activity: []}, entry))
         }
         if (!thread && !messagesModel.count) {
             const recent = root.assistantController?.interactionHistory.slice(-15) || []
@@ -340,19 +331,7 @@ ColumnLayout {
                     spacing: 9
                     clip: true
                     model: messagesModel
-                    footer: ChatTimeline {
-                        width: chatList.width
-                        theme: root.theme
-                        entries: activityModel
-                        expanded: root.activityExpanded
-                        paused: root.jobPaused
-                        running: root.activeJobId.length > 0 || ["processing", "thinking_hard"].includes(root.runtimeState)
-                        onToggleRequested: { root.activityExpanded = !root.activityExpanded; root.savePanelState() }
-                        onHintRequested: hintPopup.open()
-                        onCancelRequested: root.assistantController.sendCommand("cancel", "")
-                        onPauseRequested: root.assistantController.sendCommand("job_pause", "", {job_id: root.activeJobId})
-                        onResumeRequested: root.assistantController.sendCommand("job_resume", "", {job_id: root.activeJobId})
-                    }
+                    footer: Item { width: chatList.width; height: 10 }
                     delegate: ChatMessageBubble {
                         id: messageBubble
                         required property var model
@@ -364,6 +343,7 @@ ColumnLayout {
                         kind: String(model.kind || "reply")
                         timestamp: String(model.timestamp || "")
                         attachments: { const raw = model.attachments; if (!raw) return []; if (Array.isArray(raw)) return raw; const out = []; for (let i = 0; i < raw.count; i++) { const it = raw.get(i); out.push({path: String(it.path || ""), name: String(it.name || "attachment"), mime: String(it.mime || ""), preview: String(it.preview || it.path || "")}); } return out; }
+                        activity: messageBubble.model.activity || []
                         messageText: String(model.msgText || "")
                         onCopyRequested: root.copyText(messageText)
                         onQuoteRequested: root.quotedMessage = messageText
@@ -490,11 +470,44 @@ ColumnLayout {
         function onActiveThreadIdChanged() { root.restorePanelState() }
         function onMessageReceived(role, text, kind, attachments) {
             if (role === "user" && kind === "request" && messagesModel.count && messagesModel.get(messagesModel.count - 1).role === "user") return
+            if (role === "assistant" && messagesModel.count > 0) {
+                let lastIdx = messagesModel.count - 1
+                let last = messagesModel.get(lastIdx)
+                if (last.role === "assistant" && (!last.msgText || last.kind === "thinking")) {
+                    messagesModel.setProperty(lastIdx, "msgText", text)
+                    messagesModel.setProperty(lastIdx, "kind", kind || "reply")
+                    messagesModel.setProperty(lastIdx, "attachments", attachments || [])
+                    return
+                }
+            }
             root.appendMessage(role, text, kind, attachments || [])
         }
         function onActivityReceived(stage, message, details) {
-            activityModel.append(root.activityEntry(stage, message, details))
-            if (activityModel.count > 40) activityModel.remove(0)
+            const entry = root.activityEntry(stage, message, details)
+            let targetIdx = -1
+            if (messagesModel.count > 0) {
+                let lastIdx = messagesModel.count - 1
+                let last = messagesModel.get(lastIdx)
+                // Привязываем активность к последнему сообщению ассистента или создаем новое, если последнее от юзера
+                if (last.role === "assistant" || last.role === "error") targetIdx = lastIdx
+            }
+            
+            if (targetIdx !== -1) {
+                let last = messagesModel.get(targetIdx)
+                let act = last.activity || []
+                // В QML ListModel.setProperty для массивов требует переприсваивания
+                act.push(entry)
+                messagesModel.setProperty(targetIdx, "activity", act)
+            } else {
+                messagesModel.append({
+                    role: "assistant", 
+                    msgText: "", 
+                    kind: "thinking", 
+                    timestamp: new Date().toISOString(), 
+                    attachments: [], 
+                    activity: [entry]
+                })
+            }
             root.savePanelState()
         }
         function onJobUpdated(jobId, state, details) {
