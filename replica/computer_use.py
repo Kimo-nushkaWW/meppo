@@ -212,6 +212,35 @@ def qa_widget(widget_id, cancel_event=None):
         return "Проверка отменена."
     return inspect_screen(f"Проверь вёрстку и видимость элементов виджета {widget_id}", cancel_event)
 
+
+def execute(mode: str, target: str = "", cancel_event=None, *, command=None, live: bool | None = None):
+    """Single entry point for live computer-use and isolated self-checks."""
+    if mode == "sandbox_qml":
+        try:
+            from . import freefall
+        except ImportError:
+            import freefall
+        return freefall.sandbox_qml(target, cancel_event)
+    if mode == "sandbox_task":
+        try:
+            from . import freefall
+        except ImportError:
+            import freefall
+        return freefall.run_task(target, live=False, cancel_event=cancel_event, command=command)
+    if mode == "qa_sandbox":
+        try:
+            from . import freefall
+        except ImportError:
+            import freefall
+        return freefall.qa_widget(target, cancel_event)
+    if mode == "qa":
+        return qa_widget(target, cancel_event)
+    if mode == "inspect":
+        return inspect_screen(target, cancel_event)
+    if mode in {"guide", "live"}:
+        return run_task(target, live=(mode == "live" if live is None else bool(live)), cancel_event=cancel_event)
+    return {"ok": False, "error": f"Неизвестный computer-use режим: {mode}"}
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "guide"
     arg = " ".join(sys.argv[2:]) if len(sys.argv) > 2 else ""

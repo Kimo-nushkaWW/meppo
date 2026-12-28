@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import select
 import socket
 import struct
 import subprocess
@@ -16,6 +17,13 @@ import urllib.request
 import wave
 import shutil
 import uuid
+
+try:
+    from .atomic_json import atomic_update_json
+    from .process_utils import stop_process_group, wait_process
+except ImportError:
+    from atomic_json import atomic_update_json
+    from process_utils import stop_process_group, wait_process
 
 import architect_engine
 import memory_store
@@ -92,18 +100,13 @@ def _write_job_status(job_id: str, **updates) -> dict:
     directory = os.path.join(JOB_ROOT, job_id)
     os.makedirs(os.path.join(directory, "scratch"), exist_ok=True, mode=0o700)
     path = _job_status_path(job_id)
-    try:
-        current = json.loads(open(path, encoding="utf-8").read()) if os.path.exists(path) else {}
-    except (OSError, ValueError):
-        current = {}
-    current.update(updates)
-    current.update({"job_id": job_id, "pid": os.getpid(), "heartbeat": time.time()})
-    temporary = path + ".tmp"
-    with open(temporary, "w", encoding="utf-8") as stream:
-        json.dump(current, stream, ensure_ascii=False, indent=2)
-        stream.write("\n")
-    os.replace(temporary, path)
-    return current
+    def update(current):
+        if not isinstance(current, dict):
+            current = {}
+        current.update(updates)
+        current.update({"job_id": job_id, "pid": os.getpid(), "heartbeat": time.time()})
+        return current
+    return atomic_update_json(path, update, dict)
 
 
 def should_background(text: str, background: bool = False) -> bool:
@@ -283,8 +286,8 @@ def stop_current_recording() -> None:
     if process is None or process.poll() is not None:
         return
     try:
-        process.terminate()
-    except ProcessLookupError:
+        stop_process_group(process)
+    except OSError:
         pass
 
 
@@ -422,7 +425,7 @@ def start_fast_llm():
     global fast_llm_proc
     if fast_llm_proc and fast_llm_proc.poll() is None:
         return
-    model_file = find_model("qwen2.5-3b")
+    model_file = find_model(os.environ.get("REPLICA_FAST_LLM_MODEL", "fast-router"))
     if not model_file:
         return
 
@@ -509,16 +512,9 @@ def check_custom_skills(text: str) -> dict | None:
 def _computer_use(mode: str, target: str) -> dict:
     import computer_use
 
-    if mode == "qa":
-        try:
-            import freefall
-            result = freefall.qa_widget(target, cancel_event=cancel_event)
-            if isinstance(result, dict):
-                result = json.dumps(result, ensure_ascii=False)
-        except Exception:
-            result = computer_use.qa_widget(target, cancel_event=cancel_event)
-    else:
-        result = computer_use.run_task(target, live=(mode == "live"), cancel_event=cancel_event)
+    result = computer_use.execute("qa_sandbox" if mode == "qa" else mode, target, cancel_event=cancel_event)
+    if isinstance(result, dict):
+        result = json.dumps(result, ensure_ascii=False)
     return {"intent": "reply", "text": result}
 
 
@@ -597,6 +593,28 @@ def parse_fast_intent(text: str) -> dict | None:
         send_event("confirmation_required", awaiting_confirmation=True)
         return {"intent": "reply", "text": "Подтверди действие плагина?"}
     return plugin_result
+
+
+def parse_deterministic_fast_intent(text: str) -> dict | None:
+    """Return only safe, synchronous fast routes while the architect is busy."""
+    global pending_item
+    if pending_item is not None:
+        return None
+    lowered = text.strip().casefold()
+    if any(marker in lowered for marker in (
+        "проверь виджет", "покажи на экране", "где на экране",
+        "нажми на экране", "кликни на ", "выключи комп", "перезагрузи",
+        "спящий режим", "сброс", "отмена",
+    )):
+        return None
+    previous_pending = pending_item
+    result = parse_fast_intent(text)
+    if pending_item is not previous_pending:
+        pending_item = previous_pending
+        return None
+    if not isinstance(result, dict) or result.get("intent") not in {"reply", "media", "loopback_mic"}:
+        return None
+    return result
 
 def search_local_system(query: str) -> str:
     results = []
@@ -679,6 +697,7 @@ def request_confirmation(item: dict, text: str) -> dict:
 def delegate_to_architect(text: str, request_context: str | None = None,
                           _continuation_task: str = "", _continuation_plan: list | None = None,
                           _applied_steps: list | None = None, _continuation_depth: int = 0,
+                          _applied_diff_fingerprints: list[str] | None = None,
                           _pre_read: set[str] | None = None, display_text: str | None = None,
                           selected_quote: str = "") -> dict:
     global pending_item, chat_history, interview_turns, last_interview_question
@@ -691,7 +710,8 @@ def delegate_to_architect(text: str, request_context: str | None = None,
         text, chat_history, stop_fast_llm, start_fast_llm, context, cancel_event,
         interview_turns=interview_turns, last_interview_question=last_interview_question,
         _continuation_task=_continuation_task, _continuation_plan=_continuation_plan,
-        _applied_steps=_applied_steps, _continuation_depth=_continuation_depth, _pre_read=_pre_read,
+        _applied_steps=_applied_steps, _continuation_depth=_continuation_depth,
+        _applied_diff_fingerprints=_applied_diff_fingerprints, _pre_read=_pre_read,
     )
     if cancel_event.is_set():
         return {"intent": "cancelled"}
@@ -819,6 +839,13 @@ def process_with_ai(text: str) -> dict:
                     if item.get("desc"):
                         applied_steps.append(item["desc"])
                     plan = item.get("_continuation_plan") or []
+                    if plan and all(str(step).strip() in {str(done).strip() for done in applied_steps} for step in plan):
+                        return {"intent": "reply", "text": "Остановила continuation: все пункты `_continuation_plan` уже отмечены применёнными."}
+                    diff_fingerprints = list(item.get("_applied_diff_fingerprints") or [])
+                    for fingerprint in item.get("_diff_fingerprints") or []:
+                        if fingerprint in diff_fingerprints:
+                            return {"intent": "reply", "text": "Остановила продолжение: следующий diff уже применялся, нового прогресса нет."}
+                        diff_fingerprints.append(fingerprint)
                     continuation_request = (
                         f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\nРезультат проверок и записи: {summary}\n"
                         "Проверь, полностью ли задача интегрирована в код (включая вызов новых функций и обработку команд). "
@@ -831,6 +858,7 @@ def process_with_ai(text: str) -> dict:
                         _continuation_plan=plan,
                         _applied_steps=applied_steps,
                         _continuation_depth=depth + 1,
+                        _applied_diff_fingerprints=diff_fingerprints,
                         _pre_read={os.path.realpath(os.path.expanduser("~/meppo/replica/docs/replica-arch.md"))},
                         display_text=f"Продолжаю: {task}",
                     )
@@ -857,6 +885,7 @@ def process_with_ai(text: str) -> dict:
                         _continuation_plan=item.get("_continuation_plan") or [],
                         _applied_steps=list(item.get("_applied_steps") or []) + [f"cmd: {item['cmd']}"],
                         _continuation_depth=depth + 1,
+                        _applied_diff_fingerprints=list(item.get("_applied_diff_fingerprints") or []),
                         display_text=f"Продолжаю: {task}",
                     )
                 return {"intent": "reply", "text": output[:400]}
@@ -1038,6 +1067,7 @@ def listen_and_transcribe():
         ["pw-cat", "--record", "--raw", "--rate", str(SAMPLE_RATE), "--channels", "1", "--format", "s16", "-"],
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     with record_process_lock:
         record_process = proc
@@ -1050,7 +1080,14 @@ def listen_and_transcribe():
     noise_samples = []
 
     try:
-        while is_recording and len(frames) < max_chunks:
+        capture_deadline = time.monotonic() + 20
+        while is_recording and len(frames) < max_chunks and time.monotonic() < capture_deadline:
+            try:
+                ready, _, _ = select.select([proc.stdout], [], [], 0.5)
+                if not ready:
+                    continue
+            except (TypeError, OSError):
+                pass
             data = proc.stdout.read(CHUNK_SAMPLES * 2)
             if not data:
                 break
@@ -1076,13 +1113,7 @@ def listen_and_transcribe():
                 break
     finally:
         is_recording = False
-        if proc.poll() is None:
-            proc.terminate()
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        wait_process(proc, timeout=1)
         with record_process_lock:
             if record_process is proc:
                 record_process = None
@@ -1111,6 +1142,7 @@ def listen_and_transcribe():
             ["whisper-cli", "-m", WHISPER_MODEL, "-f", wav_path, "-l", "ru",
              "--prompt", get_whisper_prompt(), "-nt"],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            start_new_session=True,
         ) as transcriber:
             deadline = time.monotonic() + 15
             while not cancel_event.is_set():
@@ -1119,10 +1151,10 @@ def listen_and_transcribe():
                     break
                 except subprocess.TimeoutExpired:
                     if time.monotonic() >= deadline:
-                        transcriber.kill()
+                        stop_process_group(transcriber)
                         raise TimeoutError("Whisper не завершил распознавание вовремя")
             else:
-                transcriber.kill()
+                stop_process_group(transcriber)
                 return
             if transcriber.returncode:
                 raise RuntimeError("Whisper завершился с ошибкой")

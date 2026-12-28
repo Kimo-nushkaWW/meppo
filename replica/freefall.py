@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -93,19 +94,55 @@ Window {{
 '''
 
 
-def _run_isolated(argv: list[str], cwd: str, timeout: float = 30, env: dict | None = None) -> dict:
+def _run_isolated(argv: list[str], cwd: str, timeout: float = 30, env: dict | None = None, cancel_event=None) -> dict:
     isolated_env = os.environ.copy()
     isolated_env.update({"TMPDIR": cwd, "STATE_DIR": os.path.join(cwd, "state"), "QT_QPA_PLATFORM": "offscreen"})
     if env:
         isolated_env.update({str(k): str(v) for k, v in env.items()})
     started = time.monotonic()
     try:
-        proc = subprocess.run(argv, cwd=cwd, env=isolated_env, capture_output=True, text=True, timeout=timeout)
-        return {"argv": argv, "returncode": proc.returncode, "stdout": proc.stdout[-12000:], "stderr": proc.stderr[-12000:], "timeout": False, "duration": time.monotonic() - started}
-    except subprocess.TimeoutExpired as error:
-        return {"argv": argv, "returncode": -1, "stdout": str(error.stdout or "")[-12000:], "stderr": str(error.stderr or "")[-12000:], "timeout": True, "duration": time.monotonic() - started}
+        proc = subprocess.Popen(
+            argv, cwd=cwd, env=isolated_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            start_new_session=True,
+        )
+        cancelled = False
+        timed_out = False
+        stdout = stderr = ""
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                break
+            try:
+                stdout, stderr = proc.communicate(timeout=min(0.2, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if cancelled or timed_out:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                stdout, stderr = proc.communicate(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                stdout, stderr = proc.communicate()
+        return {
+            "argv": argv, "returncode": -1 if cancelled or timed_out else proc.returncode,
+            "stdout": (stdout or "")[-12000:], "stderr": (stderr or "")[-12000:],
+            "timeout": timed_out, "cancelled": cancelled,
+            "duration": time.monotonic() - started,
+        }
     except OSError as error:
-        return {"argv": argv, "returncode": -1, "stdout": "", "stderr": str(error), "timeout": False, "duration": time.monotonic() - started}
+        return {"argv": argv, "returncode": -1, "stdout": "", "stderr": str(error), "timeout": False, "cancelled": False, "duration": time.monotonic() - started}
 
 
 def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
@@ -130,10 +167,10 @@ def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
         wrapper = Path(workdir) / "capture.qml"
         source_name = str(copied.relative_to(work_root)).replace(os.sep, "/")
         wrapper.write_text(_qml_capture_wrapper(source_name, screenshot.name, _load_theme()), encoding="utf-8")
-        lint = _run_isolated(["qmllint", str(copied)], workdir, timeout=20)
+        lint = _run_isolated(["qmllint", str(copied)], workdir, timeout=20, cancel_event=cancel_event)
         render = _run_isolated(
             ["quickshell", "--path", str(wrapper)], workdir, timeout=12,
-            env={"QML2_IMPORT_PATH": str(modules_copy)},
+            env={"QML2_IMPORT_PATH": str(modules_copy)}, cancel_event=cancel_event,
         )
         vision = "Визуальный аудит пропущен: offscreen QML не создал PNG."
         try:
@@ -143,7 +180,17 @@ def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
                 vision = vision_txt or f"Визуальный аудит: {vision_err}"
         except Exception as error:
             vision = f"Визуальный аудит недоступен: {error}"
-        return {"ok": lint["returncode"] == 0 and not lint["timeout"] and render["returncode"] in (0, -15), "lint": lint, "render": render, "vision": vision, "screenshot": str(screenshot) if screenshot.exists() else ""}
+        preview_dir = Path(os.environ.get("REPLICA_PREVIEW_DIR") or (Path(os.environ.get("REPLICA_STATE_DIR") or "~/.local/state/replica").expanduser() / "preview_cache"))
+        preview_path = ""
+        if screenshot.is_file():
+            preview_dir.mkdir(parents=True, exist_ok=True)
+            preview_file = preview_dir / f"qml-{time.time_ns()}.png"
+            shutil.copy2(screenshot, preview_file)
+            preview_path = str(preview_file)
+            cached = sorted(preview_dir.glob("qml-*.png"), key=lambda item: item.stat().st_mtime, reverse=True)
+            for stale in cached[20:]:
+                stale.unlink(missing_ok=True)
+        return {"ok": lint["returncode"] == 0 and not lint["timeout"] and render["returncode"] in (0, -15), "lint": lint, "render": render, "vision": vision, "screenshot": preview_path}
 
 
 def run_task(goal: str, live: bool = False, cancel_event=None, command: list[str] | None = None) -> dict:
@@ -159,7 +206,7 @@ def run_task(goal: str, live: bool = False, cancel_event=None, command: list[str
         return {"ok": False, "error": "command должен быть непустым массивом строк."}
     argv = command or ["sh", "-lc", "printf '%s\\n' sandbox-task"]
     with tempfile.TemporaryDirectory(prefix="replica-task-") as workdir:
-        result = _run_isolated(argv, workdir, timeout=60)
+        result = _run_isolated(argv, workdir, timeout=60, cancel_event=cancel_event)
         result.update({"ok": result["returncode"] == 0 and not result["timeout"], "goal": goal, "live": bool(live), "sandbox": workdir})
         return result
 

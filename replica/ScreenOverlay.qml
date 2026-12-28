@@ -621,18 +621,27 @@ PanelWindow {
         // Универсальный загрузчик активного модуля-панели
         Loader {
             id: dynamicModuleLoader
+            property string retainedSource: ""
+            property var currentModule: win.activeModule
             anchors.fill: parent
             anchors.margins: 16
             anchors.topMargin: 44
             readonly property bool shown: Boolean(win.activeModule) && win.isTargetScreen
             visible: opacity > 0.01
-            active: (shown || opacity > 0.01) && win.isTargetScreen
-            source: win.activeModule ? win.activeModule.file : ""
+            active: win.isTargetScreen && retainedSource !== ""
+            source: retainedSource
 
             opacity: shown ? 1.0 : 0.0
             scale: shown ? 1.0 : 0.97
             Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.InOutCubic } }
             Behavior on scale { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+
+            onShownChanged: {
+                if (shown && win.activeModule) retainedSource = win.activeModule.file;
+            }
+            onCurrentModuleChanged: {
+                if (currentModule && win.isTargetScreen) retainedSource = currentModule.file;
+            }
 
             onLoaded: {
                 const panel = win.moduleItem;

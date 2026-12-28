@@ -67,7 +67,7 @@ if __name__ == "__main__":
         run(["nmcli", "radio", "wifi", "off" if st == "enabled" else "on"])
     elif cmd == "wifi-connect" and len(sys.argv) > 2:
         ssid = sys.argv[2]
-        password = sys.argv[3] if len(sys.argv) > 3 else None
+        password = sys.stdin.readline().rstrip("\r\n") if not sys.stdin.isatty() else None
         if password:
             run(["nmcli", "dev", "wifi", "connect", ssid, "password", password])
         else:

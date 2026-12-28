@@ -15,6 +15,7 @@ ColumnLayout {
     property string lastJobNotice: ""
     property bool activityExpanded: true
     property var assistantController: null
+    property bool restoringState: false
     readonly property string runtimeState: assistantController?.state ?? "idle"
     readonly property bool awaitingConfirmation: Boolean(assistantController?.awaiting_confirmation)
     readonly property bool connected: Boolean(assistantController?.runtimeConnected)
@@ -49,6 +50,9 @@ ColumnLayout {
             msgText: clean,
             kind: kind || ""
         });
+        if (root.assistantController && !root.restoringState) {
+            root.assistantController.chatMessages = root.messagesSnapshot();
+        }
         Qt.callLater(() => {
             if (chatList.count > 0) {
                 chatList.positionViewAtEnd();
@@ -59,8 +63,10 @@ ColumnLayout {
     function sendText(rawText) {
         const text = rawText.trim();
         if (!root.canSend || !text) return false;
+        root.assistantController.rememberChatMessage("user", text, "request");
         root.assistantController.sendCommand("text_input", text, {selected_quote: root.quotedMessage});
         root.quotedMessage = "";
+        root.savePanelState();
         return true;
     }
 
@@ -72,9 +78,28 @@ ColumnLayout {
         const quote = String(selection || "").trim();
         if (!quote) return;
         root.quotedMessage = quote;
-        inputField.text = "> " + quote.replace(/\s+/g, " ") + " ";
+        const quoteText = "> " + quote.replace(/\s+/g, " ") + "\n\n";
+        inputField.text = quoteText + inputField.text;
         inputField.forceActiveFocus();
         inputField.cursorPosition = inputField.text.length;
+        root.savePanelState();
+    }
+
+    function messagesSnapshot() {
+        const result = [];
+        for (let i = 0; i < messagesModel.count; i++) result.push(messagesModel.get(i));
+        return result;
+    }
+
+    function savePanelState() {
+        if (!root.assistantController || root.restoringState) return;
+        root.assistantController.chatDraftText = inputField.text;
+        root.assistantController.chatQuotedMessage = root.quotedMessage;
+        root.assistantController.chatActivityExpanded = root.activityExpanded;
+        root.assistantController.chatMessages = root.messagesSnapshot();
+        const activity = [];
+        for (let i = 0; i < activityModel.count; i++) activity.push(activityModel.get(i));
+        root.assistantController.activity = activity;
     }
 
     ListModel { id: messagesModel }
@@ -82,6 +107,11 @@ ColumnLayout {
 
     function loadHistory() {
         messagesModel.clear();
+        const savedMessages = root.assistantController?.chatMessages ?? [];
+        if (savedMessages.length > 0) {
+            for (const entry of savedMessages) messagesModel.append(entry);
+            return;
+        }
         const recent = root.assistantController?.interactionHistory.slice(-15) ?? [];
         for (const entry of recent) {
             if (entry.request && !["[Событие системы]", "[System Event]"].includes(entry.request)) {
@@ -91,13 +121,29 @@ ColumnLayout {
         }
     }
 
-    onAssistantControllerChanged: loadHistory()
+    function restorePanelState() {
+        if (!root.assistantController) return;
+        root.restoringState = true;
+        loadHistory();
+        inputField.text = root.assistantController.chatDraftText || "";
+        root.quotedMessage = root.assistantController.chatQuotedMessage || "";
+        root.activityExpanded = root.assistantController.chatActivityExpanded !== undefined
+            ? Boolean(root.assistantController.chatActivityExpanded) : true;
+        activityModel.clear();
+        for (const entry of (root.assistantController.activity || [])) {
+            activityModel.append({stage: String(entry.stage || "step"), activityText: String(entry.activityText || entry.message || "")});
+        }
+        root.restoringState = false;
+    }
+
+    onAssistantControllerChanged: restorePanelState()
     Connections {
         target: root.assistantController
         function onMessageReceived(role, text, kind) { root.appendMessage(role, text, kind); }
         function onActivityReceived(stage, message, details) {
             activityModel.append({stage: String(stage), activityText: String(message)});
             if (activityModel.count > 40) activityModel.remove(0);
+            root.savePanelState();
         }
         function onJobUpdated(jobId, state, details) {
             if (state !== "done" && state !== "error" && state !== "cancelled") return;
@@ -285,7 +331,7 @@ ColumnLayout {
             color: root.theme.primary || "#7aa2f7"
             font.family: "Monocraft"
             font.pixelSize: 9
-            MouseArea { anchors.fill: parent; onClicked: root.activityExpanded = !root.activityExpanded }
+            MouseArea { anchors.fill: parent; onClicked: { root.activityExpanded = !root.activityExpanded; root.savePanelState(); } }
         }
 
         ListView {
@@ -394,6 +440,7 @@ ColumnLayout {
                 focus: true
                 wrapMode: TextArea.Wrap
                 background: null
+                onTextChanged: root.savePanelState()
                 Keys.onReturnPressed: (event) => { if (!event.modifiers) { root.sendFromInput(); event.accepted = true; } }
 
                 Keys.onPressed: (event) => {

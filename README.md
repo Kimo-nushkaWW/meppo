@@ -18,7 +18,7 @@ The architect can also ask for repository files listed in this README or retriev
 
 ## Assistant Workflow
 
-The fast router runs locally; the architect uses configured cloud providers (Groq or Gemini):
+The fast router is optional; the architect uses the configured cloud provider pool:
 
 - Fast router: port `11435`.
 - Architect: cloud API, configured through the runtime environment.

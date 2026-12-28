@@ -39,7 +39,7 @@ ShellRoot {
         {
             id: "llm",
             name: "Neural Brain",
-            desc: "Local Qwen 2.5 AI (uses ~2GB VRAM)",
+            desc: "Fast local routing for everyday commands",
             type: "service",
             file: "",
             w: 0,
@@ -417,14 +417,16 @@ ShellRoot {
 
     function setModeOnFocusedOutput(targetMode) {
         if (targetMode !== "modules" && !isModuleEnabled(targetMode)) return;
-        getFocusedOutput.pendingMode = targetMode;
+        if (getFocusedOutput.pendingModes.length === 0 || getFocusedOutput.pendingModes[getFocusedOutput.pendingModes.length - 1] !== targetMode) {
+            getFocusedOutput.pendingModes.push(targetMode);
+        }
         if (!getFocusedOutput.running) getFocusedOutput.running = true;
     }
 
     Process {
         id: getFocusedOutput
         command: ["niri", "msg", "-j", "focused-output"]
-        property string pendingMode: ""
+        property var pendingModes: []
 
         stdout: StdioCollector { id: focusedOutputData }
         onExited: exitCode => {
@@ -434,9 +436,10 @@ ShellRoot {
             }
             root.activeScreenName = Quickshell.screens.some(s => s.name === outputName)
                 ? outputName : (root.replicaScreen?.name ?? "");
-            if (getFocusedOutput.pendingMode)
-                root.mode = getFocusedOutput.pendingMode;
-            getFocusedOutput.pendingMode = "";
+            if (getFocusedOutput.pendingModes.length > 0) {
+                root.mode = getFocusedOutput.pendingModes.shift();
+                if (getFocusedOutput.pendingModes.length > 0) getFocusedOutput.running = true;
+            }
         }
     }
 
@@ -446,8 +449,8 @@ ShellRoot {
         function toggleChat(): void { toggle("chat"); }
 
         function toggle(targetMode: string): void {
-            if (root.mode === targetMode || getFocusedOutput.pendingMode === targetMode) {
-                getFocusedOutput.pendingMode = "";
+            if (root.mode === targetMode || getFocusedOutput.pendingModes.includes(targetMode)) {
+                getFocusedOutput.pendingModes = getFocusedOutput.pendingModes.filter(mode => mode !== targetMode);
                 root.mode = "idle";
             } else {
                 setModeOnFocusedOutput(targetMode);

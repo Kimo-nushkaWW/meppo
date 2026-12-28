@@ -235,6 +235,16 @@ class ReplicaRuntime:
             )
             self.request_thread.start()
 
+    def try_fast_busy_request(self, request_id: str, text: str, selected_quote: str = "") -> bool:
+        """Run a deterministic fast route while a cloud request is still active."""
+        if selected_quote:
+            return False
+        result = voice_worker.parse_deterministic_fast_intent(text)
+        if not result:
+            return False
+        self.voice_event("result", request_id=request_id, **result)
+        return True
+
     def _run_recording(self, my_request_id: str | None, text: str | None = None, selected_quote: str = "") -> None:
         try:
             if text is None:
@@ -331,6 +341,10 @@ class ReplicaRuntime:
                 job_id = voice_worker.start_background_job(text.strip(), selected_quote)
                 self.active_job_id = job_id
                 self.publish("result", request_id, intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
+                return
+            with self.command_lock:
+                busy = self.request_thread is not None and self.request_thread.is_alive()
+            if busy and self.try_fast_busy_request(request_id, text.strip(), selected_quote):
                 return
             self.start_request(request_id, text.strip(), selected_quote)
         else:

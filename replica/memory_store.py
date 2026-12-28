@@ -1,5 +1,10 @@
 import json, os, re, threading, time, urllib.request
 
+try:
+    from .atomic_json import atomic_update_json, atomic_write_json
+except ImportError:
+    from atomic_json import atomic_update_json, atomic_write_json
+
 REPO_STATE_DIR = os.path.expanduser("~/meppo/replica/state")
 LOCAL_STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.expanduser("~/.local/state/replica")
 MEMORY_FILE = os.path.join(REPO_STATE_DIR if os.path.isdir(REPO_STATE_DIR) else LOCAL_STATE_DIR, "memory.json")
@@ -27,10 +32,7 @@ def load_memories() -> list[dict]:
         return []
 
 def _save_all(items: list[dict]) -> None:
-    os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
-    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(items[-MAX_MEMORIES:], f, ensure_ascii=False, indent=2)
-        f.flush()
+    atomic_write_json(MEMORY_FILE, items[-MAX_MEMORIES:])
 
 def _classify_fact(text: str) -> str:
     t = text.lower()
@@ -46,38 +48,43 @@ def remember_fact(fact_text: str, category: str = "") -> tuple[bool, str]:
     clean = re.sub(r"\s+", " ", str(fact_text or "")).strip(" .,:;-")
     if len(clean) < 3:
         return False, "Уточни, что именно нужно запомнить."
-    items = load_memories()
-    norm = clean.lower()
-    items = [x for x in items if str(x.get("text", "")).lower().strip() != norm]
     cat = category or _classify_fact(clean)
-    items.append({
-        "text": clean,
-        "category": cat,
-        "updated_at": time.strftime("%Y-%m-%d %H:%M"),
-    })
-    _save_all(items)
+    def update(items):
+        if not isinstance(items, list):
+            items = []
+        norm = clean.lower()
+        items = [x for x in items if isinstance(x, dict) and str(x.get("text", "")).lower().strip() != norm]
+        items.append({"text": clean, "category": cat, "updated_at": time.strftime("%Y-%m-%d %H:%M")})
+        return items[-MAX_MEMORIES:]
+    atomic_update_json(MEMORY_FILE, update, list)
     return True, f"Запомнила: {clean}"
 
 def forget_fact(query: str) -> tuple[bool, str]:
     q = re.sub(r"\s+", " ", str(query or "")).lower().strip(" .,:;-")
     if len(q) < 2:
         return False, "Уточни, что именно нужно удалить из памяти."
-    items = load_memories()
     if q in ("всё", "все", "память", "всю память"):
-        _save_all([])
+        atomic_write_json(MEMORY_FILE, [])
         return True, "Долгосрочная память полностью очищена."
     stems = [w[:4] if len(w) > 3 else w for w in q.split() if len(w) > 1]
-    kept = []
-    removed = []
-    for it in items:
-        txt = str(it.get("text", "")).lower()
-        if q in txt or (stems and all(st in txt for st in stems)):
-            removed.append(it.get("text", ""))
-        else:
-            kept.append(it)
+    removed: list[str] = []
+    def update(items):
+        nonlocal removed
+        if not isinstance(items, list):
+            items = []
+        kept = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            txt = str(it.get("text", "")).lower()
+            if q in txt or (stems and all(st in txt for st in stems)):
+                removed.append(it.get("text", ""))
+            else:
+                kept.append(it)
+        return kept[-MAX_MEMORIES:]
+    atomic_update_json(MEMORY_FILE, update, list)
     if not removed:
         return False, f"В памяти не нашлось записей про «{query}»."
-    _save_all(kept)
     return True, f"Удалила из памяти ({len(removed)}): " + "; ".join(removed[:2])
 
 def summarize_memories() -> str:

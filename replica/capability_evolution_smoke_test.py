@@ -21,7 +21,10 @@ import architect_staging
 import architect_tools
 import architect_validation
 import computer_use
+import freefall
 import screen_overlay_helper
+from atomic_json import atomic_update_json
+from process_utils import stop_process_group
 from capability_broker import CapabilityBroker, run_installed_plugins
 import runtime_server
 import voice_worker
@@ -679,6 +682,85 @@ def test_cloud_interview_repetition_and_cancellation() -> None:
     assert result["intent"] == "cancelled"
 
 
+def test_architect_stops_identical_json_failure() -> None:
+    calls = []
+    with patch.object(architect_engine, "_get_cloud_providers", return_value=[{}]), patch.object(
+        architect_engine, "_request_cloud_pool", side_effect=lambda *_args, **_kwargs: (calls.append(1) or "not-json", {}, ""),
+    ):
+        result, _ = architect_engine.run_architect_session(
+            "Проверь", [], None, None, cancel_event=threading.Event(),
+        )
+    assert result["intent"] == "reply"
+    assert "застрял" in result["text"]
+    assert len(calls) == 3
+
+
+def test_deterministic_fast_route_can_run_while_busy() -> None:
+    runtime = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+    events = []
+    runtime.voice_event = lambda event, **data: events.append((event, data))
+    old_pending = voice_worker.pending_item
+    try:
+        voice_worker.pending_item = None
+        assert runtime.try_fast_busy_request("fast", "пауза")
+        assert events and events[0][1]["intent"] == "media"
+        assert not runtime.try_fast_busy_request("slow", "проверь виджет chat")
+    finally:
+        voice_worker.pending_item = old_pending
+
+
+def test_atomic_json_update_serializes_read_modify_write(temp_dir: Path) -> None:
+    target = temp_dir / "counter.json"
+
+    def increment() -> None:
+        for _ in range(50):
+            atomic_update_json(target, lambda value: {"count": int(value.get("count", 0)) + 1} if isinstance(value, dict) else {"count": 1}, dict)
+
+    threads = [threading.Thread(target=increment) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert json.loads(target.read_text(encoding="utf-8"))["count"] == 200
+
+
+def test_freefall_cancel_terminates_process_group(temp_dir: Path) -> None:
+    cancelled = threading.Event()
+    result = []
+
+    def run() -> None:
+        result.append(freefall._run_isolated([sys.executable, "-c", "import time; time.sleep(10)"], str(temp_dir), timeout=30, cancel_event=cancelled))
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    time.sleep(0.1)
+    cancelled.set()
+    worker.join(2)
+    assert not worker.is_alive()
+    assert result and result[0]["cancelled"]
+
+
+def test_screen_overlay_uses_architect_cloud_pool() -> None:
+    with patch.object(architect_engine, "_get_cloud_providers", return_value=[{"name": "gemini"}]), patch.object(
+        architect_engine, "_request_cloud_pool", return_value=("облачный ответ", {}, ""),
+    ) as request:
+        assert screen_overlay_helper.ask_cloud_llm("system", "user") == "облачный ответ"
+    assert request.call_count == 1
+
+
+def test_wave3_process_and_input_guards() -> None:
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"], start_new_session=True)
+    stop_process_group(process, grace=0.1)
+    assert process.poll() is not None
+    clipboard = Path(__file__).with_name("modules") / "Clipboard.qml"
+    helper = Path(__file__).with_name("net_bt_helper.py")
+    clipboard_text = clipboard.read_text(encoding="utf-8")
+    helper_text = helper.read_text(encoding="utf-8")
+    assert 'decoderProc.command = ["sh", "-c"' not in clipboard_text
+    assert "sys.argv[3]" not in helper_text
+    assert "sys.stdin.readline()" in helper_text
+
+
 def test_screen_geometry_and_in_place_state(temp_dir: Path) -> None:
     output = {"name": "DP-2", "x": -1920, "y": 120, "width": 1920, "height": 1080}
     assert computer_use.grid_to_global(0, 0, output) == (-1920, 120)
@@ -694,9 +776,8 @@ def test_screen_geometry_and_in_place_state(temp_dir: Path) -> None:
         screen_overlay_helper, "STATE_FILE", str(state),
     ):
         screen_overlay_helper.update_items(lambda _: [{"id": "translation"}])
-        inode = state.stat().st_ino
         computer_use.set_pointer_marker(-1, 1199, "Clock", "DP-2")
-        assert state.stat().st_ino == inode
+        assert state.is_file()
         computer_use.set_pointer_marker(None, None)
         assert screen_overlay_helper.load_items() == [{"id": "translation"}]
 
@@ -718,6 +799,8 @@ def _run_smoke_tests() -> None:
     test_web_search_uses_searxng_and_falls_back()
     test_cloud_rotates_rate_limited_models()
     test_cloud_interview_repetition_and_cancellation()
+    test_architect_stops_identical_json_failure()
+    test_deterministic_fast_route_can_run_while_busy()
     with tempfile.TemporaryDirectory() as temp:
         test_cloud_plan_revalidates_and_reviews_revisions(Path(temp))
     with tempfile.TemporaryDirectory() as temp:
@@ -725,6 +808,10 @@ def _run_smoke_tests() -> None:
     with tempfile.TemporaryDirectory() as temp:
         test_staged_batch_rejects_drift_and_rolls_back(Path(temp))
         test_screen_geometry_and_in_place_state(Path(temp))
+        test_atomic_json_update_serializes_read_modify_write(Path(temp))
+        test_freefall_cancel_terminates_process_group(Path(temp))
+    test_screen_overlay_uses_architect_cloud_pool()
+    test_wave3_process_and_input_guards()
     test_reviewer_requires_affirmative_verdict()
     print("capability/evolution smoke test: OK")
 

@@ -1,6 +1,13 @@
 import fcntl
 import re
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+import json, os, shutil, subprocess, sys, tempfile, threading, time
+
+try:
+    from .atomic_json import atomic_update_json
+    from .process_utils import stop_process_group
+except ImportError:
+    from atomic_json import atomic_update_json
+    from process_utils import stop_process_group
 
 STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
     os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
@@ -24,12 +31,7 @@ def update_items(update):
     os.makedirs(STATE_DIR, exist_ok=True)
     with open(STATE_FILE + ".lock", "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        items = update(load_items())[-10:]
-        payload = json.dumps(items, ensure_ascii=False, indent=2) + "\n"
-        with open(STATE_FILE, "a+", encoding="utf-8") as state:
-            state.truncate(0)
-            state.write(payload)
-        return items
+        return atomic_update_json(STATE_FILE, lambda items: update(items if isinstance(items, list) else [])[-10:], list)
 
 
 def copy_clip(text):
@@ -112,20 +114,21 @@ def ocr_lines_with_boxes(ppm_path, scale=2, langs="eng"):
         lines.append({"text": txt, "x": lx, "y": ly, "w": lw, "h": lh, "bg": bg, "fg": fg})
     return lines
 
-def ask_local_llm(sys_msg, prompt):
+def ask_cloud_llm(sys_msg, prompt, cancel_event=None):
     try:
-        body = json.dumps({
-            "messages": [
-                {"role": "system", "content": sys_msg},
-                {"role": "user", "content": prompt}
-            ],
-            "temperature": 0.1,
-            "max_tokens": 550
-        }).encode("utf-8")
-        req = urllib.request.Request("http://" + "127.0.0.1:11435/v1/chat/completions", data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"].strip()
+        try:
+            from . import architect_engine
+        except ImportError:
+            import architect_engine
+        providers = architect_engine._get_cloud_providers()
+        if not providers:
+            return ""
+        active_cancel = cancel_event or threading.Event()
+        raw, _, _ = architect_engine._request_cloud_pool(
+            [{"role": "system", "content": sys_msg}, {"role": "user", "content": prompt}],
+            0.1, providers, 0, active_cancel, max_wait_rounds=1,
+        )
+        return raw.strip() if raw else ""
     except Exception:
         return ""
 
@@ -139,7 +142,7 @@ def translate_whole_paragraph(text):
                 return cand
         except Exception:
             pass
-    llm = ask_local_llm(
+    llm = ask_cloud_llm(
         "Ты профессиональный переводчик с английского на русский. Переведи связный текст целиком на естественный русский язык. Выведи ТОЛЬКО перевод без кавычек и пояснений.",
         text
     )
@@ -173,7 +176,7 @@ def split_translation_across_lines(lines, full_translation):
 def explain_text(text):
     if not text:
         return "Текст не распознан"
-    llm = ask_local_llm("Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-4 предложения).", text)
+    llm = ask_cloud_llm("Кратко и понятно объясни по-русски смысл этого текста, кода или ошибки (2-4 предложения).", text)
     return llm if llm else text
 
 def read_primary_selection():
@@ -263,7 +266,16 @@ def capture(mode="translate"):
     grim = executable("grim")
     if not slurp or not grim:
         return
-    sel = subprocess.run([slurp, "-f", "%x %y %w %h"], capture_output=True, text=True)
+    selector = subprocess.Popen(
+        [slurp, "-f", "%x %y %w %h"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, start_new_session=True,
+    )
+    try:
+        stdout, _ = selector.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        stop_process_group(selector)
+        return
+    sel = subprocess.CompletedProcess(selector.args, selector.returncode, stdout, "")
     if sel.returncode != 0 or not sel.stdout.strip():
         return
     parts = sel.stdout.strip().split()

@@ -20,6 +20,11 @@ QtObject {
     property int requestSequence: 0
     property var pendingCommands: []
     property var activity: []
+    property var chatMessages: []
+    property string chatDraftText: ""
+    property string chatQuotedMessage: ""
+    property bool chatActivityExpanded: true
+    property var clockState: ({})
     property string activeJobId: ""
     property real jobHeartbeat: 0
     property real heartbeatClock: Date.now() / 1000
@@ -63,6 +68,7 @@ QtObject {
                     assistant.runtimeConnected = true;
                     if (msg.event === "error") {
                         const errText = msg.error || msg.message || "Voice engine error";
+                        assistant.rememberChatMessage("error", errText, "error");
                         assistant.messageReceived("error", errText, "error");
                         if (errText !== "Runtime is busy") {
                             assistant.micLevel = 0.0;
@@ -87,6 +93,7 @@ QtObject {
                             const utterance = msg.transcript || msg.user_text || msg.text;
                             if (utterance) {
                                 assistant.lastUserUtterance = String(utterance).trim();
+                                assistant.rememberChatMessage("user", assistant.lastUserUtterance, "request");
                                 assistant.messageReceived("user", assistant.lastUserUtterance, "request");
                             }
                         }
@@ -108,6 +115,7 @@ QtObject {
                         assistant.jobHeartbeat = Date.now() / 1000;
                         assistant.jobUpdated(jid, String(msg.state || ""), msg);
                     } else if (msg.event === "proactive") {
+                        assistant.rememberChatMessage("assistant", msg.text || "", "proactive");
                         assistant.messageReceived("assistant", msg.text || "", "proactive");
                         assistant.lastText = msg.text || "";
                         assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "Системное предупреждение"]);
@@ -125,6 +133,7 @@ QtObject {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
                         if (result.intent || result.text) {
+                            assistant.rememberChatMessage("assistant", result.text || "", result.intent || "reply");
                             assistant.messageReceived("assistant", result.text || "", result.intent || "reply");
                             assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
                             assistant.executeIntent(result);
@@ -133,6 +142,7 @@ QtObject {
                         const utterance = msg.user_text || msg.transcript || msg.text;
                         if (utterance) assistant.lastUserUtterance = String(utterance).trim();
                         assistant.lastText = msg.text || "";
+                        assistant.rememberChatMessage("assistant", msg.text || "", "interview");
                         assistant.appendHistory("interview", msg.text || "Уточнение");
                     }
                     assistant.flushPendingCommands();
@@ -180,6 +190,12 @@ QtObject {
         interactionHistory = interactionHistory.concat([entry]).slice(-30);
         historyFile.setText(JSON.stringify(interactionHistory, null, 2) + "\n");
         lastUserUtterance = "";
+    }
+
+    function rememberChatMessage(role: string, text: string, kind: string): void {
+        const clean = historyText(text, "");
+        if (!clean) return;
+        chatMessages = chatMessages.concat([{role: role, msgText: clean, kind: kind || ""}]).slice(-60);
     }
 
     function startRuntimeClient(): void {

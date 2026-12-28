@@ -22,6 +22,29 @@ ColumnLayout {
     property int screenBrightness: 100
     property string powerProfile: "balanced"
 
+    function enqueueProcess(proc, command, inputText) {
+        if (proc.running) {
+            proc.pendingCommand = command;
+            proc.pendingInput = inputText || "";
+            return;
+        }
+        proc.command = command;
+        proc.pendingInput = inputText || "";
+        proc.running = true;
+        if (proc.pendingInput) Qt.callLater(() => proc.write(proc.pendingInput + "\n"));
+    }
+
+    function pumpProcess(proc) {
+        if (!proc.pendingCommand || proc.pendingCommand.length === 0) return;
+        const next = proc.pendingCommand;
+        const inputText = proc.pendingInput || "";
+        proc.pendingCommand = [];
+        proc.pendingInput = "";
+        proc.command = next;
+        proc.running = true;
+        if (inputText) Qt.callLater(() => proc.write(inputText + "\n"));
+    }
+
     function applyLaptopJson(raw) {
         try {
             const d = JSON.parse(raw.trim());
@@ -41,20 +64,22 @@ ColumnLayout {
 
     Process {
         id: laptopCmdProc
+        stdinEnabled: true
+        property var pendingCommand: []
+        property string pendingInput: ""
         stdout: StdioCollector { onStreamFinished: hub.applyLaptopJson(this.text) }
+        onExited: hub.pumpProcess(laptopCmdProc)
     }
 
     function setBrightness(val) {
         const pct = Math.max(5, Math.min(100, Math.round(val * 100)));
         hub.screenBrightness = pct;
-        laptopCmdProc.command = ["python3", Quickshell.shellPath("laptop_helper.py"), "set-brightness", String(pct)];
-        laptopCmdProc.running = true;
+        hub.enqueueProcess(laptopCmdProc, ["python3", Quickshell.shellPath("laptop_helper.py"), "set-brightness", String(pct)]);
     }
 
     function setPowerProfile(prof) {
         hub.powerProfile = prof;
-        laptopCmdProc.command = ["python3", Quickshell.shellPath("laptop_helper.py"), "set-profile", prof];
-        laptopCmdProc.running = true;
+        hub.enqueueProcess(laptopCmdProc, ["python3", Quickshell.shellPath("laptop_helper.py"), "set-profile", prof]);
     }
 
     property bool wifiEnabled: false
@@ -87,14 +112,17 @@ ColumnLayout {
 
     Process {
         id: netBtCmdProc
+        stdinEnabled: true
+        property var pendingCommand: []
+        property string pendingInput: ""
         stdout: StdioCollector {
             onStreamFinished: hub.applyNetBtJson(this.text)
         }
+        onExited: hub.pumpProcess(netBtCmdProc)
     }
 
     function toggleWifi() {
-        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-toggle"];
-        netBtCmdProc.running = true;
+        hub.enqueueProcess(netBtCmdProc, ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-toggle"]);
     }
 
     property string pendingWifiSsid: ""
@@ -110,11 +138,7 @@ ColumnLayout {
 
     function connectWifi(ssid, password) {
         const cmd = ["python3", Quickshell.shellPath("net_bt_helper.py"), "wifi-connect", ssid];
-        if (password && String(password).length > 0) {
-            cmd.push(String(password));
-        }
-        netBtCmdProc.command = cmd;
-        netBtCmdProc.running = true;
+        hub.enqueueProcess(netBtCmdProc, cmd, password && String(password).length > 0 ? String(password) : "");
         hub.pendingWifiSsid = "";
         hub.wifiPasswordVisible = false;
         wifiPassInput.text = "";
@@ -122,13 +146,11 @@ ColumnLayout {
     }
 
     function toggleBluetooth() {
-        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), "bt-toggle"];
-        netBtCmdProc.running = true;
+        hub.enqueueProcess(netBtCmdProc, ["python3", Quickshell.shellPath("net_bt_helper.py"), "bt-toggle"]);
     }
 
     function toggleBtDevice(mac, connected) {
-        netBtCmdProc.command = ["python3", Quickshell.shellPath("net_bt_helper.py"), connected ? "bt-disconnect" : "bt-connect", mac];
-        netBtCmdProc.running = true;
+        hub.enqueueProcess(netBtCmdProc, ["python3", Quickshell.shellPath("net_bt_helper.py"), connected ? "bt-disconnect" : "bt-connect", mac]);
         hub.viewMode = "main";
     }
     property real audioVolume: 0.5
@@ -164,27 +186,27 @@ ColumnLayout {
 
     Process {
         id: audioCmdProc
+        property var pendingCommand: []
+        property string pendingInput: ""
         onExited: {
             audioGetProc.running = true;
             audioSinksProc.running = true;
+            hub.pumpProcess(audioCmdProc);
         }
     }
 
     function setVolume(val) {
         const clamped = Math.max(0.0, Math.min(1.0, val));
         hub.audioVolume = clamped;
-        audioCmdProc.command = ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", clamped.toFixed(2)];
-        audioCmdProc.running = true;
+        hub.enqueueProcess(audioCmdProc, ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", clamped.toFixed(2)]);
     }
 
     function toggleMute() {
-        audioCmdProc.command = ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"];
-        audioCmdProc.running = true;
+        hub.enqueueProcess(audioCmdProc, ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
     }
 
     function selectSink(sinkId) {
-        audioCmdProc.command = ["wpctl", "set-default", String(sinkId)];
-        audioCmdProc.running = true;
+        hub.enqueueProcess(audioCmdProc, ["wpctl", "set-default", String(sinkId)]);
         hub.viewMode = "main";
     }
 

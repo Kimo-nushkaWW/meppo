@@ -5,6 +5,7 @@ import QtQuick.Layouts
 
 ColumnLayout {
     property var theme: ({})
+    property var assistantController: null
     id: panel
     spacing: 12
 
@@ -27,6 +28,36 @@ ColumnLayout {
     // Состояние секундомера (в десятых долях секунды)
     property int swTenths: 0
     property bool swRunning: false
+
+    function saveClockState() {
+        if (!panel.assistantController) return;
+        panel.assistantController.clockState = {
+            subTab: panel.subTab,
+            timerTotalSec: panel.timerTotalSec,
+            timerLeftSec: panel.timerLeftSec,
+            timerRunning: panel.timerRunning,
+            swTenths: panel.swTenths,
+            swRunning: panel.swRunning
+        };
+    }
+
+    function restoreClockState() {
+        const saved = panel.assistantController?.clockState || {};
+        if (saved.subTab) panel.subTab = saved.subTab;
+        if (Number.isFinite(saved.timerTotalSec)) panel.timerTotalSec = saved.timerTotalSec;
+        if (Number.isFinite(saved.timerLeftSec)) panel.timerLeftSec = saved.timerLeftSec;
+        if (saved.timerRunning !== undefined) panel.timerRunning = Boolean(saved.timerRunning);
+        if (Number.isFinite(saved.swTenths)) panel.swTenths = saved.swTenths;
+        if (saved.swRunning !== undefined) panel.swRunning = Boolean(saved.swRunning);
+    }
+
+    onAssistantControllerChanged: restoreClockState()
+    onSubTabChanged: saveClockState()
+    onTimerTotalSecChanged: saveClockState()
+    onTimerLeftSecChanged: saveClockState()
+    onTimerRunningChanged: saveClockState()
+    onSwTenthsChanged: saveClockState()
+    onSwRunningChanged: saveClockState()
 
     SystemClock {
         id: liveClock

@@ -156,8 +156,8 @@ cannot show an executable missing from the service path or a runtime Python exce
 | `configuration.nix` | `wf-recorder`, `jq`, `wl-clipboard`, `wl-clip-persist`, `cliphist`, `lact`, `radeontop`, `libva-utils`, `mesa-demos`, `fuzzel`, `xwayland-satellite`, `pavucontrol`, `libnotify`, and desktop/file tools. |
 
 `whisper-cli` comes from `whisper-cpp-vulkan`; `llama-server` comes from
-`llama-cpp-vulkan`. The runtime starts the fast 3B server on `127.0.0.1:11435`
-while the architect uses configured cloud API providers. Piper and Sox are available to the
+`llama-cpp-vulkan`. The runtime can start an optional fast local router when
+`REPLICA_FAST_LLM_MODEL` is configured, while the architect uses the configured cloud pool. Piper and Sox are available to the
 user service because they are explicitly in its PATH; they are not currently listed
 in `home.packages`. `tts_engine.py` can fall back to `ffmpeg`, but **ffmpeg is not
 declared in this flake or runtime PATH**. Do not write a feature that assumes it.

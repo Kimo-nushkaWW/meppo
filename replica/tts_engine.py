@@ -16,6 +16,11 @@ import threading
 import time
 from typing import Callable
 
+try:
+    from .process_utils import stop_process_group, wait_process
+except ImportError:
+    from process_utils import stop_process_group, wait_process
+
 
 LOG = logging.getLogger(__name__)
 DEFAULT_SAMPLE_RATE = 22_050
@@ -217,8 +222,7 @@ class TTSEngine:
             self._speaking = False
             self._condition.notify_all()
         for process in processes:
-            if process.poll() is None:
-                process.kill()
+            stop_process_group(process)
         if was_speaking:
             self._notify(False)
 
@@ -291,6 +295,7 @@ class TTSEngine:
             with self._condition:
                 if generation != self._generation:
                     raise InterruptedError("Speech cancelled")
+                kwargs.setdefault("start_new_session", True)
                 process = subprocess.Popen(*args, **kwargs)
                 self._active.add(process)
                 processes.append(process)
@@ -370,11 +375,11 @@ class TTSEngine:
                             p.stdin.close()
                         except OSError:
                             pass
-                piper.wait()
+                wait_process(piper)
                 if filter_process is not None:
-                    filter_process.wait()
-                player_local.wait()
-                player_virtual.wait()
+                    wait_process(filter_process)
+                wait_process(player_local)
+                wait_process(player_virtual)
             else:
                 player = start_process(
                     [*pw_base, "-"],
@@ -386,17 +391,15 @@ class TTSEngine:
                     filter_process.stdout.close()
                 piper.stdin.write((phrase + "\n").encode("utf-8"))
                 piper.stdin.close()
-                piper.wait()
+                wait_process(piper)
                 if filter_process is not None:
-                    filter_process.wait()
-                player.wait()
+                    wait_process(filter_process)
+                wait_process(player)
         except OSError as error:
             LOG.debug("Piper playback failed: %s", error)
         finally:
             for process in processes:
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
+                wait_process(process)
                 for stream in (process.stdin, process.stdout):
                     if stream is not None:
                         try:
@@ -445,13 +448,14 @@ class TTSEngine:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                start_new_session=True,
             )
             assert player.stdin is not None
             with self._condition:
                 self._active.add(player)
             player.stdin.write(pcm)
             player.stdin.close()
-            player.wait()
+            wait_process(player)
         except OSError as error:
             LOG.debug("Audio signal playback failed: %s", error)
         finally:

@@ -48,21 +48,33 @@ ColumnLayout {
         const lines = rawText ? rawText.split("\n") : [];
         const generation = root.decodeGeneration;
         root.batchLinesByGeneration[generation] = lines;
-        let cmds = [];
+        let imageArgs = [];
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
             const idx = line.indexOf("\t");
             const entryId = idx > 0 ? line.slice(0, idx) : "";
             const body = idx > 0 ? line.slice(idx + 1) : line;
             const m = body.match(/\[\[\s*binary data\s+.*?\s+(png|jpg|jpeg|webp|bmp|gif)(?:\s+\d+x\d+)?\s*\]\]/i);
-            if (entryId && m) {
+            if (/^[A-Za-z0-9_-]{1,128}$/.test(entryId) && m) {
                 const ext = m[1].toLowerCase();
-                const out = "/tmp/replica-clip-" + entryId + "." + ext;
-                cmds.push('[ -s "' + out + '" ] || { printf %s "' + entryId + '" | cliphist decode > "' + out + '"; }; if [ -s "' + out + '" ]; then printf "%s\\n" "' + entryId + '"; fi');
+                imageArgs.push(entryId, ext);
             }
         }
-        if (cmds.length > 0) {
-            decoderProc.command = ["sh", "-c", "printf '__replica_generation_" + generation + "__\\n'; " + cmds.join("; ")];
+        if (imageArgs.length > 0) {
+            const script = "import os, re, subprocess, sys\n"
+                + "generation = sys.argv[1]\n"
+                + "print('__replica_generation_' + generation + '__')\n"
+                + "for index in range(2, len(sys.argv), 2):\n"
+                + "    entry_id, ext = sys.argv[index], sys.argv[index + 1]\n"
+                + "    if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', entry_id): continue\n"
+                + "    out = '/tmp/replica-clip-' + entry_id + '.' + ext\n"
+                + "    if not os.path.isfile(out) or os.path.getsize(out) == 0:\n"
+                + "        try:\n"
+                + "            decoded = subprocess.run(['cliphist', 'decode'], input=(entry_id + '\\n').encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False)\n"
+                + "            if decoded.returncode == 0: open(out, 'wb').write(decoded.stdout)\n"
+                + "        except (OSError, subprocess.SubprocessError): continue\n"
+                + "    if os.path.isfile(out) and os.path.getsize(out) > 0: print(entry_id)";
+            decoderProc.command = ["python3", "-c", script, String(generation)].concat(imageArgs);
             decoderProc.running = true;
         } else {
             root.decodedImages = {};

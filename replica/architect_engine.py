@@ -11,6 +11,11 @@ import urllib.error
 import urllib.request
 
 try:
+    from .atomic_json import atomic_write_json
+except ImportError:
+    from atomic_json import atomic_write_json
+
+try:
     from .architect_prompt import ARCHITECT_PROMPT
     from .architect_validation import HOST_CONTEXT, ValidationError, hardware_context, validate_investigation
     from .architect_tools import (
@@ -48,6 +53,7 @@ cancel_event = threading.Event()
 _active_http_response = None
 _active_http_lock = threading.Lock()
 _SLOT_COOLDOWNS: dict[str, float] = {}
+_SLOT_LOCK = threading.Lock()
 CLOUD_CONFIG_PATH = os.path.expanduser("~/.config/replica/coder_api.env")
 SLOT_COOLDOWN_PATH = Path(os.path.expanduser("~/.local/state/replica/slot_cooldowns.json"))
 _progress_callback = None
@@ -57,6 +63,11 @@ _progress_local = threading.local()
 GEMINI_CONTEXT_TOKEN_LIMIT = 1_000_000
 READ_FILE_CHAR_LIMIT = 4_000_000
 LOG = logging.getLogger(__name__)
+
+
+def _stagnation_fingerprint(*parts: object) -> str:
+    payload = json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def set_progress_callback(callback) -> None:
@@ -89,7 +100,8 @@ def _load_slot_cooldowns() -> None:
     if isinstance(saved, dict):
         for slot, expiry in saved.items():
             if isinstance(slot, str) and isinstance(expiry, (int, float)) and expiry > now_wall:
-                _SLOT_COOLDOWNS[slot] = now_mono + (expiry - now_wall)
+                with _SLOT_LOCK:
+                    _SLOT_COOLDOWNS[slot] = now_mono + (expiry - now_wall)
 
 
 def _save_slot_cooldowns() -> None:
@@ -97,10 +109,9 @@ def _save_slot_cooldowns() -> None:
         SLOT_COOLDOWN_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         now_wall = time.time()
         now_mono = time.monotonic()
-        data = {slot: now_wall + (expiry - now_mono) for slot, expiry in _SLOT_COOLDOWNS.items() if expiry > now_mono}
-        temp = SLOT_COOLDOWN_PATH.with_suffix(".tmp")
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(temp, SLOT_COOLDOWN_PATH)
+        with _SLOT_LOCK:
+            data = {slot: now_wall + (expiry - now_mono) for slot, expiry in _SLOT_COOLDOWNS.items() if expiry > now_mono}
+        atomic_write_json(SLOT_COOLDOWN_PATH, data)
     except OSError:
         LOG.debug("Could not persist slot cooldowns", exc_info=True)
 
@@ -230,7 +241,7 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
     for provider in providers:
         keys = provider["keys"]
         key_order = list(range(len(keys)))
-        if provider["name"] in {"groq", "gemini"} and keys:
+        if provider["name"] == "gemini" and keys:
             offset = step % len(keys)
             key_order = key_order[offset:] + key_order[:offset]
         for model in provider["models"]:
@@ -253,7 +264,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
             if active_cancel.is_set():
                 return "", None, "cancelled"
             slot = _slot_id(provider, model, key_idx)
-            cooldown = _SLOT_COOLDOWNS.get(slot, 0.0)
+            with _SLOT_LOCK:
+                cooldown = _SLOT_COOLDOWNS.get(slot, 0.0)
             if cooldown > now:
                 remaining = cooldown - now
                 if remaining <= 65.0:
@@ -289,7 +301,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     return "", None, "cancelled"
                 if raw:
                     return raw, provider, ""
-                _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
+                with _SLOT_LOCK:
+                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
                 _save_slot_cooldowns()
             except urllib.error.HTTPError as error:
                 try:
@@ -299,23 +312,28 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 error_text = (detail or str(error.reason)).lower()
                 if error.code == 429:
                     if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "limit: 0")):
-                        _SLOT_COOLDOWNS[slot] = time.monotonic() + _daily_retry_delay(error, error_text)
+                        with _SLOT_LOCK:
+                            _SLOT_COOLDOWNS[slot] = time.monotonic() + _daily_retry_delay(error, error_text)
                         _save_slot_cooldowns()
                     else:
                         delay = _retry_delay(error, error_text)
-                        _SLOT_COOLDOWNS[slot] = time.monotonic() + delay
+                        with _SLOT_LOCK:
+                            _SLOT_COOLDOWNS[slot] = time.monotonic() + delay
                         _save_slot_cooldowns()
                         upcoming_waits.append(delay)
                 elif error.code == 503:
-                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 10
+                    with _SLOT_LOCK:
+                        _SLOT_COOLDOWNS[slot] = time.monotonic() + 10
                     _save_slot_cooldowns()
                     upcoming_waits.append(10.0)
                 elif error.code in (402, 403, 404):
-                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 3600
+                    with _SLOT_LOCK:
+                        _SLOT_COOLDOWNS[slot] = time.monotonic() + 3600
                     _save_slot_cooldowns()
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}")
                 elif error.code == 400 and any(marker in error_text for marker in ("tool_use_failed", "json_validate_failed")):
-                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
+                    with _SLOT_LOCK:
+                        _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
                     _save_slot_cooldowns()
                 else:
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
@@ -445,11 +463,12 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                           _pre_read: set[str] | None = None, interview_turns: int = 0,
                           last_interview_question: str = "", _continuation_task: str = "",
                           _continuation_plan: list | None = None, _applied_steps: list | None = None,
-                          _continuation_depth: int = 0, hint_provider=None) -> tuple[dict, list]:
+                          _continuation_depth: int = 0, _applied_diff_fingerprints: list[str] | None = None,
+                          hint_provider=None) -> tuple[dict, list]:
     """Runs the architect through the dynamically configured cloud API pool."""
     providers = _get_cloud_providers()
     if not providers:
-        return {"intent": "reply", "text": "Не настроены ключи облачного архитектора (Groq или Gemini)."}, dialog_history
+        return {"intent": "reply", "text": "Не настроены ключи облачного архитектора."}, dialog_history
     active_cancel = cancel_event if cancel_event is not None else globals()["cancel_event"]
     continuation_task = _continuation_task or user_text
     continuation_plan = list(_continuation_plan) if isinstance(_continuation_plan, list) else None
@@ -504,6 +523,14 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         inspect_results: dict[str, str] = {}
         last_error = ""
         last_hint = ""
+        stagnation_counts: dict[str, int] = {}
+        applied_diff_fingerprints = set(_applied_diff_fingerprints or [])
+
+        def repeated_failure(*parts: object) -> bool:
+            fingerprint = _stagnation_fingerprint(*parts)
+            stagnation_counts[fingerprint] = stagnation_counts.get(fingerprint, 0) + 1
+            return stagnation_counts[fingerprint] >= 3
+
         read_calls = inspect_calls = 0
         search_calls = 0
         search_repo = False
@@ -535,6 +562,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed, _ = json.JSONDecoder().raw_decode(clean_raw)
             except json.JSONDecodeError as je:
                 last_error = f"Ошибка парсинга JSON ({je.msg} на позиции {je.pos}). Проверь экранирование кавычек и переносов строк внутри JSON и верни валидный JSON!"
+                if repeated_failure("json", clean_raw, last_error):
+                    return {"intent": "reply", "text": "Архитектор застрял на одинаковой ошибке JSON; остановила повторение без потери общего лимита шагов."}, dialog_history
                 if clean_history_len is None:
                     clean_history_len = len(messages)
                 else:
@@ -543,6 +572,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             intent = parsed.get("intent") if isinstance(parsed, dict) else None
             if not isinstance(intent, str):
+                if repeated_failure("missing-intent", raw):
+                    return {"intent": "reply", "text": "Архитектор трижды вернул ответ без intent; остановила повторение."}, dialog_history
                 messages.append({"role": "user", "content": "Верни JSON-объект со строковым полем intent."})
                 continue
             LOG.info("Architect step %d: %s", step, intent)
@@ -624,37 +655,22 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 inspect_calls += 1
                 publish_progress("sandbox", "Запускаю визуальную самопроверку", tool=intent)
                 try:
-                    if intent in {"sandbox_qml", "run_task"}:
-                        try:
-                            from . import freefall as _freefall
-                        except ImportError:
-                            import freefall as _freefall
-                        if intent == "sandbox_qml":
-                            vis_res = json.dumps(_freefall.sandbox_qml(str(parsed.get("file", "")), active_cancel), ensure_ascii=False)
-                        else:
-                            vis_res = json.dumps(
-                                _freefall.run_task(
-                                    str(parsed.get("goal", "")),
-                                    live=bool(parsed.get("live", False)),
-                                    cancel_event=active_cancel,
-                                    command=parsed.get("command"),
-                                ),
-                                ensure_ascii=False,
-                            )
-                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат изолированной самопроверки:\n" + vis_res + "\nПроанализируй результат и продолжи."}]
-                        continue
                     try:
                         from . import computer_use as _cu
                     except ImportError:
                         import computer_use as _cu
+                    if intent in {"sandbox_qml", "run_task"}:
+                        if intent == "sandbox_qml":
+                            result = _cu.execute("sandbox_qml", str(parsed.get("file", "")), active_cancel)
+                        else:
+                            result = _cu.execute("sandbox_task", str(parsed.get("goal", "")), active_cancel, command=parsed.get("command"))
+                        vis_res = json.dumps(result, ensure_ascii=False)
+                        messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": "Результат изолированной самопроверки:\n" + vis_res + "\nПроанализируй результат и продолжи."}]
+                        continue
                     if intent == "qa_widget":
-                        try:
-                            from . import freefall as _freefall
-                        except ImportError:
-                            import freefall as _freefall
-                        vis_res = json.dumps(_freefall.qa_widget(str(parsed.get("widget", "chat")), cancel_event=active_cancel), ensure_ascii=False)
+                        vis_res = json.dumps(_cu.execute("qa_sandbox", str(parsed.get("widget", "chat")), active_cancel), ensure_ascii=False)
                     else:
-                        vis_res = _cu.inspect_screen(str(parsed.get("question", "")), cancel_event=active_cancel)
+                        vis_res = _cu.execute("inspect", str(parsed.get("question", "")), active_cancel)
                 except Exception as _ve:
                     vis_res = f"Ошибка визуальной проверки: {_ve}"
                 msg_txt = "Результат визуального анализа экрана (VLM):" + chr(10) + vis_res + chr(10) + "Теперь прочитай нужный QML-файл через read_file и предложи точное исправление через propose_config (или ответь пользователю)."
@@ -751,6 +767,11 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         ))
                         diffs.append(diff)
                         previews.append({"file": relative, "_diff_preview": _diff_preview(relative, old, content)})
+                    diff_fingerprint = _stagnation_fingerprint(
+                        "diff", [(path, hashlib.sha256(content.encode("utf-8")).hexdigest()) for _, path, content, _ in staged]
+                    )
+                    if diff_fingerprint in applied_diff_fingerprints:
+                        invalid = "Этот diff уже применялся в текущем continuation; нового прогресса нет."
                     if sum(map(len, diffs)) > 24_000:
                         invalid = "Патч превышает бюджет проверки. Сократи его, сохраняя связные изменения вместе."
 
@@ -793,6 +814,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                                 LOG.warning("Не удалось сохранить результат проверки питания.", exc_info=True)
                 if invalid:
                     last_error = invalid
+                    if repeated_failure("proposal", intent, invalid, previews):
+                        return {"intent": "reply", "text": f"Остановила зацикливание архитектора: {invalid[:240]}"}, dialog_history
                     messages += [{"role": "assistant", "content": raw},
                                  {"role": "user", "content": f"Проверка отклонила патч:\n{invalid}\nИсправь причину и представь новый патч целиком."}]
                     continue
@@ -821,6 +844,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                     last_error = rev_reason
                     if rev_reason == "Облачный ревьюер недоступен.":
                         return {"intent": "reply", "text": "Патч прошёл локальные проверки. Облачное ревью сейчас недоступно, поэтому патч ожидает повторной проверки."}, dialog_history
+                    if repeated_failure("review", rev_reason, diffs):
+                        return {"intent": "reply", "text": f"Остановила зацикливание ревью: {rev_reason[:240]}"}, dialog_history
                     messages += [{"role": "assistant", "content": raw},
                                  {"role": "user", "content": f"Ревью отклонило патч: {rev_reason}. Уточни факты и исправь решение."}]
                     continue
@@ -832,6 +857,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed["_continuation_plan"] = continuation_plan or []
                 parsed["_applied_steps"] = applied_steps
                 parsed["_continuation_depth"] = _continuation_depth
+                parsed["_diff_fingerprints"] = [diff_fingerprint]
             if intent == "reply":
                 rep_txt = str(parsed.get("text", ""))
                 if not applied_steps and re.search(r"\b(?:я\s+)?(?:исправил|настроил|обновил|добавил|изменил|починил|переключил|внедрил|создал|удалил)\b", rep_txt, re.IGNORECASE):
@@ -850,6 +876,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             )
             if incomplete:
                 last_error = f"неизвестный или неполный intent: {intent}"
+                if repeated_failure("incomplete", raw, last_error):
+                    return {"intent": "reply", "text": "Архитектор трижды вернул одинаковый неполный intent; остановила повторение."}, dialog_history
                 messages += [
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": f"Ошибка формата: intent `{intent}` не поддерживается или не заполнены обязательные поля. Используй только web_search, read_file, inspect_system, propose_config, propose_shell (с cmd), interview или reply."},
