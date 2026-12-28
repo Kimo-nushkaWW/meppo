@@ -87,7 +87,10 @@ ColumnLayout {
 
     function messagesSnapshot() {
         const result = [];
-        for (let i = 0; i < messagesModel.count; i++) result.push(messagesModel.get(i));
+        for (let i = 0; i < messagesModel.count; i++) {
+            const item = messagesModel.get(i);
+            result.push({role: String(item.role || ""), msgText: String(item.msgText || ""), kind: String(item.kind || "")});
+        }
         return result;
     }
 
@@ -98,7 +101,10 @@ ColumnLayout {
         root.assistantController.chatActivityExpanded = root.activityExpanded;
         root.assistantController.chatMessages = root.messagesSnapshot();
         const activity = [];
-        for (let i = 0; i < activityModel.count; i++) activity.push(activityModel.get(i));
+        for (let i = 0; i < activityModel.count; i++) {
+            const item = activityModel.get(i);
+            activity.push({stage: String(item.stage || "step"), activityText: String(item.activityText || "")});
+        }
         root.assistantController.activity = activity;
     }
 
