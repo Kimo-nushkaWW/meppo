@@ -272,6 +272,9 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
     return slots
 
 
+_LAST_GOOD_KEY: int | None = None
+
+
 def _request_cloud_pool(messages: list[dict], temperature: float, providers: list[dict], step: int,
                         active_cancel: threading.Event, max_wait_rounds: int = 5,
                         model_override: str = "Auto") -> tuple[str, dict | None, str]:
@@ -284,7 +287,10 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
             return "", None, "cancelled"
         upcoming_waits, failures = [], []
         now = time.monotonic()
-        for provider, model, key_idx, api_key in _pool_slots(providers, step):
+        slots = _pool_slots(providers, step)
+        if _LAST_GOOD_KEY is not None:
+            slots = [s for s in slots if s[2] == _LAST_GOOD_KEY] + [s for s in slots if s[2] != _LAST_GOOD_KEY]
+        for provider, model, key_idx, api_key in slots:
             if model_override and model_override != "Auto" and model != model_override:
                 continue
             if active_cancel.is_set():
@@ -326,6 +332,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if active_cancel.is_set():
                     return "", None, "cancelled"
                 if raw:
+                    global _LAST_GOOD_KEY
+                    _LAST_GOOD_KEY = key_idx
                     return raw, provider, ""
                 with _SLOT_LOCK:
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 4
