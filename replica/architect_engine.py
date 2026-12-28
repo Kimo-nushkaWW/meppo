@@ -279,7 +279,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                         active_cancel: threading.Event, max_wait_rounds: int = 5,
                         model_override: str = "Auto") -> tuple[str, dict | None, str]:
     """Tries every currently available slot and waits only for short rate limits."""
-    global _active_http_response
+    global _active_http_response, _LAST_GOOD_KEY
     waited = 0.0
     publish_progress("quota", "Проверяю доступные облачные слоты", step=step)
     for round_index in range(max_wait_rounds):
@@ -332,7 +332,6 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if active_cancel.is_set():
                     return "", None, "cancelled"
                 if raw:
-                    global _LAST_GOOD_KEY
                     _LAST_GOOD_KEY = key_idx
                     return raw, provider, ""
                 with _SLOT_LOCK:
