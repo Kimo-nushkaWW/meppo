@@ -9,6 +9,8 @@ from pathlib import Path
 import signal
 import socket
 import stat
+import subprocess
+import time
 import threading
 
 from context_broker import ContextBroker
@@ -55,6 +57,10 @@ class ReplicaRuntime:
         self.text_mode_active = False
         self.active_job_id: str | None = None
         self.active_thread_id = "default"
+        self.active_model = os.environ.get("REPLICA_GEMINI_MODEL", "Auto")
+        self.active_mode = "Chat"
+        self.models = self._model_catalog()
+        self.modes = ["Chat", "Code", "Plan", "Review", "Computer Use"]
         self.tts = TTSEngine(self._on_speaking_change)
         self.observer = SystemObserver(
             on_event=self._on_observer_event,
@@ -90,7 +96,45 @@ class ReplicaRuntime:
             payload["debug"] = data
 
         payload.update(data)
+        if event in {"state", "result"}:
+            payload.setdefault("models", getattr(self, "models", ["gemini-4-helium", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]))
+            payload.setdefault("modes", getattr(self, "modes", ["Chat", "Code", "Plan", "Review", "Computer Use"]))
+            payload.setdefault("active_model", getattr(self, "active_model", "Auto"))
+            payload.setdefault("active_mode", getattr(self, "active_mode", "Chat"))
         return payload
+
+    @staticmethod
+    def _model_catalog() -> list[str]:
+        raw = os.environ.get("REPLICA_GEMINI_MODELS", "")
+        values = [item.strip() for item in raw.split(",") if item.strip()]
+        return list(dict.fromkeys(values or ["gemini-4-helium", "gemini-3-flash-preview", "gemini-3.1-flash-lite"]))
+
+    @staticmethod
+    def _attachment_dir() -> Path:
+        state = Path(os.environ.get("REPLICA_STATE_DIR") or Path("~/.local/state/replica").expanduser())
+        target = state / "chat_attachments"
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return target
+
+    def _capture_attachment(self, kind: str) -> dict:
+        target = self._attachment_dir() / f"capture-{time.time_ns()}-{os.getpid()}.png"
+        if kind == "clipboard":
+            command = ["wl-paste", "--type", "image/png"]
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=True)
+            target.write_bytes(result.stdout)
+        else:
+            grim = "grim"
+            if kind == "area":
+                geometry = subprocess.run(["slurp", "-f", "%x %y %w %h"], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+                x, y, width, height = geometry.split()
+                subprocess.run([grim, "-g", f"{x},{y} {width}x{height}", str(target)], check=True, timeout=10)
+            else:
+                subprocess.run([grim, str(target)], check=True, timeout=10)
+        data = target.read_bytes()
+        if not data or len(data) > 16 * 1024 * 1024:
+            target.unlink(missing_ok=True)
+            raise RuntimeError("Image attachment is empty or too large")
+        return {"path": str(target), "name": target.name, "mime": "image/png", "size": len(data), "preview": "file://" + str(target)}
 
     def send(self, client: socket.socket, payload: dict) -> bool:
         try:
@@ -215,7 +259,7 @@ class ReplicaRuntime:
     def start_recording(self, request_id: str | None) -> None:
         self.start_request(request_id)
 
-    def start_request(self, request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> None:
+    def start_request(self, request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> None:
         with self.command_lock:
             if self.request_thread and self.request_thread.is_alive():
                 self.report_error(request_id, "Runtime is busy", current_state=self.state)
@@ -232,15 +276,15 @@ class ReplicaRuntime:
             self.publish("state", request_id, state="listening" if text is None else "processing")
             self.request_thread = threading.Thread(
                 target=self._run_recording,
-                args=(request_id, text, selected_quote, thread_id, thread_context),
+                args=(request_id, text, selected_quote, thread_id, thread_context, attachments or [], model, mode),
                 name="replica-request",
                 daemon=True,
             )
             self.request_thread.start()
 
-    def try_fast_busy_request(self, request_id: str, text: str, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> bool:
+    def try_fast_busy_request(self, request_id: str, text: str, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> bool:
         """Run a deterministic fast route while a cloud request is still active."""
-        if selected_quote:
+        if selected_quote or attachments:
             return False
         voice_worker.activate_thread(thread_id, thread_context)
         result = voice_worker.parse_deterministic_fast_intent(text)
@@ -249,13 +293,13 @@ class ReplicaRuntime:
         self.voice_event("result", request_id=request_id, **result)
         return True
 
-    def _run_recording(self, my_request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> None:
+    def _run_recording(self, my_request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> None:
         try:
             voice_worker.activate_thread(thread_id, thread_context)
             if text is None:
                 voice_worker.listen_and_transcribe()
             else:
-                voice_worker.handle_user_text(text, selected_quote=selected_quote)
+                voice_worker.handle_user_text(text, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
             voice_worker.persist_active_thread()
         except Exception as error:
             self.voice_event("error", message=str(error))
@@ -279,7 +323,8 @@ class ReplicaRuntime:
             return
         if not isinstance(cmd, str) or cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
-            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel",
+            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch",
+            "clipboard_image", "screenshot", "screenshot_area",
         }:
             self.report_error(request_id, "Unknown command", cmd=cmd)
             return
@@ -310,9 +355,27 @@ class ReplicaRuntime:
             job_id = str(command.get("job_id") or "")
             ok = voice_worker.cancel_background_job(job_id)
             self.publish("result", request_id, intent="reply", text="Отмена задачи запрошена." if ok else "Задача не найдена.", job_id=job_id)
+        elif cmd in {"job_pause", "job_resume"}:
+            job_id = str(command.get("job_id") or "")
+            fn = voice_worker.pause_background_job if cmd == "job_pause" else voice_worker.resume_background_job
+            ok = fn(job_id)
+            self.publish("result", request_id, intent="reply", text=("Task paused." if cmd == "job_pause" else "Task resumed.") if ok else "Task not found.", job_id=job_id)
+        elif cmd == "approve_patch":
+            files = command.get("files") if isinstance(command.get("files"), list) else []
+            ok = voice_worker.select_pending_changes(files)
+            self.publish("debug", request_id, stage="approve_patch", ok=ok, text="Patch selection saved." if ok else "No pending patch.")
         elif cmd == "job_status":
             jobs = voice_worker.list_background_jobs()[:8]
             self.publish("result", request_id, intent="reply", text=json.dumps(jobs, ensure_ascii=False), jobs=jobs)
+        elif cmd in {"clipboard_image", "screenshot", "screenshot_area"}:
+            try:
+                kind = "clipboard" if cmd == "clipboard_image" else ("area" if cmd == "screenshot_area" else "screen")
+                self.publish("result", request_id, intent="attachment", attachment=self._capture_attachment(kind))
+            except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as error:
+                if cmd == "clipboard_image":
+                    self.publish("debug", request_id, attachment_error=str(error))
+                else:
+                    self.report_error(request_id, f"Could not capture image: {error}")
         elif cmd == "llm_on":
             voice_worker.llm_enabled = True
             voice_worker.start_fast_llm()
@@ -344,18 +407,23 @@ class ReplicaRuntime:
             selected_quote = str(command.get("selected_quote") or "")
             thread_id = str(command.get("thread_id") or "default")
             thread_context = command.get("thread_context") if isinstance(command.get("thread_context"), list) else None
+            attachments = command.get("attachments") if isinstance(command.get("attachments"), list) else []
+            model = str(command.get("model") or getattr(self, "active_model", "Auto") or "Auto")
+            mode = str(command.get("mode") or getattr(self, "active_mode", "Chat") or "Chat")
+            self.active_model = model
+            self.active_mode = mode
             self.active_thread_id = thread_id
             background = bool(command.get("background")) or voice_worker.should_background(text)
             if background:
-                job_id = voice_worker.start_background_job(text.strip(), selected_quote)
+                job_id = voice_worker.start_background_job(text.strip(), selected_quote, attachments=attachments, model=model, mode=mode)
                 self.active_job_id = job_id
                 self.publish("result", request_id, intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
                 return
             with self.command_lock:
                 busy = self.request_thread is not None and self.request_thread.is_alive()
-            if busy and self.try_fast_busy_request(request_id, text.strip(), selected_quote, thread_id, thread_context):
+            if busy and self.try_fast_busy_request(request_id, text.strip(), selected_quote, thread_id, thread_context, attachments, model, mode):
                 return
-            self.start_request(request_id, text.strip(), selected_quote, thread_id, thread_context)
+            self.start_request(request_id, text.strip(), selected_quote, thread_id, thread_context, attachments, model, mode)
         else:
             self.publish("result", request_id, pong=True)
 

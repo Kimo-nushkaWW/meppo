@@ -1,0 +1,118 @@
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+
+Rectangle {
+    id: root
+    property var theme: ({})
+    property string file: ""
+    property string diff: ""
+    property bool expanded: true
+    readonly property var diffLines: root.cleanLines()
+    readonly property string displayFile: root.file || root.findFile()
+    readonly property string stats: {
+        let added = 0
+        let removed = 0
+        for (const line of root.diffLines) {
+            if (line.startsWith("+") && !line.startsWith("+++")) added++
+            if (line.startsWith("-") && !line.startsWith("---")) removed++
+        }
+        return "+" + added + " / -" + removed
+    }
+
+    signal copyRequested(string text)
+    signal applyRequested()
+    signal rejectRequested()
+    signal openRequested(string file)
+
+    function cleanLines() {
+        const fence = String.fromCharCode(96).repeat(3)
+        return String(root.diff || "").replace(/\r/g, "").split("\n").map((line) => line.replace(/^\s*•\s?/, "")).filter((line) => !line.startsWith(fence) && !/^diff --git /.test(line) && !/^index /.test(line) && !/^\[[^\]]+\]$/.test(line))
+    }
+
+    function findFile() {
+        const text = String(root.diff || "")
+        let match = text.match(/^\s*•?\s*\[([^\]]+)\]$/m)
+        if (!match) match = text.match(/^\+\+\+\s+(?:a\/|b\/)?([^\s]+)$/m)
+        if (!match) match = text.match(/^---\s+(?:a\/|b\/)?([^\s]+)$/m)
+        return match ? match[1] : "Proposed changes"
+    }
+
+    radius: 7
+    color: root.theme.surface_container
+    border.width: 1
+    border.color: root.theme.outline
+    implicitHeight: header.implicitHeight + (root.expanded ? content.implicitHeight + 10 : 0)
+
+    Column {
+        width: parent.width
+
+        RowLayout {
+            id: header
+            width: parent.width
+            height: 30
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 7
+
+            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 11 }
+            Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 9; elide: Text.ElideMiddle }
+            Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 8 }
+            Text {
+                z: 2
+                text: "Copy"
+                color: root.theme.primary
+                font.pixelSize: 8
+                MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.diff) }
+            }
+            MouseArea { z: -1; anchors.fill: parent; onClicked: root.expanded = !root.expanded }
+        }
+
+        Column {
+            id: content
+            visible: root.expanded
+            width: parent.width - 16
+            x: 8
+            spacing: 1
+
+            Repeater {
+                model: root.diffLines
+                delegate: Rectangle {
+                    required property string modelData
+                    width: content.width
+                    implicitHeight: lineText.implicitHeight + 5
+                    color: root.theme.surface
+                    Rectangle {
+                        width: 3
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        color: modelData.startsWith("+") && !modelData.startsWith("+++") ? root.theme.tertiary : (modelData.startsWith("-") && !modelData.startsWith("---") ? root.theme.error : root.theme.outline)
+                    }
+                    Text {
+                        id: lineText
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 9
+                        anchors.rightMargin: 5
+                        anchors.top: parent.top
+                        anchors.topMargin: 2
+                        text: modelData
+                        textFormat: Text.PlainText
+                        color: modelData.startsWith("+") && !modelData.startsWith("+++") ? root.theme.tertiary : (modelData.startsWith("-") && !modelData.startsWith("---") ? root.theme.error : root.theme.muted)
+                        font.family: "monospace"
+                        font.pixelSize: 9
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+            }
+
+            Row {
+                spacing: 9
+                topPadding: 5
+                Text { text: "Open"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: { if (root.displayFile && root.displayFile !== "Proposed changes") Quickshell.execDetached(["codium", root.displayFile]); root.openRequested(root.displayFile) } } }
+                Text { text: "Apply"; color: root.theme.tertiary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.applyRequested() } }
+                Text { text: "Reject"; color: root.theme.error; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.rejectRequested() } }
+            }
+        }
+    }
+}

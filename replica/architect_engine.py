@@ -1,4 +1,5 @@
 import difflib
+import base64
 import hashlib
 import json
 import logging
@@ -9,6 +10,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import mimetypes
+from urllib.parse import unquote, urlparse
 
 try:
     from .atomic_json import atomic_write_json
@@ -250,7 +253,8 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
 
 
 def _request_cloud_pool(messages: list[dict], temperature: float, providers: list[dict], step: int,
-                        active_cancel: threading.Event, max_wait_rounds: int = 5) -> tuple[str, dict | None, str]:
+                        active_cancel: threading.Event, max_wait_rounds: int = 5,
+                        model_override: str = "Auto") -> tuple[str, dict | None, str]:
     """Tries every currently available slot and waits only for short rate limits."""
     global _active_http_response
     waited = 0.0
@@ -261,6 +265,8 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
         upcoming_waits, failures = [], []
         now = time.monotonic()
         for provider, model, key_idx, api_key in _pool_slots(providers, step):
+            if model_override and model_override != "Auto" and model != model_override:
+                continue
             if active_cancel.is_set():
                 return "", None, "cancelled"
             slot = _slot_id(provider, model, key_idx)
@@ -272,7 +278,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     upcoming_waits.append(remaining)
                 continue
             request_messages = [dict(message) for message in messages]
-            request_messages = [m for m in request_messages if str(m.get("content") or "").strip()]
+            request_messages = [m for m in request_messages if m.get("content") and (isinstance(m.get("content"), list) or str(m.get("content") or "").strip())]
             if request_messages and request_messages[-1].get("role") == "assistant":
                 request_messages.append({"role": "user", "content": "Продолжай."})
             payload = {
@@ -352,6 +358,31 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
             LOG.warning("Cloud architect slots unavailable: %s", "; ".join(failures))
         return "", None, "all cloud slots are unavailable"
     return "", None, "cloud cooldown wait expired"
+
+
+def _attachment_content(attachments: list | None) -> list[dict]:
+    parts: list[dict] = []
+    for item in (attachments or [])[:6]:
+        if not isinstance(item, dict):
+            continue
+        raw_path = str(item.get("path") or item.get("url") or "")
+        if raw_path.startswith("file://"):
+            raw_path = unquote(urlparse(raw_path).path)
+        if raw_path.startswith("data:image/"):
+            data_url = raw_path
+        else:
+            try:
+                path = Path(os.path.expanduser(raw_path)).resolve()
+                if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+                    continue
+                mime = str(item.get("mime") or mimetypes.guess_type(path.name)[0] or "image/png")
+                if not mime.startswith("image/"):
+                    continue
+                data_url = f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+            except (OSError, ValueError):
+                continue
+        parts.append({"type": "image_url", "image_url": {"url": data_url}})
+    return parts
 
 
 _ROOT_CAUSE_MARKERS = re.compile(
@@ -467,7 +498,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                           last_interview_question: str = "", _continuation_task: str = "",
                           _continuation_plan: list | None = None, _applied_steps: list | None = None,
                           _continuation_depth: int = 0, _applied_diff_fingerprints: list[str] | None = None,
-                          hint_provider=None) -> tuple[dict, list]:
+                          hint_provider=None, attachments: list | None = None,
+                          model_override: str = "Auto", mode: str = "Chat") -> tuple[dict, list]:
     """Runs the architect through the dynamically configured cloud API pool."""
     providers = _get_cloud_providers()
     if not providers:
@@ -513,10 +545,15 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         )
         system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block
         request = user_text + ("\n\n" + request_context if request_context else "")
+        request += f"\n\n<agent_mode>{mode}</agent_mode>"
         # Gemini has a million-token context.  Preserve the full continuation
         # history so the model can correlate diagnostics, files, and prior
         # proposals instead of seeing an arbitrary four-message tail.
-        messages = [{"role": "system", "content": system_prompt}] + list(dialog_history or []) + [{"role": "user", "content": request}]
+        image_parts = _attachment_content(attachments)
+        user_content: object = request
+        if image_parts:
+            user_content = [{"type": "text", "text": request}] + image_parts
+        messages = [{"role": "system", "content": system_prompt}] + list(dialog_history or []) + [{"role": "user", "content": user_content}]
         read_in_session = set(_pre_read or ())
         read_hashes = {}
         read_complete_paths: set[str] = set()
@@ -555,7 +592,10 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         + current_hint[-12000:] + "\n</hint>\nУчти её на следующем шаге.",
                     })
             publish_progress("step", f"Шаг {step + 1}: ожидаю решение архитектора", step=step + 1)
-            raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel)
+            if model_override and model_override != "Auto":
+                raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel, model_override=model_override)
+            else:
+                raw, _, cloud_error = _request_cloud_pool(messages, 0.15, providers, step, active_cancel)
             if not raw:
                 if cloud_error == "cancelled":
                     return {"intent": "cancelled"}, dialog_history

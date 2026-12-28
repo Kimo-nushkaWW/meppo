@@ -92,6 +92,7 @@ JOB_ROOT = os.path.join(STATE_DIR, "jobs")
 _job_lock = threading.Lock()
 _job_threads: dict[str, threading.Thread] = {}
 _job_cancel: dict[str, threading.Event] = {}
+_job_pause: dict[str, threading.Event] = {}
 
 
 def activate_thread(thread_id: str | None, seed_history: list | None = None) -> None:
@@ -107,11 +108,15 @@ def activate_thread(thread_id: str | None, seed_history: list | None = None) -> 
         active_thread_id = next_id
         chat_history = list(chat_histories.get(next_id, []))
     if seed_history and not chat_history and not chat_histories.get(next_id):
-        chat_history = [
-            {"role": str(item.get("role")), "content": str(item.get("msgText") or item.get("content") or "")}
-            for item in seed_history[-80:]
-            if isinstance(item, dict) and item.get("role") in {"user", "assistant"} and str(item.get("msgText") or item.get("content") or "").strip()
-        ]
+        chat_history = []
+        for item in seed_history[-80:]:
+            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+                continue
+            text = str(item.get("msgText") or item.get("content") or "")
+            if not text.strip():
+                continue
+            parts = architect_engine._attachment_content(item.get("attachments") or [])
+            chat_history.append({"role": str(item.get("role")), "content": ([{"type": "text", "text": text}] + parts) if parts else text})
         chat_histories[next_id] = list(chat_history)
 
 
@@ -182,12 +187,43 @@ def cancel_background_job(job_id: str) -> bool:
     return True
 
 
-def start_background_job(text: str, selected_quote: str = "") -> str:
+def pause_background_job(job_id: str) -> bool:
+    with _job_lock:
+        event = _job_pause.get(job_id)
+    if event is None:
+        return False
+    event.clear()
+    _write_job_status(job_id, state="paused", stage="pause", message="Task paused")
+    return True
+
+
+def resume_background_job(job_id: str) -> bool:
+    with _job_lock:
+        event = _job_pause.get(job_id)
+    if event is None:
+        return False
+    event.set()
+    _write_job_status(job_id, state="running", stage="resume", message="Task resumed")
+    return True
+
+
+def select_pending_changes(files: list[str]) -> bool:
+    if not isinstance(pending_item, dict):
+        return False
+    selected = [str(item) for item in files if str(item).strip()]
+    pending_item["_selected_files"] = selected
+    return True
+
+
+def start_background_job(text: str, selected_quote: str = "", *, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> str:
     job_id = f"job-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     job_event = threading.Event()
-    _write_job_status(job_id, state="queued", stage="queued", message="Задача поставлена в очередь", selected_quote=selected_quote)
+    job_pause = threading.Event()
+    job_pause.set()
+    _write_job_status(job_id, state="queued", stage="queued", message="Задача поставлена в очередь", selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
     with _job_lock:
         _job_cancel[job_id] = job_event
+        _job_pause[job_id] = job_pause
 
     def proposal_confirmation(parsed: dict) -> str | None:
         intent = parsed.get("intent")
@@ -234,6 +270,9 @@ def start_background_job(text: str, selected_quote: str = "") -> str:
                 _write_job_status(job_id, state="running")
         threading.Thread(target=heartbeat, name=f"replica-heartbeat-{job_id}", daemon=True).start()
         def progress(stage="step", message="", **data):
+            while not job_pause.wait(0.25):
+                if job_event.is_set():
+                    return
             _write_job_status(job_id, state="running", stage=stage, message=message, **{k: v for k, v in data.items() if isinstance(v, (str, int, float, bool))})
             send_event("progress", job_id=job_id, stage=stage, message=message, **data)
         architect_engine.set_thread_progress_callback(progress)
@@ -250,6 +289,7 @@ def start_background_job(text: str, selected_quote: str = "") -> str:
                     return ""
             parsed, _ = architect_engine.run_architect_session(
                 text, [], stop_fast_llm, start_fast_llm, request_context, job_event,
+                attachments=attachments or [], model_override=model, mode=mode,
                 hint_provider=read_hint,
             )
             if job_event.is_set():
@@ -276,6 +316,7 @@ def start_background_job(text: str, selected_quote: str = "") -> str:
             with _job_lock:
                 _job_threads.pop(job_id, None)
                 _job_cancel.pop(job_id, None)
+                _job_pause.pop(job_id, None)
 
     thread = threading.Thread(target=run, name=f"replica-job-{job_id}", daemon=True)
     with _job_lock:
@@ -718,7 +759,16 @@ def request_confirmation(item: dict, text: str) -> dict:
         return {"intent": "cancelled"}
     pending_item = item
     chat_history = []
-    send_event("confirmation_required", awaiting_confirmation=True, action=item.get("intent", "action"))
+    changes = item.get("_changes") or []
+    files = [str(change.get("file")) for change in changes if isinstance(change, dict) and change.get("file")]
+    confirmation = {
+        "action": str(item.get("intent", "action")),
+        "description": str(item.get("desc") or item.get("confirm_text") or text)[:600],
+        "files": files[:20],
+        "risk": "Changes files or runs a command" if item.get("intent") in {"propose_config", "propose_shell", "propose_plugin", "propose_qml"} else "Requires approval",
+        "diffs": [{"file": str(change.get("file") or ""), "preview": str(change.get("_diff_preview") or "")[:1200]} for change in changes[:20]],
+    }
+    send_event("confirmation_required", awaiting_confirmation=True, action=item.get("intent", "action"), confirmation=confirmation)
     return {"intent": "reply", "text": text}
 
 def delegate_to_architect(text: str, request_context: str | None = None,
@@ -726,7 +776,8 @@ def delegate_to_architect(text: str, request_context: str | None = None,
                           _applied_steps: list | None = None, _continuation_depth: int = 0,
                           _applied_diff_fingerprints: list[str] | None = None,
                           _pre_read: set[str] | None = None, display_text: str | None = None,
-                          selected_quote: str = "") -> dict:
+                          selected_quote: str = "", attachments: list | None = None,
+                          model: str = "Auto", mode: str = "Chat") -> dict:
     global pending_item, chat_history, interview_turns, last_interview_question
     architect_engine.set_progress_callback(lambda stage="step", message="", **data: send_event("progress", stage=stage, message=message, **data))
     send_event("state", state="thinking_hard")
@@ -739,6 +790,7 @@ def delegate_to_architect(text: str, request_context: str | None = None,
         _continuation_task=_continuation_task, _continuation_plan=_continuation_plan,
         _applied_steps=_applied_steps, _continuation_depth=_continuation_depth,
         _applied_diff_fingerprints=_applied_diff_fingerprints, _pre_read=_pre_read,
+        attachments=attachments or [], model_override=model, mode=mode,
     )
     if cancel_event.is_set():
         return {"intent": "cancelled"}
@@ -810,7 +862,7 @@ def delegate_to_architect(text: str, request_context: str | None = None,
     return {"intent": "reply", "text": "Архитектор вернул неизвестное действие."}
 
 
-def process_with_ai(text: str) -> dict:
+def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> dict:
     global pending_item, chat_history
     if cancel_event.is_set():
         return {"intent": "cancelled"}
@@ -846,6 +898,11 @@ def process_with_ai(text: str) -> dict:
                 return {"intent": "reply", "text": msg}
             if p_intent == "propose_config":
                 staged = item.get("_staged_list", [])
+                if "_selected_files" in item:
+                    selected_files = set(item.get("_selected_files") or [])
+                    staged = [entry for entry in staged if str(entry[0]) in selected_files or os.path.basename(str(entry[0])) in selected_files]
+                if not staged:
+                    return {"intent": "reply", "text": "No selected files remain to apply."}
                 applied_successfully, summary = architect_engine.apply_staged_changes(
                     staged, item.get("_validation_fingerprint"), cancel_event,
                 )
@@ -989,11 +1046,14 @@ def process_with_ai(text: str) -> dict:
 
 
 
+    if attachments or mode != "Chat":
+        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
+
     if interview_turns:
-        return delegate_to_architect(text)
+        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 
     if not llm_enabled:
-        return delegate_to_architect(text)
+        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 
     # Быстрая локальная маршрутизация для коротких бытовых команд.
     if not fast_llm_proc or fast_llm_proc.poll() is not None:
@@ -1017,7 +1077,7 @@ def process_with_ai(text: str) -> dict:
             "search", "open_file", "escalate", "reply", "app", "volume", "media", "niri", "ui",
             "tts", "loopback_mic", "observer_status", "observer_quiet", "record",
         ):
-            return delegate_to_architect(text, request_context)
+            return delegate_to_architect(text, request_context, attachments=attachments or [], model=model, mode=mode)
 
         if intent == "search" and parsed.get("query"):
             info = search_local_system(parsed["query"])
@@ -1046,13 +1106,13 @@ def process_with_ai(text: str) -> dict:
 
         # Неизвестные задачи передаются облачному архитектору с подтверждением действий.
         if parsed.get("intent") == "escalate" or "не умею" in parsed.get("text", "").lower():
-            return delegate_to_architect(text, request_context)
+            return delegate_to_architect(text, request_context, attachments=attachments or [], model=model, mode=mode)
 
         return parsed
     except Exception:
         if cancel_event.is_set():
             return {"intent": "cancelled"}
-        return delegate_to_architect(text, locals().get("request_context", ""))
+        return delegate_to_architect(text, locals().get("request_context", ""), attachments=attachments or [], model=model, mode=mode)
 
 
 def _remember_fast_reply(user_text: str, result: dict) -> None:
@@ -1066,18 +1126,18 @@ def _remember_fast_reply(user_text: str, result: dict) -> None:
         ])
 
 
-def handle_user_text(text: str, selected_quote: str = "", background: bool = False) -> None:
+def handle_user_text(text: str, selected_quote: str = "", background: bool = False, *, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> None:
     clean = text.strip()
     try:
         if not clean or cancel_event.is_set():
             return
         send_event("debug", stage="whisper", text=clean)
         if should_background(clean, background):
-            job_id = start_background_job(clean, selected_quote)
+            job_id = start_background_job(clean, selected_quote, attachments=attachments or [], model=model, mode=mode)
             send_event("result", intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
             return
         memory_store.auto_observe_message(clean)
-        result = parse_fast_intent(clean) or process_with_ai(clean)
+        result = (None if attachments or mode != "Chat" else parse_fast_intent(clean)) or process_with_ai(clean, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
         if not cancel_event.is_set() and result.get("intent") != "cancelled":
             _remember_fast_reply(clean, result)
             send_event("result", **result)

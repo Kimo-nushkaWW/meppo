@@ -18,6 +18,11 @@ QtObject {
     readonly property string chatThreadsPath: stateDirectory + "/chat_threads.json"
     readonly property string socketPath: Quickshell.env("REPLICA_RUNTIME_SOCKET") || stateDirectory + "/runtime.sock"
     property bool runtimeConnected: false
+    property var modelCatalog: ["Auto"]
+    property var modeCatalog: ["Chat", "Code", "Plan", "Review", "Computer Use"]
+    property string activeModel: "Auto"
+    property string activeMode: "Chat"
+    property var confirmation: ({})
     property int requestSequence: 0
     property var pendingCommands: []
     property var activity: []
@@ -38,6 +43,7 @@ QtObject {
     signal messageReceived(string role, string text, string kind)
     signal activityReceived(string stage, string message, var details)
     signal jobUpdated(string jobId, string state, var details)
+    signal attachmentReceived(var attachment)
 
     property FileView chatThreadsFile: FileView {
         path: assistant.chatThreadsPath
@@ -77,6 +83,10 @@ QtObject {
                 try {
                     const msg = JSON.parse(line);
                     assistant.runtimeConnected = true;
+                    if (Array.isArray(msg.models) && msg.models.length) assistant.modelCatalog = ["Auto"].concat(msg.models.map((item) => String(item)));
+                    if (Array.isArray(msg.modes) && msg.modes.length) assistant.modeCatalog = msg.modes.map((item) => String(item));
+                    if (msg.active_model) assistant.activeModel = String(msg.active_model);
+                    if (msg.active_mode) assistant.activeMode = String(msg.active_mode);
                     const eventThreadId = String(msg.thread_id || assistant.activeThreadId || "default");
                     if (msg.event === "error") {
                         const errText = msg.error || msg.message || "Voice engine error";
@@ -98,6 +108,7 @@ QtObject {
                         assistant.activeContextLabel = msg.label || "";
                     } else if (msg.event === "confirmation_required") {
                         assistant.awaiting_confirmation = Boolean(msg.awaiting_confirmation);
+                        assistant.confirmation = msg.awaiting_confirmation ? (msg.confirmation || {action: String(msg.action || "action")}) : ({});
                     } else if (msg.event === "level") {
                         assistant.micLevel = msg.level !== null ? msg.level : msg.value;
                     } else if (msg.event === "debug") {
@@ -112,13 +123,16 @@ QtObject {
                     } else if (msg.event === "progress") {
                         const stage = String(msg.stage || "step");
                         const activityText = String(msg.message || stage);
+                        const now = Date.now();
+                        const previous = assistant.activity.length ? assistant.activity[assistant.activity.length - 1] : null;
+                        const duration = previous && previous.timestamp ? Math.max(0, Math.round((now - previous.timestamp) / 100) / 10) : 0;
                         assistant.activity = assistant.activity.concat([{
-                            stage: stage, message: activityText, timestamp: Date.now(), job_id: String(msg.job_id || "")
+                            stage: stage, message: activityText, timestamp: now, duration: duration, job_id: String(msg.job_id || "")
                         }]).slice(-40);
                         const thread = (assistant.chatThreads || []).find((item) => item.id === eventThreadId);
                         if (thread) {
                             assistant.chatThreads = (assistant.chatThreads || []).map((item) => item.id === eventThreadId
-                                ? Object.assign({}, item, {activity: (item.activity || []).concat([{stage: stage, activityText: activityText}]).slice(-40), updatedAt: Date.now()}) : item);
+                                ? Object.assign({}, item, {activity: (item.activity || []).concat([{stage: stage, activityText: activityText, duration: duration}]).slice(-40), updatedAt: Date.now()}) : item);
                             assistant.persistChatThreads();
                         }
                         if (msg.job_id) {
@@ -130,16 +144,23 @@ QtObject {
                         const jid = String(msg.job_id || "");
                         if (jid && !["done", "error", "cancelled"].includes(String(msg.state || ""))) assistant.activeJobId = jid;
                         else if (jid) assistant.activeJobId = "";
+                        if (String(msg.state || "") === "awaiting_confirmation") {
+                            assistant.awaiting_confirmation = true;
+                            const pending = msg.result || {};
+                            assistant.confirmation = {action: String(pending.intent || "propose_config"), description: String(pending.confirm_text || "Background task proposes a protected action."), files: (pending._changes || []).map((item) => String(item.file || "")).filter((item) => item), risk: "Background task requires approval"};
+                        }
                         assistant.jobHeartbeat = Date.now() / 1000;
                         assistant.jobUpdated(jid, String(msg.state || ""), msg);
                     } else if (msg.event === "proactive") {
                         if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", msg.text || "", "proactive");
                         else assistant.rememberChatMessageForThread(eventThreadId, "assistant", msg.text || "", "proactive");
                         assistant.lastText = msg.text || "";
-                        assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "Системное предупреждение"]);
-                        assistant.appendHistory("proactive", msg.text || "Системное предупреждение");
+                        assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "System alert"]);
+                        assistant.appendHistory("proactive", msg.text || "System alert");
                     } else if (msg.event === "result") {
                         const result = msg.result || msg;
+                        if (result.attachment) assistant.attachmentReceived(result.attachment);
+                        if (result.confirmation) assistant.confirmation = result.confirmation;
                         if (result.job_id || msg.job_id) {
                             assistant.activeJobId = String(result.job_id || msg.job_id);
                             assistant.jobHeartbeat = Date.now() / 1000;
@@ -201,7 +222,7 @@ QtObject {
         const item = raw && typeof raw === "object" ? raw : {};
         return {
             id: String(item.id || newThreadId()),
-            title: String(item.title || "Новый чат"),
+            title: String(item.title || "New chat") === "Новый чат" ? "New chat" : String(item.title || "New chat"),
             createdAt: Number(item.createdAt || Date.now()),
             updatedAt: Number(item.updatedAt || item.createdAt || Date.now()),
             messages: Array.isArray(item.messages) ? item.messages.slice(-80) : [],
@@ -209,7 +230,13 @@ QtObject {
             quote: String(item.quote || ""),
             activity: Array.isArray(item.activity) ? item.activity.slice(-40) : [],
             activityExpanded: item.activityExpanded !== false,
-            background: Boolean(item.background)
+            background: Boolean(item.background),
+            archived: Boolean(item.archived),
+            pinned: Boolean(item.pinned),
+            deletedAt: Number(item.deletedAt || 0),
+            model: String(item.model || "Auto"),
+            mode: String(item.mode || "Chat"),
+            attachments: Array.isArray(item.attachments) ? item.attachments.slice(-24) : []
         };
     }
 
@@ -259,10 +286,72 @@ QtObject {
     }
 
     function deleteChatThread(threadId: string): void {
+        softDeleteChatThread(threadId);
+    }
+
+    function softDeleteChatThread(threadId: string): void {
         if (!threadId || !Array.isArray(chatThreads)) return;
-        chatThreads = chatThreads.filter((thread) => thread.id !== threadId);
-        if (chatThreads.length === 0) chatThreads = [normalizeThread({title: "Новый чат"})];
-        if (!chatThreads.some((thread) => thread.id === activeThreadId)) activeThreadId = chatThreads[0].id;
+        chatThreads = chatThreads.map((thread) => thread.id === threadId
+            ? Object.assign({}, thread, {deletedAt: Date.now(), updatedAt: Date.now()}) : thread);
+        if (!chatThreads.some((thread) => thread.id === activeThreadId && !thread.deletedAt)) {
+            const next = chatThreads.find((thread) => !thread.deletedAt && !thread.archived);
+            if (next) activeThreadId = next.id;
+            else {
+                const fresh = normalizeThread({title: "New chat"});
+                chatThreads = [fresh].concat(chatThreads || []).slice(0, 50);
+                activeThreadId = fresh.id;
+            }
+        }
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
+    function undoDeleteChatThread(threadId: string): void {
+        chatThreads = (chatThreads || []).map((thread) => thread.id === threadId
+            ? Object.assign({}, thread, {deletedAt: 0, updatedAt: Date.now()}) : thread);
+        if (chatThreads.some((thread) => thread.id === threadId)) activeThreadId = threadId;
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
+    function archiveChatThread(threadId: string): void {
+        chatThreads = (chatThreads || []).map((thread) => thread.id === threadId
+            ? Object.assign({}, thread, {archived: true, updatedAt: Date.now()}) : thread);
+        if (activeThreadId === threadId) {
+            const next = chatThreads.find((thread) => !thread.archived && !thread.deletedAt);
+            if (next) activeThreadId = next.id;
+            else {
+                const fresh = normalizeThread({title: "New chat"});
+                chatThreads = [fresh].concat(chatThreads || []).slice(0, 50);
+                activeThreadId = fresh.id;
+            }
+        }
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
+    function restoreChatThread(threadId: string): void {
+        chatThreads = (chatThreads || []).map((thread) => thread.id === threadId
+            ? Object.assign({}, thread, {archived: false, deletedAt: 0, updatedAt: Date.now()}) : thread);
+        activeThreadId = threadId;
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
+    function renameChatThread(threadId: string, title: string): void {
+        const clean = String(title || "").trim();
+        if (!clean) return;
+        updateThreadById(threadId, {title: clean});
+    }
+
+    function togglePinChatThread(threadId: string): void {
+        const item = (chatThreads || []).find((thread) => thread.id === threadId);
+        if (item) updateThreadById(threadId, {pinned: !item.pinned});
+    }
+
+    function updateThreadById(threadId: string, patch: var): void {
+        chatThreads = (chatThreads || []).map((thread) => thread.id === threadId
+            ? Object.assign({}, thread, patch || {}, {updatedAt: Date.now()}) : thread);
         syncLegacyChatProperties();
         persistChatThreads();
     }
