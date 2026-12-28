@@ -314,7 +314,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                response_context = _open_cloud_request(request, timeout=12)
+                response_context = _open_cloud_request(request, timeout=30)
                 with response_context as response:
                     with _active_http_lock:
                         _active_http_response = response
@@ -365,7 +365,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
                 with _SLOT_LOCK:
-                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 1800
+                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 120
                 _save_slot_cooldowns()
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
         if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
