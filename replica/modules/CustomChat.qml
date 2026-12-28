@@ -160,7 +160,7 @@ ColumnLayout {
             for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: []}, entry))
             for (const entry of (thread.activity || [])) activityModel.append(entry)
         }
-        if (!messagesModel.count) {
+        if (!thread && !messagesModel.count) {
             const recent = root.assistantController?.interactionHistory.slice(-15) || []
             for (const entry of recent) {
                 if (entry.request && !["[Событие системы]", "[System Event]"].includes(entry.request)) appendMessage("user", entry.request, "history")
