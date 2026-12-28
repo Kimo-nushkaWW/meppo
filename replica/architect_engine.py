@@ -338,6 +338,9 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 else:
                     failures.append(f"{provider['name']}/{model}[k{key_idx}]: HTTP {error.code}: {detail[:180]}")
             except Exception as error:
+                with _SLOT_LOCK:
+                    _SLOT_COOLDOWNS[slot] = time.monotonic() + 180
+                _save_slot_cooldowns()
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
         if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
             wait_seconds = min(min(upcoming_waits) + 0.5, 65.0 - waited)
