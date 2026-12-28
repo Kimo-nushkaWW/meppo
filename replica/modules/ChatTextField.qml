@@ -7,7 +7,7 @@ TextField {
     implicitHeight: 30
     leftPadding: 9
     rightPadding: 9
-    font.pixelSize: 11
+    font.pixelSize: 13
     color: control.theme.foreground
     placeholderTextColor: control.theme.muted
     selectionColor: control.theme.primary

@@ -51,11 +51,11 @@ Rectangle {
             id: header
             width: parent.width
             height: 30
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            spacing: 7
+            anchors.leftMargin: 20
+            anchors.rightMargin: 10
+            spacing: 8
 
-            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14 }
+            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14; Layout.leftMargin: 8 }
             Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 11; elide: Text.ElideMiddle }
             Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 10 }
             Text {

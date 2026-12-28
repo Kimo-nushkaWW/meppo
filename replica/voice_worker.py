@@ -962,7 +962,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                             return {"intent": "reply", "text": "Остановила продолжение: следующий diff уже применялся, нового прогресса нет."}
                         diff_fingerprints.append(fingerprint)
                     continuation_request = (
-                        f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\nРезультат проверок и записи: {summary}\n"
+                        f"Исходная задача пользователя: {task}\nПлан: {plan}\nУже применено: {applied_steps}\nРезультат проверок и записи: {summary} | Применённый diff (уже в файлах, НЕ повторяй его): {chr(10).join(f"[{ch.get(chr(102)+chr(105)+chr(108)+chr(101))}] {ch.get(chr(95)+chr(100)+chr(105)+chr(102)+chr(102)+chr(95)+chr(112)+chr(114)+chr(101)+chr(118)+chr(105)+chr(101)+chr(119), chr(39)*2)}" for ch in (item.get("_changes") or []) if ch.get("_diff_preview"))}\n"
                         "Проверь, полностью ли задача интегрирована в код (включая вызов новых функций и обработку команд). "
                         "Если остались следующие файлы — прочитай их через read_file и предложи следующий propose_config. "
                         "Если вся задача полностью завершена — ответь обычным reply, что всё готово."

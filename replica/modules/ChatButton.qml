@@ -7,7 +7,7 @@ Button {
     implicitHeight: 28
     implicitWidth: label.implicitWidth + 20
     padding: 0
-    font.pixelSize: 10
+    font.pixelSize: 12
     contentItem: Text {
         id: label
         text: control.text

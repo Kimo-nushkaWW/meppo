@@ -242,11 +242,11 @@ ColumnLayout {
                 spacing: 8
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Chats"; color: root.theme.foreground; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true }
+                    Text { text: "Chats"; color: root.theme.foreground; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
                     ChatButton { theme: root.theme; text: "+ New chat"; onClicked: root.newThread() }
                     ChatToolButton { theme: root.theme; text: "‹"; onClicked: root.sidebarCollapsed = true }
                 }
-                ChatTextField { theme: root.theme; Layout.fillWidth: true; placeholderText: "Search chats…"; font.pixelSize: 9; onTextChanged: root.sidebarSearch = text }
+                ChatTextField { theme: root.theme; Layout.fillWidth: true; placeholderText: "Search chats…"; font.pixelSize: 11; onTextChanged: root.sidebarSearch = text }
                 RowLayout {
                     Layout.fillWidth: true
                     ChatButton { theme: root.theme; text: "Active"; Layout.fillWidth: true; opacity: root.showArchived ? 0.65 : 1; onClicked: root.showArchived = false }
@@ -272,16 +272,16 @@ ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 7
                             spacing: 5
-                            Text { visible: modelData.pinned; text: "★"; color: root.theme.tertiary; font.pixelSize: 9 }
+                            Text { visible: modelData.pinned; text: "★"; color: root.theme.tertiary; font.pixelSize: 11 }
                             Text {
                                 Layout.fillWidth: true
                                 text: modelData.title || "New chat"
                                 color: root.theme.foreground
-                                font.pixelSize: 9
+                                font.pixelSize: 11
                                 elide: Text.ElideRight
                                 MouseArea { anchors.fill: parent; onClicked: root.switchThread(modelData.id); onDoubleClicked: root.editingThreadId = modelData.id }
                             }
-                            Text { text: root.stamp(modelData.updatedAt); color: root.theme.muted; font.pixelSize: 7; font.family: "monospace" }
+                            Text { text: root.stamp(modelData.updatedAt); color: root.theme.muted; font.pixelSize: 9; font.family: "monospace" }
                             ChatToolButton { theme: root.theme; text: modelData.archived ? "↩" : "⌑"; onClicked: modelData.archived ? root.assistantController.restoreChatThread(modelData.id) : root.assistantController.archiveChatThread(modelData.id) }
                             ChatToolButton { theme: root.theme; text: "×"; onClicked: root.deleteThread(modelData.id) }
                         }
@@ -308,10 +308,10 @@ ColumnLayout {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { visible: root.sidebarCollapsed; text: "☰"; color: root.theme.primary; font.pixelSize: 15; MouseArea { anchors.fill: parent; onClicked: root.sidebarCollapsed = false } }
-                Text { Layout.fillWidth: true; text: root.currentThread()?.title || "New chat"; color: root.theme.foreground; font.pixelSize: 13; font.bold: true; elide: Text.ElideRight }
+                Text { visible: root.sidebarCollapsed; text: "☰"; color: root.theme.primary; font.pixelSize: 17; MouseArea { anchors.fill: parent; onClicked: root.sidebarCollapsed = false } }
+                Text { Layout.fillWidth: true; text: root.currentThread()?.title || "New chat"; color: root.theme.foreground; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight }
                 Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: root.connected ? root.theme.tertiary : root.theme.error }
-                Text { text: root.stateLabel(); color: root.theme.muted; font.pixelSize: 8 }
+                Text { text: root.stateLabel(); color: root.theme.muted; font.pixelSize: 10 }
             }
 
             Rectangle {

@@ -96,7 +96,7 @@ ColumnLayout {
             anchors.rightMargin: 12
             color: (launcher.theme.primary || "#78689d")
             font.family: "Monocraft"
-            font.pixelSize: 14
+            font.pixelSize: 16
             clip: true
 
             onTextChanged: launcher.updateFilter()
@@ -155,7 +155,7 @@ ColumnLayout {
                     text: appRow.modelData.name
                     color: isSelected ? "#ffffff" : (launcher.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
-                    font.pixelSize: 13
+                    font.pixelSize: 15
                     elide: Text.ElideRight
                 }
             }

@@ -53,9 +53,9 @@ Item {
                 width: parent.width
                 spacing: 6
                 Rectangle { implicitWidth: 6; implicitHeight: 6; radius: 3; color: root.role === "user" ? root.theme.primary : (root.role === "error" ? root.theme.error : root.theme.tertiary) }
-                Text { text: root.role === "user" ? "You" : (root.role === "error" ? "Error" : "Replica"); color: root.theme.muted; font.pixelSize: 8; font.bold: true }
+                Text { text: root.role === "user" ? "You" : (root.role === "error" ? "Error" : "Replica"); color: root.theme.muted; font.pixelSize: 10; font.bold: true }
                 Item { Layout.fillWidth: true }
-                Text { text: root.localTime(root.timestamp); color: root.theme.muted; font.pixelSize: 8; font.family: "monospace" }
+                Text { text: root.localTime(root.timestamp); color: root.theme.muted; font.pixelSize: 10; font.family: "monospace" }
             }
 
             Row {
@@ -70,7 +70,7 @@ Item {
                         border.width: 1
                         border.color: root.theme.outline
                         Image { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: label.top; anchors.margins: 4; source: modelData.preview || modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
-                        Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: modelData.name || "attachment"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
+                        Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: modelData.name || "attachment"; color: root.theme.foreground; font.pixelSize: 10; elide: Text.ElideMiddle }
                     }
                 }
             }
@@ -98,10 +98,10 @@ Item {
                 height: actionLineHeight
                 spacing: 11
                 Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-                Text { text: "Copy"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.messageText) } }
-                Text { visible: root.role !== "user"; text: "Quote"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.quoteRequested(root.messageText) } }
-                Text { text: "Edit"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.editRequested(root.messageText) } }
-                Text { visible: root.role === "user"; text: "Retry"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.retryRequested(root.messageText) } }
+                Text { text: "Copy"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.messageText) } }
+                Text { visible: root.role !== "user"; text: "Quote"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.quoteRequested(root.messageText) } }
+                Text { text: "Edit"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.editRequested(root.messageText) } }
+                Text { visible: root.role === "user"; text: "Retry"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.retryRequested(root.messageText) } }
             }
         }
     }

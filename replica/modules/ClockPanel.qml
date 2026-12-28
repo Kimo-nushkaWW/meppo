@@ -135,7 +135,7 @@ ColumnLayout {
                 text: Qt.formatDate(liveClock.date, "dddd // dd MMM yyyy").toUpperCase()
                 color: (panel.theme.muted || "#94a3b8")
                 font.family: "Monocraft"
-                font.pixelSize: 10
+                font.pixelSize: 12
             }
         }
     }
@@ -158,7 +158,7 @@ ColumnLayout {
                 text: "TIMER"
                 color: "#ffffff"
                 font.family: "Monocraft"
-                font.pixelSize: 11
+                font.pixelSize: 13
                 font.bold: true
             }
             MouseArea {
@@ -180,7 +180,7 @@ ColumnLayout {
                 text: "STOPWATCH"
                 color: "#ffffff"
                 font.family: "Monocraft"
-                font.pixelSize: 11
+                font.pixelSize: 13
                 font.bold: true
             }
             MouseArea {
@@ -227,7 +227,7 @@ ColumnLayout {
                         text: modelData + "m"
                         color: (panel.theme.foreground || "#cbd5e1")
                         font.family: "Monocraft"
-                        font.pixelSize: 11
+                        font.pixelSize: 13
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -259,7 +259,7 @@ ColumnLayout {
                     text: panel.timerRunning ? "PAUSE" : "START"
                     color: "#ffffff"
                     font.family: "Monocraft"
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     font.bold: true
                 }
                 MouseArea {
@@ -284,7 +284,7 @@ ColumnLayout {
                     text: "RESET"
                     color: (panel.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                 }
                 MouseArea {
                     anchors.fill: parent
@@ -334,7 +334,7 @@ ColumnLayout {
                     text: panel.swRunning ? "STOP" : "START"
                     color: "#ffffff"
                     font.family: "Monocraft"
-                    font.pixelSize: 12
+                    font.pixelSize: 14
                     font.bold: true
                 }
                 MouseArea {
@@ -356,7 +356,7 @@ ColumnLayout {
                     text: "RESET"
                     color: (panel.theme.foreground || "#cbd5e1")
                     font.family: "Monocraft"
-                    font.pixelSize: 11
+                    font.pixelSize: 13
                 }
                 MouseArea {
                     anchors.fill: parent
