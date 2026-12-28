@@ -1,0 +1,13 @@
+[
+  {
+    "id": "custom_limits",
+    "name": "API Limits",
+    "desc": "Monitor API usage and quotas",
+    "type": "panel",
+    "file": "modules/CustomLimitspanel.qml",
+    "w": 360,
+    "h": 380,
+    "enabled": true,
+    "pinned": false
+  }
+]
