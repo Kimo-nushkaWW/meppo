@@ -481,6 +481,7 @@ ColumnLayout {
                     messagesModel.setProperty(lastIdx, "msgText", text)
                     messagesModel.setProperty(lastIdx, "kind", kind || "reply")
                     messagesModel.setProperty(lastIdx, "attachments", attachments || [])
+                    root.savePanelState()
                     return
                 }
             }
