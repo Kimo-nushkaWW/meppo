@@ -499,7 +499,16 @@ ColumnLayout {
             
             if (targetIdx !== -1) {
                 let last = messagesModel.get(targetIdx)
-                let act = Array.from(last.activity || [])
+                const rawAct = last.activity
+                let act = []
+                if (rawAct && typeof rawAct.count === "number") {
+                    for (let i = 0; i < rawAct.count; i++) {
+                        const it = rawAct.get(i)
+                        act.push({stage: String(it.stage || "step"), activityText: String(it.activityText || ""), details: String(it.details || "")})
+                    }
+                } else if (Array.isArray(rawAct)) {
+                    act = rawAct.slice()
+                }
                 act.push(entry)
                 messagesModel.setProperty(targetIdx, "activity", act)
             } else {
