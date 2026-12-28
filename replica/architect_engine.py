@@ -325,7 +325,15 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     with _active_http_lock:
                         _active_http_response = response
                     try:
-                        raw = _extract_cloud_raw(response.read())
+                        chunks, read_deadline = [], time.monotonic() + 45.0
+                        while True:
+                            if active_cancel.is_set() or time.monotonic() > read_deadline:
+                                raise TimeoutError("Cloud response read exceeded 45s")
+                            chunk = response.read(16384)
+                            if not chunk:
+                                break
+                            chunks.append(chunk)
+                        raw = _extract_cloud_raw(b"".join(chunks))
                     finally:
                         with _active_http_lock:
                             _active_http_response = None

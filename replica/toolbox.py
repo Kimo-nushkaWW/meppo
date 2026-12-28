@@ -253,7 +253,10 @@ def inspect_document(path: object, kind: str = "auto", query: str = "", limit: i
         return {"ok": True, "kind": detected, "rows": rows}
     if detected == "json":
         try:
-            return {"ok": True, "kind": detected, "data": json.loads(_read_text(target, MAX_FILE_BYTES))}
+            raw_json = _read_text(target, MAX_FILE_BYTES)
+            if len(raw_json) > MAX_OUTPUT:
+                return {"ok": True, "kind": detected, "text": raw_json[:MAX_OUTPUT], "truncated": True}
+            return {"ok": True, "kind": detected, "data": json.loads(raw_json)}
         except json.JSONDecodeError as error:
             return {"ok": False, "kind": detected, "error": str(error)}
     if detected == "pdf":
