@@ -471,9 +471,9 @@ ColumnLayout {
     Connections {
         target: root.assistantController
         function onActiveThreadIdChanged() { root.restorePanelState() }
-        function onMessageReceived(role, text, kind) {
+        function onMessageReceived(role, text, kind, attachments) {
             if (role === "user" && kind === "request" && messagesModel.count && messagesModel.get(messagesModel.count - 1).role === "user") return
-            root.appendMessage(role, text, kind)
+            root.appendMessage(role, text, kind, attachments || [])
         }
         function onActivityReceived(stage, message, details) {
             activityModel.append(root.activityEntry(stage, message, details))

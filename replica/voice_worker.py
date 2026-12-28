@@ -820,6 +820,9 @@ def delegate_to_architect(text: str, request_context: str | None = None,
     if intent == "propose_plugin" and parsed.get("name") and parsed.get("code"):
         return request_confirmation(parsed, parsed.get("confirm_text", f"Установить плагин '{parsed['name']}'? Скажи 'да'."))
 
+    if intent == "rollback" and parsed.get("scope", "last") == "last":
+        return request_confirmation(parsed, parsed.get("confirm_text", "Откатить последнее подтверждённое изменение Replica? Скажи 'да'."))
+
     if intent == "propose_config":
         if not parsed.get("_staged_list"):
             return {"intent": "reply", "text": "Правка не прошла проверку безопасности."}
@@ -973,6 +976,9 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                         display_text=f"Продолжаю: {task}",
                     )
                 return {"intent": "reply", "text": output[:400]}
+            if p_intent == "rollback":
+                ok, message = architect_engine.rollback_last_change()
+                return {"intent": "reply", "text": message if ok else f"Откат не выполнен: {message}"}
             if p_intent == "macro_confirmed":
                 prepared = []
                 for step in item.get("actions", []):

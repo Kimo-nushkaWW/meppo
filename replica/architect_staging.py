@@ -19,11 +19,12 @@ import tokenize
 import threading
 import time
 
-from capability_broker import run_installed_plugins as _run_installed_plugins
 try:
+    from .capability_broker import run_installed_plugins as _run_installed_plugins
     from .architect_validation import ValidationError, source_snapshot, validate_proposal
     from .architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
 except ImportError:
+    from capability_broker import run_installed_plugins as _run_installed_plugins
     from architect_validation import ValidationError, source_snapshot, validate_proposal
     from architect_tools import REPO_DIR, STATE_DIR, _file_sha256, _is_binary_file, _resolve_repo_file
 

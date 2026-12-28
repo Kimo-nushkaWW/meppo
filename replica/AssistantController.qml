@@ -40,7 +40,7 @@ QtObject {
     readonly property bool jobAlive: activeJobId.length > 0 && (heartbeatClock - jobHeartbeat) < 12
 
     signal openPanelRequested(string panelId)
-    signal messageReceived(string role, string text, string kind)
+    signal messageReceived(string role, string text, string kind, var attachments)
     signal activityReceived(string stage, string message, var details)
     signal jobUpdated(string jobId, string state, var details)
     signal attachmentReceived(var attachment)
@@ -190,8 +190,9 @@ QtObject {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
                         if (result.intent || result.text) {
-                            if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", result.text || "", result.intent || "reply");
-                            else assistant.rememberChatMessageForThread(eventThreadId, "assistant", result.text || "", result.intent || "reply");
+                            const resultAttachments = Array.isArray(result.attachments) ? result.attachments : (result.attachment ? [result.attachment] : []);
+                            if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", result.text || "", result.intent || "reply", resultAttachments);
+                            else assistant.rememberChatMessageForThread(eventThreadId, "assistant", result.text || "", result.intent || "reply", resultAttachments);
                             assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
                             assistant.executeIntent(result);
                         }
@@ -405,13 +406,14 @@ QtObject {
         rememberChatMessageForThread(activeThreadId, role, text, kind);
     }
 
-    function rememberChatMessageForThread(threadId: string, role: string, text: string, kind: string): void {
+    function rememberChatMessageForThread(threadId: string, role: string, text: string, kind: string, attachments: var): void {
         const clean = historyText(text, "");
         if (!clean) return;
         const thread = (chatThreads || []).find((item) => item.id === threadId);
         if (!thread) return;
+        const safeAttachments = Array.isArray(attachments) ? attachments.slice(-6) : [];
         chatThreads = (chatThreads || []).map((item) => item.id === threadId
-            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || ""}]).slice(-80), updatedAt: Date.now()})
+            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || "", attachments: safeAttachments}]).slice(-80), updatedAt: Date.now()})
             : item);
         if (threadId === activeThreadId) syncLegacyChatProperties();
         persistChatThreads();

@@ -133,6 +133,7 @@ This repository manages two NixOS machines under `hosts/`:
   - `verification-checklist.md` - verification before reporting results.
 - `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
 - `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
+- `replica/toolbox.py` - Orthogonal bounded tools for project checks (Python/Go/QML/Nix/SVG), parallel verification, Git history and rollback previews, PDF/log/SQLite/table inspection, image artifact previews, local API probes and Niri desktop snapshots.
 - `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.
 - `replica/system_observer.py` - Proactively monitors temperatures, failed services, resource pressure and Python syntax in the Replica repository.
 - `replica/capability_evolution_smoke_test.py` - Standalone smoke test for macro limits, plugin timeouts, staged-edit hash protection, backups and lesson selection.

@@ -128,6 +128,29 @@ vary by file type. Do not bypass validators.
 
 ### Tools and boundaries
 
+`replica/toolbox.py` is the orthogonal read-only toolbox for work that should not
+be encoded as a one-off shell command.  Its registry separates responsibilities:
+
+- `project_check` selects a bounded Python, Go, QML, Nix or SVG verification profile;
+- `parallel_checks` runs up to six independent project checks with isolated result
+  records, so a long QML check does not hide a failed Python test;
+- `git_history` reads status/diff/history and produces a rollback preview.  The
+  `rollback` intent is a separate confirmation-gated action and restores only the
+  latest evolution batch after backup/hash checks;
+- `inspect_document` reads text, logs, CSV, JSON, SQLite (read-only connection)
+  and PDF text when `pdftotext` is installed;
+- `preview_artifact` validates SVG and exposes image metadata as an attachment,
+  which the Quickshell chat already renders inline;
+- `desktop_snapshot` reads Niri windows/workspaces and only reads the clipboard
+  when the request explicitly enables it.
+- `probe_local_api` performs bounded GET/HEAD checks against localhost or private
+  LAN names for temporary services and health endpoints.
+
+All toolbox paths are constrained to `~/meppo` (or Replica state for an artifact
+or document), subprocesses receive argv directly, and outputs are bounded.  Add a
+new capability to the registry and `execute_tool` first, then add its JSON contract
+to `architect_prompt.py`; do not grow a free-form command list in the prompt.
+
 - `read_file`/`read_files`: up to eight paths, numbered bounded output; continue
   from the next line when truncated. `list_dir` lists entries; `search_code` searches
   regexes and `file_outline` summarizes structure.
