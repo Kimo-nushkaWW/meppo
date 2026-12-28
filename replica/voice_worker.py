@@ -74,7 +74,7 @@ is_recording = False
 record_process = None
 record_process_lock = threading.Lock()
 fast_llm_proc = None
-llm_enabled = True
+llm_enabled = False
 
 chat_history = []
 cancel_event = threading.Event()
@@ -937,7 +937,7 @@ def process_with_ai(text: str) -> dict:
         return delegate_to_architect(text)
 
     if not llm_enabled:
-        return {"intent": "reply", "text": f"Распознано: {text}"}
+        return delegate_to_architect(text)
 
     # Быстрая локальная маршрутизация для коротких бытовых команд.
     if not fast_llm_proc or fast_llm_proc.poll() is not None:

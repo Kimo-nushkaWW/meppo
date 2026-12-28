@@ -219,7 +219,7 @@ ColumnLayout {
 
                         TextEdit {
                             id: msgEdit
-                            width: Math.min(chatList.width * 0.88 - 20, implicitWidth)
+                            width: bubble.width - 18
                             text: msgText
                             color: (root.theme.foreground || "#e4e7f0")
                             font.family: "Monocraft"
@@ -381,19 +381,20 @@ ColumnLayout {
             border.width: 1
             clip: true
 
-            TextInput {
+            TextArea {
                 id: inputField
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                verticalAlignment: TextInput.AlignVCenter
+                leftPadding: 10
+                rightPadding: 10
+                verticalAlignment: TextArea.AlignVCenter
                 color: (root.theme.foreground || "#e4e7f0")
                 font.family: "Monocraft"
                 font.pixelSize: 12
                 selectByMouse: true
                 focus: true
-                maximumLength: 10000
-                onAccepted: root.sendFromInput()
+                wrapMode: TextArea.Wrap
+                background: null
+                Keys.onReturnPressed: (event) => { if (!event.modifiers) { root.sendFromInput(); event.accepted = true; } }
 
                 Keys.onPressed: (event) => {
                     if (event.key === Qt.Key_Escape) {
