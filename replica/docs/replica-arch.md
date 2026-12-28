@@ -146,6 +146,17 @@ be encoded as a one-off shell command.  Its registry separates responsibilities:
 - `probe_local_api` performs bounded GET/HEAD checks against localhost or private
   LAN names for temporary services and health endpoints.
 
+`replica/tool_registry.py` handles capabilities that Replica discovers are worth
+keeping.  A `propose_tool` contains a complete Python, Go or shell implementation
+with a JSON input/output contract.  The architect must run `sandbox_tool` first;
+the engine also refuses an untested proposal and performs a defensive sandbox run
+when needed.  After one user approval, the implementation and metadata are stored
+under `~/.local/state/replica/tools/`, enabled, and appended to every future
+architect context.  `tool_call` invokes an enabled entry, while `manage_tool`
+requires approval to enable, disable or delete it.  These tools are separate from
+phrase-matching voice plugins: a plugin recognizes input, a persistent tool does
+reusable work for the architect.
+
 All toolbox paths are constrained to `~/meppo` (or Replica state for an artifact
 or document), subprocesses receive argv directly, and outputs are bounded.  Add a
 new capability to the registry and `execute_tool` first, then add its JSON contract

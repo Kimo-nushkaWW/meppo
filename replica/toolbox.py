@@ -61,6 +61,10 @@ def _root() -> Path:
     return Path(os.environ.get("REPLICA_REPO_DIR") or REPO_DIR).expanduser().resolve()
 
 
+def _state_root() -> Path:
+    return Path(os.environ.get("REPLICA_STATE_DIR") or STATE_DIR).expanduser().resolve()
+
+
 def _safe_path(raw: object, *, allow_state: bool = False, directory: bool = False) -> Path | None:
     value = str(raw or "").strip()
     if not value:
@@ -283,6 +287,46 @@ def preview_artifact(path: object) -> dict[str, object]:
     return {"ok": True, "attachment": {"path": str(target), "name": target.name, "mime": mime, "size": size, "preview": "file://" + str(target)}}
 
 
+def preview_artifact_content(name: object, content: object, mime: str = "") -> dict[str, object]:
+    """Materialize text/binary proposal data in the preview cache without applying it."""
+    filename = Path(str(name or "preview.svg")).name
+    suffix = Path(filename).suffix.casefold()
+    if suffix not in {".svg", ".png", ".jpg", ".jpeg", ".webp"}:
+        return {"ok": False, "error": "Для content-preview поддерживаются SVG/PNG/JPEG/WebP."}
+    raw = content if isinstance(content, str) else ""
+    if not raw:
+        return {"ok": False, "error": "Содержимое артефакта пусто."}
+    preview_dir = Path(os.environ.get("REPLICA_PREVIEW_DIR") or (_state_root() / "preview_cache"))
+    try:
+        preview_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as error:
+        return {"ok": False, "error": f"Каталог preview недоступен: {error}"}
+    target = preview_dir / f"proposal-{time.time_ns()}-{filename}"
+    try:
+        if suffix == ".svg":
+            ET.fromstring(raw)
+            target.write_text(raw, encoding="utf-8")
+        else:
+            # Binary proposal contents are accepted as base64 text only.
+            import base64
+            target.write_bytes(base64.b64decode(raw, validate=True))
+        size = target.stat().st_size
+    except (OSError, ValueError, ET.ParseError) as error:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"ok": False, "error": f"Артефакт не прошёл preview: {error}"}
+    resolved_mime = mime or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    if size <= 0 or size > MAX_FILE_BYTES:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"ok": False, "error": "Артефакт пустой или больше 16 MiB."}
+    return {"ok": True, "attachment": {"path": str(target), "name": filename, "mime": resolved_mime, "size": size, "preview": "file://" + str(target)}}
+
+
 def desktop_snapshot(include_clipboard: bool = False) -> dict[str, object]:
     result: dict[str, object] = {"ok": True, "windows": None, "workspaces": None}
     if shutil.which("niri"):
@@ -336,7 +380,7 @@ def execute_tool(name: str, payload: dict | None = None, cancel_event=None) -> d
         "parallel_checks": lambda: parallel_checks(data.get("jobs"), data.get("timeout", 60)),
         "git_history": lambda: git_history(data.get("action", "status"), data.get("ref", "HEAD"), data.get("path", "")),
         "inspect_document": lambda: inspect_document(data.get("path", ""), data.get("kind", "auto"), data.get("query", ""), data.get("limit", 200)),
-        "preview_artifact": lambda: preview_artifact(data.get("path", "")),
+        "preview_artifact": lambda: preview_artifact_content(data.get("name"), data.get("content"), data.get("mime")) if data.get("content") is not None else preview_artifact(data.get("path", "")),
         "desktop_snapshot": lambda: desktop_snapshot(bool(data.get("include_clipboard", False))),
         "probe_local_api": lambda: probe_local_api(data.get("url", ""), data.get("method", "GET")),
     }

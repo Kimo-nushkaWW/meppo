@@ -442,6 +442,23 @@ ColumnLayout {
                     spacing: 3
                     Repeater { id: approvalRepeater; model: root.assistantController?.confirmation?.files || []; delegate: ChatCheckBox { theme: root.theme; text: modelData; checked: true; font.pixelSize: 8 } }
                     Text { text: root.assistantController?.confirmation?.description || "Replica wants to perform a protected action."; color: root.theme.muted; font.pixelSize: 8; wrapMode: Text.Wrap; width: parent.width }
+                    Row {
+                        spacing: 6
+                        visible: (root.assistantController?.confirmation?.attachments || []).length > 0
+                        Repeater {
+                            model: root.assistantController?.confirmation?.attachments || []
+                            delegate: Rectangle {
+                                width: 150
+                                height: 82
+                                radius: 5
+                                color: root.theme.surface
+                                border.width: 1
+                                border.color: root.theme.outline
+                                Image { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: label.top; anchors.margins: 3; source: modelData.preview || modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
+                                Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 4; text: modelData.name || "preview"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
+                            }
+                        }
+                    }
                 }
             }
 

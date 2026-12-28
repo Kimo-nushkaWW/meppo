@@ -11,5 +11,6 @@
   "[NixOS] При подключении внешних flake-инпутов в flake.nix всегда указывай inputs.nixpkgs.follows = \"nixpkgs\", иначе расхождение версий Mesa и Qt6 с /run/opengl-driver/lib вызывает SIGABRT при создании графического контекста.",
   "[Quickshell / QML] В сторонних Qt6/Quickshell-обёртках проверяй скрипт в /run/current-system/sw/bin/ и /nix/store/ через read_file: если задан только устаревший QML2_IMPORT_PATH, точечно оборачивай бинарник через makeWrapper --prefix QML_IMPORT_PATH.",
   "[Общее] При добавлении системных пакетов в pkgs.runCommand помни, что iconv в nixpkgs находится в pkgs.glibc.bin, а не в pkgs.glibcLocales.",
-  "[Quickshell / QML] Пользователь отклонил конкретный вариант в replica/AssistantController.qml (цель: 'Add archiving support to AssistantController and UI for archiving/deleting chats in CustomChat', фрагмент: ''). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
+  "[Quickshell / QML] Пользователь отклонил конкретный вариант в replica/AssistantController.qml (цель: 'Add archiving support to AssistantController and UI for archiving/deleting chats in CustomChat', фрагмент: ''). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла.",
+  "[Общее] Пользователь отклонил конкретный вариант в replica/assets/k_shield.svg (цель: 'Создание минималистичной иконки щита с буквой K в цветах темы', фрагмент: ''). Не предлагай этот фрагмент повторно, если текущая задача не касается этого файла."
 ]

@@ -134,12 +134,14 @@ This repository manages two NixOS machines under `hosts/`:
 - `replica/context_broker.py` - Caches the active Niri window and retrieves Wayland primary selection and clipboard text only when a request needs context.
 - `replica/capability_broker.py` and `replica/plugin_runner.py` - Validate and execute narrow desktop actions; user plugins run one-shot in an isolated subprocess.
 - `replica/toolbox.py` - Orthogonal bounded tools for project checks (Python/Go/QML/Nix/SVG), parallel verification, Git history and rollback previews, PDF/log/SQLite/table inspection, image artifact previews, local API probes and Niri desktop snapshots.
+- `replica/tool_registry.py` and `replica/tool_runner.py` - Confirmation-gated reusable tools created by Replica, sandbox-tested before installation and loaded into future architect contexts.
 - `replica/tts_engine.py` - Piper TTS queue, sentence shaping, optional `sox` voice filter and barge-in cancellation.
 - `replica/system_observer.py` - Proactively monitors temperatures, failed services, resource pressure and Python syntax in the Replica repository.
 - `replica/capability_evolution_smoke_test.py` - Standalone smoke test for macro limits, plugin timeouts, staged-edit hash protection, backups and lesson selection.
 - `replica/test_system_observer.py` - Unit tests for observer metrics, duplicate/quiet-mode suppression and changed-file syntax-error reporting.
 - `~/.local/state/replica/skills.json` - User-created voice skills and macros.
 - `~/.local/state/replica/plugins/` - Validated Python plugins installed by Replica (reads are subject to sensitive-path restrictions; never place plugins inside `~/meppo/plugins/`).
+- `~/.local/state/replica/tools/` and `~/.local/state/replica/tools.json` - Persistent sandbox-tested architect tools; each entry can be enabled, disabled or deleted through a confirmation-gated `manage_tool` action.
 - `~/.local/state/replica/custom_modules.json` - Runtime registry for generated QML panels.
 - `~/.local/state/replica/backups/` - Backups created before applying repository changes.
 - `~/.local/state/replica/evolution_log.json` - Audit trail for applied repository edits, including hashes, backups and rollback commands.

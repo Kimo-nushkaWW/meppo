@@ -14,13 +14,25 @@ class ToolboxTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.previous = os.environ.get("REPLICA_REPO_DIR")
+        self.previous_state = os.environ.get("REPLICA_STATE_DIR")
+        self.previous_preview = os.environ.get("REPLICA_PREVIEW_DIR")
         os.environ["REPLICA_REPO_DIR"] = str(self.root)
+        os.environ["REPLICA_STATE_DIR"] = str(self.root / "state")
+        os.environ["REPLICA_PREVIEW_DIR"] = str(self.root / "preview")
 
     def tearDown(self):
         if self.previous is None:
             os.environ.pop("REPLICA_REPO_DIR", None)
         else:
             os.environ["REPLICA_REPO_DIR"] = self.previous
+        if self.previous_state is None:
+            os.environ.pop("REPLICA_STATE_DIR", None)
+        else:
+            os.environ["REPLICA_STATE_DIR"] = self.previous_state
+        if self.previous_preview is None:
+            os.environ.pop("REPLICA_PREVIEW_DIR", None)
+        else:
+            os.environ["REPLICA_PREVIEW_DIR"] = self.previous_preview
         self.temp.cleanup()
 
     def test_catalog_is_explicit_and_paths_are_bounded(self):
@@ -59,6 +71,9 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(sqlite_result["tables"]["events"][0][0], "boot")
         attachment = toolbox.preview_artifact("icon.svg")["attachment"]
         self.assertTrue(attachment["preview"].startswith("file://"))
+        proposal = toolbox.execute_tool("preview_artifact", {"name": "generated.svg", "content": '<svg xmlns="http://www.w3.org/2000/svg"/>'})
+        self.assertTrue(proposal["ok"])
+        self.assertEqual(proposal["attachment"]["name"], "generated.svg")
 
     def test_git_history_is_read_only_and_rollback_is_preview(self):
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)

@@ -9,7 +9,7 @@ Item {
     property string kind: "reply"
     property string timestamp: ""
     property var attachments: []
-    readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
+    readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || /(^|\n)\+[^\n]*\n(?:[^\n]*\n)?-/.test(root.messageText) || /(^|\n)-[^\n]*\n(?:[^\n]*\n)?\+/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
     readonly property bool isCode: root.kind === "code" || new RegExp(String.fromCharCode(96).repeat(3) + "(?!diff|patch)", "i").test(root.messageText)
     readonly property bool boxed: root.role === "user" || root.role === "error" || root.isDiff || root.isCode
     property bool hovered: false
@@ -62,14 +62,14 @@ Item {
                 Repeater {
                     model: root.attachments || []
                     delegate: Rectangle {
-                        width: 132
-                        height: 32
+                        width: 180
+                        height: 122
                         radius: 5
                         color: root.theme.surface
                         border.width: 1
                         border.color: root.theme.outline
-                        Image { width: 25; height: 25; anchors.left: parent.left; anchors.leftMargin: 3; anchors.verticalCenter: parent.verticalCenter; source: modelData.preview || modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
-                        Text { anchors.left: parent.left; anchors.leftMargin: 34; anchors.right: parent.right; anchors.rightMargin: 5; anchors.verticalCenter: parent.verticalCenter; text: modelData.name || "attachment"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
+                        Image { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: label.top; anchors.margins: 4; source: modelData.preview || modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
+                        Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 5; text: modelData.name || "attachment"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
                     }
                 }
             }

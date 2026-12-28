@@ -31,6 +31,9 @@ Column {
         let inCode = false
         let code = []
         let list = false
+        const plusLines = lines.filter((item) => /^\s*\+/.test(item)).length
+        const minusLines = lines.filter((item) => /^\s*-/.test(item)).length
+        const diffBlock = lines.some((item) => /^(?:diff --git |index |@@ |\+\+\+ |--- )/.test(item)) || (plusLines > 0 && minusLines > 0)
         for (const line of lines) {
             if (line.startsWith(fence)) {
                 if (inCode) {
@@ -46,6 +49,12 @@ Column {
             if (!line.trim()) { if (list) { out += "</ul>"; list = false } out += "<br>"; continue }
             let match = line.match(/^(#{1,4})\s+(.*)$/)
             if (match) { if (list) { out += "</ul>"; list = false } out += "<font size='" + (match[1].length === 1 ? "5" : "4") + "'><b>" + inline(match[2]) + "</b></font><br>"; continue }
+            if (diffBlock && /^\s*[+-]/.test(line)) {
+                if (list) { out += "</ul>"; list = false }
+                const color = /^\s*\+/.test(line) ? root.theme.tertiary : root.theme.error
+                out += "<font face='monospace' color='" + color + "'>" + esc(line) + "</font><br>"
+                continue
+            }
             match = line.match(/^\s*[-*+]\s+(.*)$/)
             if (match) { if (!list) { out += "<ul>"; list = true } out += "<li>" + inline(match[1]) + "</li>"; continue }
             match = line.match(/^\s*\d+\.\s+(.*)$/)

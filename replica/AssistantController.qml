@@ -165,7 +165,7 @@ QtObject {
                         if (String(msg.state || "") === "awaiting_confirmation") {
                             assistant.awaiting_confirmation = true;
                             const pending = msg.result || {};
-                            assistant.confirmation = {action: String(pending.intent || "propose_config"), description: String(pending.confirm_text || "Background task proposes a protected action."), files: (pending._changes || []).map((item) => String(item.file || "")).filter((item) => item), risk: "Background task requires approval"};
+                            assistant.confirmation = {action: String(pending.intent || "propose_config"), description: String(pending.confirm_text || "Background task proposes a protected action."), files: (pending._changes || []).map((item) => String(item.file || "")).filter((item) => item), risk: "Background task requires approval", attachments: Array.isArray(pending.attachments) ? pending.attachments : []};
                         }
                         assistant.jobHeartbeat = Date.now() / 1000;
                         assistant.jobUpdated(jid, String(msg.state || ""), msg);

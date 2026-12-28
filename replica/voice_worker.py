@@ -28,6 +28,10 @@ except ImportError:
 import architect_engine
 import memory_store
 from capability_broker import CapabilityBroker
+try:
+    from .tool_registry import install_tool, manage_tool
+except ImportError:
+    from tool_registry import install_tool, manage_tool
 
 context_broker = None
 
@@ -246,6 +250,10 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
             return parsed.get("confirm_text") or f"Создать виджет '{parsed.get('title', parsed['name'])}'? Скажи 'да'."
         if intent == "propose_plugin" and parsed.get("name") and parsed.get("code"):
             return parsed.get("confirm_text") or f"Установить плагин '{parsed['name']}'? Скажи 'да'."
+        if intent == "propose_tool" and parsed.get("name") and parsed.get("code") and parsed.get("_tool_test", {}).get("ok"):
+            return parsed.get("confirm_text") or f"Сохранить переиспользуемый инструмент '{parsed['name']}'? Скажи 'да'."
+        if intent == "manage_tool" and parsed.get("name") and parsed.get("action") in {"enable", "disable", "delete"}:
+            return parsed.get("confirm_text") or f"{parsed['action']} инструмент '{parsed['name']}'? Скажи 'да'."
         if intent == "propose_skill" and parsed.get("trigger") and parsed.get("actions"):
             valid, error = capability_broker.validate_macro_actions(parsed["actions"])
             if not valid:
@@ -297,7 +305,7 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                 send_event("job", job_id=job_id, state="cancelled")
             else:
                 confirmation_text = proposal_confirmation(parsed) if isinstance(parsed, dict) else None
-                if confirmation_text and parsed.get("intent") in {"propose_config", "propose_qml", "propose_plugin", "propose_skill", "propose_shell"}:
+                if confirmation_text and parsed.get("intent") in {"propose_config", "propose_qml", "propose_plugin", "propose_skill", "propose_shell", "propose_tool", "manage_tool"}:
                     pending = request_confirmation(parsed, confirmation_text)
                     if pending.get("intent") == "cancelled":
                         _write_job_status(job_id, state="cancelled", stage="cancel", message="Задача отменена")
@@ -767,9 +775,13 @@ def request_confirmation(item: dict, text: str) -> dict:
         "files": files[:20],
         "risk": "Changes files or runs a command" if item.get("intent") in {"propose_config", "propose_shell", "propose_plugin", "propose_qml"} else "Requires approval",
         "diffs": [{"file": str(change.get("file") or ""), "preview": str(change.get("_diff_preview") or "")[:1200]} for change in changes[:20]],
+        "attachments": [item for item in (item.get("attachments") or [])[:6] if isinstance(item, dict)],
     }
     send_event("confirmation_required", awaiting_confirmation=True, action=item.get("intent", "action"), confirmation=confirmation)
-    return {"intent": "reply", "text": text}
+    response = {"intent": "reply", "text": text}
+    if confirmation["attachments"]:
+        response["attachments"] = confirmation["attachments"]
+    return response
 
 def delegate_to_architect(text: str, request_context: str | None = None,
                           _continuation_task: str = "", _continuation_plan: list | None = None,
@@ -819,6 +831,12 @@ def delegate_to_architect(text: str, request_context: str | None = None,
 
     if intent == "propose_plugin" and parsed.get("name") and parsed.get("code"):
         return request_confirmation(parsed, parsed.get("confirm_text", f"Установить плагин '{parsed['name']}'? Скажи 'да'."))
+
+    if intent == "propose_tool" and parsed.get("name") and parsed.get("code") and parsed.get("_tool_test", {}).get("ok"):
+        return request_confirmation(parsed, parsed.get("confirm_text", f"Сохранить переиспользуемый инструмент '{parsed['name']}'? Скажи 'да'."))
+
+    if intent == "manage_tool" and parsed.get("name") and parsed.get("action") in {"enable", "disable", "delete"}:
+        return request_confirmation(parsed, parsed.get("confirm_text", f"{parsed['action']} инструмент '{parsed['name']}'? Скажи 'да'."))
 
     if intent == "rollback" and parsed.get("scope", "last") == "last":
         return request_confirmation(parsed, parsed.get("confirm_text", "Откатить последнее подтверждённое изменение Replica? Скажи 'да'."))
@@ -899,6 +917,15 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
             if p_intent == "propose_plugin":
                 ok, msg = architect_engine.save_validated_plugin(item["name"], item["code"])
                 return {"intent": "reply", "text": msg}
+            if p_intent == "propose_tool":
+                ok, msg = install_tool(
+                    item["name"], item.get("description", item["name"]), item.get("language", "python"),
+                    item["code"], item.get("parameters"), item.get("_tool_test"),
+                )
+                return {"intent": "reply", "text": msg if ok else f"Инструмент отклонён: {msg}"}
+            if p_intent == "manage_tool":
+                ok, msg = manage_tool(item["name"], item["action"])
+                return {"intent": "reply", "text": msg if ok else f"Не удалось изменить инструмент: {msg}"}
             if p_intent == "propose_config":
                 staged = item.get("_staged_list", [])
                 if "_selected_files" in item:
