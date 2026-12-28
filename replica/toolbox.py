@@ -269,6 +269,22 @@ def inspect_document(path: object, kind: str = "auto", query: str = "", limit: i
     return {"ok": True, "kind": detected, "text": text}
 
 
+def _rasterize_svg_preview(target: Path) -> str:
+    magick = shutil.which("magick")
+    if not magick:
+        return "file://" + str(target)
+    preview_dir = Path(os.environ.get("REPLICA_PREVIEW_DIR") or (_state_root() / "preview_cache"))
+    try:
+        preview_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        png_path = preview_dir / f"{target.stem}-{time.time_ns()}.png"
+        proc = subprocess.run([magick, "-background", "none", str(target), "-resize", "360x240>", str(png_path)], capture_output=True, text=True, timeout=10)
+        if proc.returncode == 0 and png_path.is_file() and png_path.stat().st_size > 0:
+            return "file://" + str(png_path)
+    except Exception:
+        pass
+    return "file://" + str(target)
+
+
 def preview_artifact(path: object) -> dict[str, object]:
     target = _safe_path(path, allow_state=True)
     if target is None:
@@ -284,7 +300,8 @@ def preview_artifact(path: object) -> dict[str, object]:
     size = target.stat().st_size
     if size <= 0 or size > MAX_FILE_BYTES:
         return {"ok": False, "error": "Изображение пустое или больше 16 MiB."}
-    return {"ok": True, "attachment": {"path": str(target), "name": target.name, "mime": mime, "size": size, "preview": "file://" + str(target)}}
+    preview_uri = _rasterize_svg_preview(target) if mime == "image/svg+xml" else "file://" + str(target)
+    return {"ok": True, "attachment": {"path": str(target), "name": target.name, "mime": mime, "size": size, "preview": preview_uri}}
 
 
 def preview_artifact_content(name: object, content: object, mime: str = "") -> dict[str, object]:
@@ -324,7 +341,8 @@ def preview_artifact_content(name: object, content: object, mime: str = "") -> d
         except OSError:
             pass
         return {"ok": False, "error": "Артефакт пустой или больше 16 MiB."}
-    return {"ok": True, "attachment": {"path": str(target), "name": filename, "mime": resolved_mime, "size": size, "preview": "file://" + str(target)}}
+    preview_uri = _rasterize_svg_preview(target) if resolved_mime == "image/svg+xml" else "file://" + str(target)
+    return {"ok": True, "attachment": {"path": str(target), "name": filename, "mime": resolved_mime, "size": size, "preview": preview_uri}}
 
 
 def desktop_snapshot(include_clipboard: bool = False) -> dict[str, object]:
