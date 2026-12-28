@@ -84,6 +84,31 @@ ColumnLayout {
             preview: String(a.preview || "")
         }))
     }
+    function activityDetail(details) {
+        const item = details || {}
+        const explicit = String(item.detail || item.summary || "").trim()
+        if (explicit) return explicit
+        if (Array.isArray(item.files) && item.files.length) return item.files.slice(0, 3).map((file) => String(file)).join(", ")
+        if (item.path) return String(item.path)
+        if (item.file) return String(item.file)
+        if (item.command) return String(item.command)
+        if (item.query) return String(item.query)
+        if (item.tool) return String(item.tool)
+        if (item.intent) return String(item.intent)
+        return ""
+    }
+    function activityEntry(stage, message, details) {
+        const item = details || {}
+        return {
+            stage: String(stage || "step"),
+            activityText: String(message || stage || "step"),
+            detail: root.activityDetail(item),
+            duration: Number(item.duration || 0),
+            step: Number(item.step || 0),
+            timestamp: Number(item.timestamp || Date.now()),
+            job_id: String(item.job_id || "")
+        }
+    }
     function messagesSnapshot() {
         const result = []
         for (let i = 0; i < messagesModel.count; i++) {
@@ -110,7 +135,7 @@ ColumnLayout {
         const activity = []
         for (let i = 0; i < activityModel.count; i++) {
             const item = activityModel.get(i)
-            activity.push({stage: String(item.stage || "step"), activityText: String(item.activityText || ""), duration: Number(item.duration || 0)})
+            activity.push(root.activityEntry(item.stage, item.activityText || item.message, item))
         }
         root.assistantController.updateChatThread({
             messages: root.messagesSnapshot(),
@@ -158,7 +183,7 @@ ColumnLayout {
         const thread = root.currentThread()
         if (thread) {
             for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: []}, entry))
-            for (const entry of (thread.activity || [])) activityModel.append(entry)
+            for (const entry of (thread.activity || [])) activityModel.append(root.activityEntry(entry.stage, entry.activityText || entry.message, entry))
         }
         if (!thread && !messagesModel.count) {
             const recent = root.assistantController?.interactionHistory.slice(-15) || []
@@ -451,7 +476,7 @@ ColumnLayout {
             root.appendMessage(role, text, kind)
         }
         function onActivityReceived(stage, message, details) {
-            activityModel.append({stage: String(stage), activityText: String(message), duration: details?.duration || ""})
+            activityModel.append(root.activityEntry(stage, message, details))
             if (activityModel.count > 40) activityModel.remove(0)
             root.savePanelState()
         }

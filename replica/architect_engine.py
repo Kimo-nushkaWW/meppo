@@ -87,6 +87,22 @@ def publish_progress(stage: str, message: str, **data) -> None:
     callback = getattr(_progress_local, "callback", None) or _progress_callback
     if callback is None:
         return
+    if not data.get("detail"):
+        detail = ""
+        files = data.get("files")
+        if isinstance(files, (list, tuple)):
+            names = [str(item).strip() for item in files if str(item).strip()]
+            detail = ", ".join(names[:3])
+            if len(names) > 3:
+                detail += f" и ещё {len(names) - 3}"
+        else:
+            for key in ("path", "file", "command", "query", "tool", "intent"):
+                value = data.get(key)
+                if value is not None and str(value).strip():
+                    detail = str(value).strip()
+                    break
+        if detail:
+            data["detail"] = detail[:240]
     try:
         callback(stage=stage, message=message, **data)
     except Exception:
@@ -696,7 +712,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 continue
             if intent in {"inspect_screen", "qa_widget", "sandbox_qml", "run_task"}:
                 inspect_calls += 1
-                publish_progress("sandbox", "Запускаю визуальную самопроверку", tool=intent)
+                sandbox_detail = parsed.get("file") or parsed.get("command") or parsed.get("goal") or parsed.get("widget") or intent
+                publish_progress("sandbox", "Запускаю визуальную самопроверку", tool=intent, detail=str(sandbox_detail))
                 try:
                     try:
                         from . import computer_use as _cu
@@ -720,7 +737,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 messages += [{"role": "assistant", "content": raw}, {"role": "user", "content": msg_txt}]
                 continue
             if intent in {"search_code", "file_outline", "web_search", "fetch_url", "run_readonly"}:
-                publish_progress("check", f"Выполняю проверку: {intent}", query=parsed.get("query", ""))
+                check_detail = parsed.get("query") or parsed.get("cmd") or parsed.get("url") or parsed.get("file") or intent
+                publish_progress("check", f"Выполняю проверку: {intent}", query=parsed.get("query", ""), detail=str(check_detail))
                 if intent == "search_code":
                     search_calls += 1
                     query = str(parsed.get("query", ""))

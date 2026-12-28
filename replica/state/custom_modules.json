@@ -1,7 +1,7 @@
 [
   {
     "id": "custom_powermenu",
-    "name": "POWER MENU",
+    "name": "Power Menu",
     "desc": "Shutdown, reboot, lock and sleep panel",
     "type": "panel",
     "file": "modules/CustomPowermenu.qml",

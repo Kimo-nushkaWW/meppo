@@ -79,14 +79,11 @@ Item {
             ChatMarkdown { visible: !root.isDiff && !root.isCode; width: parent.width; source: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText) }
 
             Row {
-                property real actionOpacity: root.hovered ? 1 : 0
-                visible: true
-                opacity: actionOpacity
-                height: implicitHeight * actionOpacity
-                clip: true
+                readonly property real actionLineHeight: 14
+                opacity: root.hovered ? 1 : 0
+                height: actionLineHeight
                 spacing: 11
                 Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-                Behavior on height { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
                 Text { text: "Copy"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.messageText) } }
                 Text { visible: root.role !== "user"; text: "Quote"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.quoteRequested(root.messageText) } }
                 Text { text: "Edit"; color: root.theme.primary; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.editRequested(root.messageText) } }

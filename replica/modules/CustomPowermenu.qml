@@ -13,10 +13,10 @@ ColumnLayout {
     property string pendingAction: ""
 
     readonly property var powerActions: [
-        { id: "poweroff", label: "SHUT DOWN", desc: "Power off system", danger: true },
-        { id: "reboot", label: "REBOOT", desc: "Restart system", danger: true },
-        { id: "lock", label: "LOCK", desc: "Lock current session", danger: false },
-        { id: "suspend", label: "SUSPEND", desc: "Sleep to memory", danger: false }
+        { id: "poweroff", label: "Shut Down", desc: "Power off system", danger: true },
+        { id: "reboot", label: "Reboot", desc: "Restart system", danger: true },
+        { id: "lock", label: "Lock", desc: "Lock current session", danger: false },
+        { id: "suspend", label: "Suspend", desc: "Sleep to memory", danger: false }
     ]
 
     readonly property var pendingMeta: {
@@ -204,7 +204,7 @@ ColumnLayout {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "CANCEL"
+                        text: "Cancel"
                         color: panel.theme.foreground || "#e6e8ef"
                         font.family: "Monocraft"
                         font.pixelSize: 11
@@ -237,7 +237,7 @@ ColumnLayout {
 
                     Text {
                         anchors.centerIn: parent
-                        text: "YES"
+                        text: "Yes"
                         color: confirmYesMouse.containsMouse
                             ? (panel.theme.on_primary || "#11131a")
                             : confirmYesBtn.accentColor

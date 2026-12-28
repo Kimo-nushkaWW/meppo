@@ -126,20 +126,38 @@ QtObject {
                         const now = Date.now();
                         const previous = assistant.activity.length ? assistant.activity[assistant.activity.length - 1] : null;
                         const duration = previous && previous.timestamp ? Math.max(0, Math.round((now - previous.timestamp) / 100) / 10) : 0;
-                        assistant.activity = assistant.activity.concat([{
-                            stage: stage, message: activityText, timestamp: now, duration: duration, job_id: String(msg.job_id || "")
-                        }]).slice(-40);
+                        const activityItem = {
+                            stage: stage,
+                            message: activityText,
+                            detail: String(msg.detail || msg.summary || ""),
+                            timestamp: now,
+                            duration: duration,
+                            job_id: String(msg.job_id || ""),
+                            step: Number(msg.step || 0)
+                        };
+                        assistant.activity = assistant.activity.concat([activityItem]).slice(-40);
                         const thread = (assistant.chatThreads || []).find((item) => item.id === eventThreadId);
                         if (thread) {
                             assistant.chatThreads = (assistant.chatThreads || []).map((item) => item.id === eventThreadId
-                                ? Object.assign({}, item, {activity: (item.activity || []).concat([{stage: stage, activityText: activityText, duration: duration}]).slice(-40), updatedAt: Date.now()}) : item);
+                                ? Object.assign({}, item, {activity: (item.activity || []).concat([{
+                                    stage: stage,
+                                    activityText: activityText,
+                                    detail: activityItem.detail,
+                                    duration: duration,
+                                    step: activityItem.step,
+                                    timestamp: now,
+                                    job_id: activityItem.job_id
+                                }]).slice(-40), updatedAt: Date.now()}) : item);
                             assistant.persistChatThreads();
                         }
                         if (msg.job_id) {
                             assistant.activeJobId = String(msg.job_id);
                             assistant.jobHeartbeat = Date.now() / 1000;
                         }
-                        assistant.activityReceived(stage, activityText, msg);
+                        assistant.activityReceived(stage, activityText, Object.assign({}, msg, {
+                            duration: duration,
+                            detail: activityItem.detail
+                        }));
                     } else if (msg.event === "job") {
                         const jid = String(msg.job_id || "");
                         if (jid && !["done", "error", "cancelled"].includes(String(msg.state || ""))) assistant.activeJobId = jid;
