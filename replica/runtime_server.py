@@ -54,6 +54,7 @@ class ReplicaRuntime:
         self.tts_enabled = True
         self.text_mode_active = False
         self.active_job_id: str | None = None
+        self.active_thread_id = "default"
         self.tts = TTSEngine(self._on_speaking_change)
         self.observer = SystemObserver(
             on_event=self._on_observer_event,
@@ -124,6 +125,7 @@ class ReplicaRuntime:
     def voice_event(self, event: str, **data) -> None:
         if self.cancel_event.is_set():
             return
+        data.setdefault("thread_id", self.active_thread_id)
         if event == "context":
             self.context_label = str(data.get("label") or "")
         elif event == "confirmation_required":
@@ -213,7 +215,7 @@ class ReplicaRuntime:
     def start_recording(self, request_id: str | None) -> None:
         self.start_request(request_id)
 
-    def start_request(self, request_id: str | None, text: str | None = None, selected_quote: str = "") -> None:
+    def start_request(self, request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> None:
         with self.command_lock:
             if self.request_thread and self.request_thread.is_alive():
                 self.report_error(request_id, "Runtime is busy", current_state=self.state)
@@ -221,6 +223,7 @@ class ReplicaRuntime:
             self.tts.stop_speaking()
             self.cancel_event.clear()
             self.active_request_id = request_id
+            self.active_thread_id = str(thread_id or "default")
             self.text_mode_active = text is not None
             self.context_label = ""
             voice_worker.is_recording = text is None
@@ -229,28 +232,31 @@ class ReplicaRuntime:
             self.publish("state", request_id, state="listening" if text is None else "processing")
             self.request_thread = threading.Thread(
                 target=self._run_recording,
-                args=(request_id, text, selected_quote),
+                args=(request_id, text, selected_quote, thread_id, thread_context),
                 name="replica-request",
                 daemon=True,
             )
             self.request_thread.start()
 
-    def try_fast_busy_request(self, request_id: str, text: str, selected_quote: str = "") -> bool:
+    def try_fast_busy_request(self, request_id: str, text: str, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> bool:
         """Run a deterministic fast route while a cloud request is still active."""
         if selected_quote:
             return False
+        voice_worker.activate_thread(thread_id, thread_context)
         result = voice_worker.parse_deterministic_fast_intent(text)
         if not result:
             return False
         self.voice_event("result", request_id=request_id, **result)
         return True
 
-    def _run_recording(self, my_request_id: str | None, text: str | None = None, selected_quote: str = "") -> None:
+    def _run_recording(self, my_request_id: str | None, text: str | None = None, selected_quote: str = "", thread_id: str = "default", thread_context: list | None = None) -> None:
         try:
+            voice_worker.activate_thread(thread_id, thread_context)
             if text is None:
                 voice_worker.listen_and_transcribe()
             else:
                 voice_worker.handle_user_text(text, selected_quote=selected_quote)
+            voice_worker.persist_active_thread()
         except Exception as error:
             self.voice_event("error", message=str(error))
         finally:
@@ -336,6 +342,9 @@ class ReplicaRuntime:
                 self.report_error(request_id, "text_input requires non-empty text")
                 return
             selected_quote = str(command.get("selected_quote") or "")
+            thread_id = str(command.get("thread_id") or "default")
+            thread_context = command.get("thread_context") if isinstance(command.get("thread_context"), list) else None
+            self.active_thread_id = thread_id
             background = bool(command.get("background")) or voice_worker.should_background(text)
             if background:
                 job_id = voice_worker.start_background_job(text.strip(), selected_quote)
@@ -344,9 +353,9 @@ class ReplicaRuntime:
                 return
             with self.command_lock:
                 busy = self.request_thread is not None and self.request_thread.is_alive()
-            if busy and self.try_fast_busy_request(request_id, text.strip(), selected_quote):
+            if busy and self.try_fast_busy_request(request_id, text.strip(), selected_quote, thread_id, thread_context):
                 return
-            self.start_request(request_id, text.strip(), selected_quote)
+            self.start_request(request_id, text.strip(), selected_quote, thread_id, thread_context)
         else:
             self.publish("result", request_id, pong=True)
 

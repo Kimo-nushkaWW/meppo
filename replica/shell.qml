@@ -108,8 +108,8 @@ ShellRoot {
                 desc: "Text interface for Replica",
                 type: "panel",
                 file: "modules/CustomChat.qml",
-                w: 500,
-                h: 520,
+                w: 760,
+                h: 720,
                 enabled: true,
                 pinned: false
             },

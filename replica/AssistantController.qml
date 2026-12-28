@@ -15,15 +15,19 @@ QtObject {
     property var interactionHistory: []
     required property string stateDirectory
     readonly property string historyPath: stateDirectory + "/history.json"
+    readonly property string chatThreadsPath: stateDirectory + "/chat_threads.json"
     readonly property string socketPath: Quickshell.env("REPLICA_RUNTIME_SOCKET") || stateDirectory + "/runtime.sock"
     property bool runtimeConnected: false
     property int requestSequence: 0
     property var pendingCommands: []
     property var activity: []
-    property var chatMessages: []
-    property string chatDraftText: ""
-    property string chatQuotedMessage: ""
-    property bool chatActivityExpanded: true
+    property var chatThreads: []
+    property string activeThreadId: ""
+    // Compatibility properties used by older modules.
+    property var chatMessages: currentChatThread()?.messages || []
+    property string chatDraftText: currentChatThread()?.draft || ""
+    property string chatQuotedMessage: currentChatThread()?.quote || ""
+    property bool chatActivityExpanded: currentChatThread()?.activityExpanded !== false
     property var clockState: ({})
     property string activeJobId: ""
     property real jobHeartbeat: 0
@@ -34,6 +38,13 @@ QtObject {
     signal messageReceived(string role, string text, string kind)
     signal activityReceived(string stage, string message, var details)
     signal jobUpdated(string jobId, string state, var details)
+
+    property FileView chatThreadsFile: FileView {
+        path: assistant.chatThreadsPath
+        atomicWrites: true
+        blockLoading: true
+        onLoaded: assistant.loadChatThreads()
+    }
 
     property FileView historyFile: FileView {
         path: assistant.historyPath
@@ -66,10 +77,11 @@ QtObject {
                 try {
                     const msg = JSON.parse(line);
                     assistant.runtimeConnected = true;
+                    const eventThreadId = String(msg.thread_id || assistant.activeThreadId || "default");
                     if (msg.event === "error") {
                         const errText = msg.error || msg.message || "Voice engine error";
-                        assistant.rememberChatMessage("error", errText, "error");
-                        assistant.messageReceived("error", errText, "error");
+                        if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("error", errText, "error");
+                        else assistant.rememberChatMessageForThread(eventThreadId, "error", errText, "error");
                         if (errText !== "Runtime is busy") {
                             assistant.micLevel = 0.0;
                             assistant.appendHistory("error", errText);
@@ -93,8 +105,8 @@ QtObject {
                             const utterance = msg.transcript || msg.user_text || msg.text;
                             if (utterance) {
                                 assistant.lastUserUtterance = String(utterance).trim();
-                                assistant.rememberChatMessage("user", assistant.lastUserUtterance, "request");
-                                assistant.messageReceived("user", assistant.lastUserUtterance, "request");
+                                if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("user", assistant.lastUserUtterance, "request");
+                                else assistant.rememberChatMessageForThread(eventThreadId, "user", assistant.lastUserUtterance, "request");
                             }
                         }
                     } else if (msg.event === "progress") {
@@ -103,6 +115,12 @@ QtObject {
                         assistant.activity = assistant.activity.concat([{
                             stage: stage, message: activityText, timestamp: Date.now(), job_id: String(msg.job_id || "")
                         }]).slice(-40);
+                        const thread = (assistant.chatThreads || []).find((item) => item.id === eventThreadId);
+                        if (thread) {
+                            assistant.chatThreads = (assistant.chatThreads || []).map((item) => item.id === eventThreadId
+                                ? Object.assign({}, item, {activity: (item.activity || []).concat([{stage: stage, activityText: activityText}]).slice(-40), updatedAt: Date.now()}) : item);
+                            assistant.persistChatThreads();
+                        }
                         if (msg.job_id) {
                             assistant.activeJobId = String(msg.job_id);
                             assistant.jobHeartbeat = Date.now() / 1000;
@@ -115,8 +133,8 @@ QtObject {
                         assistant.jobHeartbeat = Date.now() / 1000;
                         assistant.jobUpdated(jid, String(msg.state || ""), msg);
                     } else if (msg.event === "proactive") {
-                        assistant.rememberChatMessage("assistant", msg.text || "", "proactive");
-                        assistant.messageReceived("assistant", msg.text || "", "proactive");
+                        if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", msg.text || "", "proactive");
+                        else assistant.rememberChatMessageForThread(eventThreadId, "assistant", msg.text || "", "proactive");
                         assistant.lastText = msg.text || "";
                         assistant.runCmd(["notify-send", "REPLICA // OBSERVER", msg.text || "Системное предупреждение"]);
                         assistant.appendHistory("proactive", msg.text || "Системное предупреждение");
@@ -133,8 +151,8 @@ QtObject {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
                         if (result.intent || result.text) {
-                            assistant.rememberChatMessage("assistant", result.text || "", result.intent || "reply");
-                            assistant.messageReceived("assistant", result.text || "", result.intent || "reply");
+                            if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", result.text || "", result.intent || "reply");
+                            else assistant.rememberChatMessageForThread(eventThreadId, "assistant", result.text || "", result.intent || "reply");
                             assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
                             assistant.executeIntent(result);
                         }
@@ -142,7 +160,8 @@ QtObject {
                         const utterance = msg.user_text || msg.transcript || msg.text;
                         if (utterance) assistant.lastUserUtterance = String(utterance).trim();
                         assistant.lastText = msg.text || "";
-                        assistant.rememberChatMessage("assistant", msg.text || "", "interview");
+                        if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", msg.text || "", "interview");
+                        else assistant.rememberChatMessageForThread(eventThreadId, "assistant", msg.text || "", "interview");
                         assistant.appendHistory("interview", msg.text || "Уточнение");
                     }
                     assistant.flushPendingCommands();
@@ -174,6 +193,89 @@ QtObject {
 
     Component.onCompleted: startRuntimeClient()
 
+    function newThreadId(): string {
+        return "thread-" + Date.now() + "-" + Math.floor(Math.random() * 1000000);
+    }
+
+    function normalizeThread(raw: var): var {
+        const item = raw && typeof raw === "object" ? raw : {};
+        return {
+            id: String(item.id || newThreadId()),
+            title: String(item.title || "Новый чат"),
+            createdAt: Number(item.createdAt || Date.now()),
+            updatedAt: Number(item.updatedAt || item.createdAt || Date.now()),
+            messages: Array.isArray(item.messages) ? item.messages.slice(-80) : [],
+            draft: String(item.draft || ""),
+            quote: String(item.quote || ""),
+            activity: Array.isArray(item.activity) ? item.activity.slice(-40) : [],
+            activityExpanded: item.activityExpanded !== false,
+            background: Boolean(item.background)
+        };
+    }
+
+    function currentChatThread(): var {
+        if (!Array.isArray(chatThreads) || chatThreads.length === 0) return null;
+        return chatThreads.find((thread) => thread.id === activeThreadId) || chatThreads[0];
+    }
+
+    function loadChatThreads(): void {
+        let parsed = [];
+        try { parsed = JSON.parse(chatThreadsFile.text()); } catch (e) {}
+        chatThreads = (Array.isArray(parsed) ? parsed : []).map(normalizeThread);
+        if (chatThreads.length === 0) {
+            chatThreads = [normalizeThread({title: "Новый чат"})];
+        }
+        if (!chatThreads.some((thread) => thread.id === activeThreadId)) activeThreadId = chatThreads[0].id;
+        syncLegacyChatProperties();
+    }
+
+    function persistChatThreads(): void {
+        if (!chatThreadsFile) return;
+        chatThreadsFile.setText(JSON.stringify(chatThreads, null, 2) + "\n");
+    }
+
+    function syncLegacyChatProperties(): void {
+        const thread = currentChatThread();
+        chatMessages = thread ? thread.messages : [];
+        chatDraftText = thread ? thread.draft : "";
+        chatQuotedMessage = thread ? thread.quote : "";
+        chatActivityExpanded = thread ? thread.activityExpanded !== false : true;
+    }
+
+    function createChatThread(title: string): string {
+        const thread = normalizeThread({title: String(title || "").trim() || "Новый чат"});
+        chatThreads = [thread].concat(chatThreads || []).slice(0, 50);
+        activeThreadId = thread.id;
+        syncLegacyChatProperties();
+        persistChatThreads();
+        return thread.id;
+    }
+
+    function switchChatThread(threadId: string): void {
+        const thread = (chatThreads || []).find((item) => item.id === threadId);
+        if (!thread) return;
+        activeThreadId = thread.id;
+        syncLegacyChatProperties();
+    }
+
+    function deleteChatThread(threadId: string): void {
+        if (!threadId || !Array.isArray(chatThreads)) return;
+        chatThreads = chatThreads.filter((thread) => thread.id !== threadId);
+        if (chatThreads.length === 0) chatThreads = [normalizeThread({title: "Новый чат"})];
+        if (!chatThreads.some((thread) => thread.id === activeThreadId)) activeThreadId = chatThreads[0].id;
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
+    function updateChatThread(patch: var): void {
+        const id = activeThreadId || currentChatThread()?.id;
+        if (!id || !patch || typeof patch !== "object") return;
+        chatThreads = (chatThreads || []).map((thread) => thread.id === id
+            ? Object.assign({}, thread, patch, {updatedAt: Date.now()}) : thread);
+        syncLegacyChatProperties();
+        persistChatThreads();
+    }
+
     function historyText(value: var, fallback: string): string {
         const text = value === undefined || value === null ? "" : String(value).trim();
         return text && text !== "undefined" ? text : fallback;
@@ -193,9 +295,19 @@ QtObject {
     }
 
     function rememberChatMessage(role: string, text: string, kind: string): void {
+        rememberChatMessageForThread(activeThreadId, role, text, kind);
+    }
+
+    function rememberChatMessageForThread(threadId: string, role: string, text: string, kind: string): void {
         const clean = historyText(text, "");
         if (!clean) return;
-        chatMessages = chatMessages.concat([{role: role, msgText: clean, kind: kind || ""}]).slice(-60);
+        const thread = (chatThreads || []).find((item) => item.id === threadId);
+        if (!thread) return;
+        chatThreads = (chatThreads || []).map((item) => item.id === threadId
+            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || ""}]).slice(-80), updatedAt: Date.now()})
+            : item);
+        if (threadId === activeThreadId) syncLegacyChatProperties();
+        persistChatThreads();
     }
 
     function startRuntimeClient(): void {
@@ -219,6 +331,7 @@ QtObject {
         if (extra && typeof extra === "object") {
             for (const key in extra) command[key] = extra[key];
         }
+        if (cmd === "text_input" && !command.thread_id && activeThreadId) command.thread_id = activeThreadId;
         const message = JSON.stringify(command) + "\n";
         if (!runtimeConnected) {
             if (cmd === "cancel") pendingCommands = [];

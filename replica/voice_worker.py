@@ -85,11 +85,38 @@ fast_llm_proc = None
 llm_enabled = False
 
 chat_history = []
+chat_histories: dict[str, list] = {}
+active_thread_id = "default"
 cancel_event = threading.Event()
 JOB_ROOT = os.path.join(STATE_DIR, "jobs")
 _job_lock = threading.Lock()
 _job_threads: dict[str, threading.Thread] = {}
 _job_cancel: dict[str, threading.Event] = {}
+
+
+def activate_thread(thread_id: str | None, seed_history: list | None = None) -> None:
+    """Select the model context for a UI chat thread.
+
+    The runtime is single request at a time, so keeping a small in-process map
+    preserves independent contexts without changing the architect API.
+    """
+    global active_thread_id, chat_history
+    next_id = str(thread_id or "default")[:160]
+    if active_thread_id != next_id:
+        chat_histories[active_thread_id] = list(chat_history)
+        active_thread_id = next_id
+        chat_history = list(chat_histories.get(next_id, []))
+    if seed_history and not chat_history and not chat_histories.get(next_id):
+        chat_history = [
+            {"role": str(item.get("role")), "content": str(item.get("msgText") or item.get("content") or "")}
+            for item in seed_history[-80:]
+            if isinstance(item, dict) and item.get("role") in {"user", "assistant"} and str(item.get("msgText") or item.get("content") or "").strip()
+        ]
+        chat_histories[next_id] = list(chat_history)
+
+
+def persist_active_thread() -> None:
+    chat_histories[active_thread_id] = list(chat_history)
 
 
 def _job_status_path(job_id: str) -> str:

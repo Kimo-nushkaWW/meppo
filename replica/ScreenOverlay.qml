@@ -73,8 +73,8 @@ PanelWindow {
         ? win.savedWindowGeometry[win.currentWindowId]
         : null
 
-    readonly property real defaultWidth: win.activeModule ? Math.max(win.activeModule.w, win.mode === "chat" ? 500 : 440) : 450
-    readonly property real defaultHeight: win.activeModule ? Math.max(win.activeModule.h, win.mode === "chat" ? 520 : (win.mode === "launcher" ? 480 : 420)) : 255
+    readonly property real defaultWidth: win.activeModule ? Math.max(win.activeModule.w, win.mode === "chat" ? 760 : 440) : 450
+    readonly property real defaultHeight: win.activeModule ? Math.max(win.activeModule.h, win.mode === "chat" ? 720 : (win.mode === "launcher" ? 480 : 420)) : 255
 
     property real customWidth: currentGeom && currentGeom.w ? currentGeom.w : defaultWidth
     property real customHeight: currentGeom && currentGeom.h ? currentGeom.h : defaultHeight
