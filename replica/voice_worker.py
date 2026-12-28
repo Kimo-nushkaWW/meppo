@@ -948,11 +948,11 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     summary += " Модуль архитектора перезагружен!"
                 task = item.get("_continuation_task")
                 depth = item.get("_continuation_depth", 0)
-                if task and isinstance(depth, int) and depth < 3:
+                plan = [str(s).strip() for s in (item.get("_continuation_plan") or []) if str(s).strip()]
+                if task and plan and isinstance(depth, int) and depth < 3:
                     applied_steps = list(item.get("_applied_steps") or [])
                     if item.get("desc"):
                         applied_steps.append(item["desc"])
-                    plan = item.get("_continuation_plan") or []
                     if plan and all(str(step).strip() in {str(done).strip() for done in applied_steps} for step in plan):
                         return {"intent": "reply", "text": "Остановила continuation: все пункты `_continuation_plan` уже отмечены применёнными."}
                     diff_fingerprints = list(item.get("_applied_diff_fingerprints") or [])
