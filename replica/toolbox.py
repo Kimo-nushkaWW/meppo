@@ -290,7 +290,7 @@ def preview_artifact(path: object) -> dict[str, object]:
     if target is None:
         return {"ok": False, "error": "Артефакт должен находиться в репозитории или state Replica."}
     mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    if mime == "image/svg+xml":
+    if mime == "image/svg+xml" or target.suffix.casefold() == ".svg":
         try:
             ET.parse(target)
         except (OSError, ET.ParseError) as error:
@@ -300,7 +300,7 @@ def preview_artifact(path: object) -> dict[str, object]:
     size = target.stat().st_size
     if size <= 0 or size > MAX_FILE_BYTES:
         return {"ok": False, "error": "Изображение пустое или больше 16 MiB."}
-    preview_uri = _rasterize_svg_preview(target) if mime == "image/svg+xml" else "file://" + str(target)
+    preview_uri = _rasterize_svg_preview(target) if (mime == "image/svg+xml" or target.suffix.casefold() == ".svg") else "file://" + str(target)
     return {"ok": True, "attachment": {"path": str(target), "name": target.name, "mime": mime, "size": size, "preview": preview_uri}}
 
 
@@ -341,7 +341,7 @@ def preview_artifact_content(name: object, content: object, mime: str = "") -> d
         except OSError:
             pass
         return {"ok": False, "error": "Артефакт пустой или больше 16 MiB."}
-    preview_uri = _rasterize_svg_preview(target) if resolved_mime == "image/svg+xml" else "file://" + str(target)
+    preview_uri = _rasterize_svg_preview(target) if (resolved_mime == "image/svg+xml" or suffix == ".svg") else "file://" + str(target)
     return {"ok": True, "attachment": {"path": str(target), "name": filename, "mime": resolved_mime, "size": size, "preview": preview_uri}}
 
 

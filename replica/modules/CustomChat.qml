@@ -363,7 +363,7 @@ ColumnLayout {
                         role: String(model.role || "assistant")
                         kind: String(model.kind || "reply")
                         timestamp: String(model.timestamp || "")
-                        attachments: model.attachments || []
+                        attachments: { const raw = model.attachments; if (!raw) return []; if (Array.isArray(raw)) return raw; const out = []; for (let i = 0; i < raw.count; i++) { const it = raw.get(i); out.push({path: String(it.path || ""), name: String(it.name || "attachment"), mime: String(it.mime || ""), preview: String(it.preview || it.path || "")}); } return out; }
                         messageText: String(model.msgText || "")
                         onCopyRequested: root.copyText(messageText)
                         onQuoteRequested: root.quotedMessage = messageText
