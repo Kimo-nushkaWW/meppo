@@ -82,6 +82,19 @@ ColumnLayout {
             preview: String(a.preview || "")
         }))
     }
+    function plainActivity(raw) {
+        if (!raw) return []
+        const list = Array.isArray(raw) ? raw : (typeof raw.count === "number" ? Array.from({length: raw.count}, (_, idx) => raw.get(idx)) : [])
+        return list.filter((a) => a && typeof a === "object").map((a) => ({
+            stage: String(a.stage || "step"),
+            activityText: String(a.activityText || ""),
+            detail: String(a.detail || ""),
+            duration: Number(a.duration || 0),
+            step: Number(a.step || 0),
+            timestamp: Number(a.timestamp || 0),
+            job_id: String(a.job_id || "")
+        }))
+    }
     function activityDetail(details) {
         const item = details || {}
         const explicit = String(item.detail || item.summary || "").trim()
@@ -117,7 +130,7 @@ ColumnLayout {
                 kind: String(item.kind || "reply"),
                 timestamp: String(item.timestamp || ""),
                 attachments: root.plainAttachments(item.attachments),
-                activity: item.activity || []
+                activity: root.plainActivity(item.activity)
             })
         }
         return result

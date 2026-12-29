@@ -70,7 +70,7 @@ ColumnLayout {
                 + "    out = '/tmp/replica-clip-' + entry_id + '.' + ext\n"
                 + "    if not os.path.isfile(out) or os.path.getsize(out) == 0:\n"
                 + "        try:\n"
-                + "            decoded = subprocess.run(['cliphist', 'decode'], input=(entry_id + '\\n').encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False)\n"
+                + "            decoded = subprocess.run(['cliphist', 'decode'], input=entry_id.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, check=False)\n"
                 + "            if decoded.returncode == 0: open(out, 'wb').write(decoded.stdout)\n"
                 + "        except (OSError, subprocess.SubprocessError): continue\n"
                 + "    if os.path.isfile(out) and os.path.getsize(out) > 0: print(entry_id)";
@@ -211,10 +211,11 @@ ColumnLayout {
             readonly property int tabIdx: delegateItem.modelData.indexOf("\t")
             readonly property string displayBody: delegateItem.tabIdx > 0 ? delegateItem.modelData.slice(delegateItem.tabIdx + 1) : delegateItem.modelData
             readonly property string imgSource: root.previewUrl(delegateItem.modelData)
+            readonly property bool isBinaryStub: /\[\[\s*binary data\b.*?\]\]/i.test(delegateItem.displayBody)
             readonly property bool matches: root.query === "" || delegateItem.displayBody.toLowerCase().indexOf(root.query.toLowerCase()) !== -1
 
             width: listView.width
-            height: delegateItem.matches ? (delegateItem.imgSource !== "" ? 76 : 38) : 0
+            height: delegateItem.matches ? (delegateItem.imgSource !== "" ? 180 : 38) : 0
             visible: delegateItem.matches
             color: delegateItem.ListView.isCurrentItem ? (root.theme.surface_container_high !== undefined ? root.theme.surface_container_high : "#2a263d") : (root.theme.surface_container !== undefined ? root.theme.surface_container : "#181b26")
             radius: 6
@@ -223,12 +224,14 @@ ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
+                anchors.topMargin: delegateItem.imgSource !== "" ? 8 : 0
+                anchors.bottomMargin: delegateItem.imgSource !== "" ? 8 : 0
                 spacing: 10
 
                 Image {
                     visible: delegateItem.imgSource !== ""
-                    Layout.preferredWidth: 96
-                    Layout.preferredHeight: 62
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true
                     cache: false
@@ -236,8 +239,9 @@ ColumnLayout {
                 }
 
                 Text {
+                    visible: delegateItem.imgSource === ""
                     Layout.fillWidth: true
-                    text: delegateItem.displayBody
+                    text: delegateItem.isBinaryStub ? "" : delegateItem.displayBody
                     color: root.theme.foreground !== undefined ? root.theme.foreground : "#ffffff"
                     font.family: "Monocraft"
                     font.pixelSize: 11

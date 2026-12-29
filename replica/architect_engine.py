@@ -612,9 +612,12 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         search_calls = 0
         search_repo = False
         clean_history_len = None
-        for step in range(100):
+        job_deadline = time.monotonic() + 240.0
+        for step in range(15):
             if active_cancel.is_set():
                 return {"intent": "cancelled"}, dialog_history
+            if time.monotonic() > job_deadline:
+                return {"intent": "reply", "text": "Остановила задачу по лимиту времени (4 мин) — сузь запрос или уточни, что проверить."}, dialog_history
             if hint_provider is not None:
                 try:
                     current_hint = str(hint_provider() or "").strip()

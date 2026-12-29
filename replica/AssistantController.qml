@@ -413,7 +413,7 @@ QtObject {
         if (!thread) return;
         const safeAttachments = Array.isArray(attachments) ? attachments.slice(-6) : [];
         chatThreads = (chatThreads || []).map((item) => item.id === threadId
-            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || "", attachments: safeAttachments}]).slice(-80), updatedAt: Date.now()})
+            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || "", attachments: safeAttachments, activity: []}]).slice(-80), updatedAt: Date.now()})
             : item);
         if (threadId === activeThreadId) syncLegacyChatProperties();
         persistChatThreads();
