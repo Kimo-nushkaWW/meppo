@@ -296,11 +296,26 @@ def _qml_diagnostics(snapshot, paths, cancel):
     diagnostics = Counter()
     results = json.loads(stdout)["files"]
     if len(results) != len(paths):
-        raise ValidationError("qmllint", "Не все QML-компоненты проверены.")
+        checked = {Path(item["filename"]).relative_to(snapshot) for item in results if item.get("filename")}
+        missing = [str(item) for item in paths if item not in checked]
+        detail = ", ".join(missing[:10]) or f"{len(results)}/{len(paths)}"
+        raise ValidationError("qmllint", f"Не все QML-компоненты проверены: {detail}")
     for result in results:
         path = Path(result["filename"]).relative_to(snapshot)
         for warning in result["warnings"]:
             message = warning["message"].replace(str(snapshot) + "/", "")
+            line = warning.get("line")
+            col = warning.get("column")
+            if isinstance(line, int) and line > 0:
+                loc = f"{line}:{col}" if isinstance(col, int) and col > 0 else f"{line}"
+                snippet = ""
+                try:
+                    src_lines = (snapshot / path).read_text(encoding="utf-8").splitlines()
+                    if line <= len(src_lines):
+                        snippet = f" | {src_lines[line - 1].strip()[:160]}"
+                except OSError:
+                    pass
+                message = f"line {loc}: {message}{snippet}"
             diagnostics[path, warning["id"], message] += 1
     return diagnostics
 

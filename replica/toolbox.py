@@ -153,7 +153,8 @@ def project_check(path: object = ".", profile: str = "auto", checks: list | None
     elif kind == "qml":
         qml_files = [str(item) for item in sorted(root.rglob("*.qml")) if ".git" not in item.parts][:80]
         if shutil.which("qmllint"):
-            commands.extend([["qmllint", "-E", item] for item in qml_files])
+            if qml_files:
+                commands.append(["qmllint", "-E", *qml_files])
         else:
             return {"ok": False, "profile": kind, "error": "qmllint не найден в PATH.", "checks": []}
     elif kind == "nix":

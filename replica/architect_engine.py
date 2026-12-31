@@ -952,7 +952,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 if invalid:
                     last_error = invalid
                     if repeated_failure("proposal", intent, invalid, previews):
-                        return {"intent": "reply", "text": f"Остановила зацикливание архитектора: {invalid[:240]}"}, dialog_history
+                        return {"intent": "reply", "text": f"Остановила зацикливание архитектора: {invalid[:600]}"}, dialog_history
                     messages += [{"role": "assistant", "content": raw},
                                  {"role": "user", "content": f"Проверка отклонила патч:\n{invalid}\nИсправь причину и представь новый патч целиком."}]
                     continue

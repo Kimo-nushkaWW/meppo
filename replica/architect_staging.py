@@ -149,13 +149,17 @@ def _validate_source(path: str, content: str) -> str:
         except ValueError as error:
             return f"Ошибка JSON: {error}"
         return ""
-    if extension == ".qml" and re.search(r"delegate\s*:\s*(?:Rectangle|Item|Row|Column|MouseArea)\s*\{[^{}]{0,400}Layout\.preferredHeight", content, re.S):
-        return "Ошибка QML: внутри delegate у ListView нельзя использовать Layout.preferredHeight (ListView игнорирует Layout.* и высота элементов станет 0). Используй явный height!"
     if extension == ".qml":
+        delegate_match = re.search(r"delegate\s*:\s*(?:Rectangle|Item|Row|Column|MouseArea)\s*\{[^{}]{0,400}Layout\.preferredHeight", content, re.S)
+        if delegate_match:
+            line_no = content.count("\n", 0, delegate_match.start()) + 1
+            return f"Ошибка QML (строка {line_no}): внутри delegate у ListView нельзя использовать Layout.preferredHeight (ListView игнорирует Layout.* и высота элементов станет 0). Используй явный height!"
         for comp_id in re.findall(r"\bComponent\s*\{\s*id\s*:\s*([a-z][A-Za-z0-9_]*)", content):
             tag = comp_id[0].upper() + comp_id[1:]
-            if re.search(rf"\b{tag}\s*\{{", content):
-                return f"Ошибка QML: Component {{ id: {comp_id} }} нельзя вызывать как тег {tag} {{ }} (он не является QML-типом). Используй inline-элемент, Repeater или Loader."
+            tag_match = re.search(rf"\b{tag}\s*\{{", content)
+            if tag_match:
+                line_no = content.count("\n", 0, tag_match.start()) + 1
+                return f"Ошибка QML (строка {line_no}): Component {{ id: {comp_id} }} нельзя вызывать как тег {tag} {{ }} (он не является QML-типом). Используй inline-элемент, Repeater или Loader."
     commands = {
         ".qml": ("qmllint", "-E"),
         ".kdl": ("niri", "validate", "-c"),

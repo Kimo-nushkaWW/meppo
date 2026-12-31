@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import Quickshell
 import QtQuick
 import QtQuick.Layouts
@@ -55,6 +56,7 @@ ColumnLayout {
     focus: true
 
     ListModel { id: messagesModel }
+    ListModel { id: approvalFilesModel }
     function currentThread() { return root.assistantController?.currentChatThread() || null }
     function stateLabel() {
         if (!root.connected) return "Offline"
@@ -214,25 +216,33 @@ ColumnLayout {
     function sendApproval(value) { root.sendText(value, [], composer.selectedModel, composer.selectedMode, false) }
     function approveSelected() {
         const files = []
-        for (let i = 0; i < approvalRepeater.count; i++) if (approvalRepeater.itemAt(i).checked) files.push(String(approvalRepeater.itemAt(i).text))
+        for (let i = 0; i < approvalFilesModel.count; i++) {
+            const item = approvalFilesModel.get(i);
+            if (item.checked) files.push(String(item.name));
+        }
         root.assistantController.sendCommand("approve_patch", "", {files: files})
-        if (approvalRepeater.count === 0 || files.length) root.sendApproval("yes")
+        if (approvalFilesModel.count === 0 || files.length) root.sendApproval("yes")
     }
 
     Timer { id: undoTimer; interval: 6000; repeat: false; onTriggered: root.undoThreadId = "" }
 
-    Popup {
-        id: hintPopup
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(root.width - 24, 420)
-        modal: true
-        padding: 12
-        background: Rectangle { color: root.theme.surface; border.color: root.theme.outline; radius: 8 }
-        ColumnLayout {
-            anchors.fill: parent
-            Text { text: "Add a correction to the active background task"; color: root.theme.foreground; font.pixelSize: 10; Layout.fillWidth: true }
-            TextArea { id: hintInput; Layout.fillWidth: true; Layout.preferredHeight: 80; color: root.theme.foreground; placeholderText: "Tell the agent what to adjust…"; placeholderTextColor: root.theme.muted; background: Rectangle { radius: 6; color: root.theme.surface_container; border.width: hintInput.activeFocus ? 1 : 0; border.color: root.theme.primary } }
-            ChatButton { theme: root.theme; text: "Send hint"; Layout.alignment: Qt.AlignRight; onClicked: { root.assistantController.sendCommand("job_hint", hintInput.text, {job_id: root.activeJobId, hint: hintInput.text}); hintInput.clear(); hintPopup.close() } }
+    Item {
+        Layout.preferredWidth: 0
+        Layout.preferredHeight: 0
+        Popup {
+            id: hintPopup
+            parent: Overlay.overlay
+            anchors.centerIn: parent
+            implicitWidth: Math.min(root.width - 24, 420)
+            modal: true
+            padding: 12
+            background: Rectangle { color: root.theme.surface; border.color: root.theme.outline; radius: 8 }
+            ColumnLayout {
+                anchors.fill: parent
+                Text { text: "Add a correction to the active background task"; color: root.theme.foreground; font.pixelSize: 10; Layout.fillWidth: true }
+                TextArea { id: hintInput; Layout.fillWidth: true; Layout.preferredHeight: 80; color: root.theme.foreground; placeholderText: "Tell the agent what to adjust…"; placeholderTextColor: root.theme.muted; background: Rectangle { radius: 6; color: root.theme.surface_container; border.width: hintInput.activeFocus ? 1 : 0; border.color: root.theme.primary } }
+                ChatButton { theme: root.theme; text: "Send hint"; Layout.alignment: Qt.AlignRight; onClicked: { root.assistantController.sendCommand("job_hint", hintInput.text, {job_id: root.activeJobId, hint: hintInput.text}); hintInput.clear(); hintPopup.close() } }
+            }
         }
     }
 
@@ -273,30 +283,32 @@ ColumnLayout {
                     clip: true
                     model: root.visibleThreads
                     delegate: Rectangle {
+                        id: threadDelegate
                         required property var modelData
+                        required property int index
                         property bool rowHovered: false
                         width: threadList.width
                         height: 42
                         radius: 6
-                        color: modelData.id === root.assistantController?.activeThreadId ? root.theme.surface_container_high : (rowHovered ? root.theme.surface : "transparent")
+                        color: threadDelegate.modelData.id === root.assistantController?.activeThreadId ? root.theme.surface_container_high : (rowHovered ? root.theme.surface : "transparent")
                         Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                         HoverHandler { onHoveredChanged: parent.rowHovered = hovered }
                         RowLayout {
                             anchors.fill: parent
                             anchors.margins: 7
                             spacing: 5
-                            Text { visible: modelData.pinned; text: "★"; color: root.theme.tertiary; font.pixelSize: 11 }
+                            Text { visible: threadDelegate.modelData.pinned; text: "★"; color: root.theme.tertiary; font.pixelSize: 11 }
                             Text {
                                 Layout.fillWidth: true
-                                text: modelData.title || "New chat"
+                                text: threadDelegate.modelData.title || "New chat"
                                 color: root.theme.foreground
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
-                                MouseArea { anchors.fill: parent; onClicked: root.switchThread(modelData.id); onDoubleClicked: root.editingThreadId = modelData.id }
+                                MouseArea { anchors.fill: parent; onClicked: root.switchThread(threadDelegate.modelData.id); onDoubleClicked: root.editingThreadId = threadDelegate.modelData.id }
                             }
-                            Text { text: root.stamp(modelData.updatedAt); color: root.theme.muted; font.pixelSize: 9; font.family: "monospace" }
-                            ChatToolButton { theme: root.theme; text: modelData.archived ? "↩" : "⌑"; onClicked: modelData.archived ? root.assistantController.restoreChatThread(modelData.id) : root.assistantController.archiveChatThread(modelData.id) }
-                            ChatToolButton { theme: root.theme; text: "×"; onClicked: root.deleteThread(modelData.id) }
+                            Text { text: root.stamp(threadDelegate.modelData.updatedAt); color: root.theme.muted; font.pixelSize: 9; font.family: "monospace" }
+                            ChatToolButton { theme: root.theme; text: threadDelegate.modelData.archived ? "↩" : "⌑"; onClicked: threadDelegate.modelData.archived ? root.assistantController.restoreChatThread(threadDelegate.modelData.id) : root.assistantController.archiveChatThread(threadDelegate.modelData.id) }
+                            ChatToolButton { theme: root.theme; text: "×"; onClicked: root.deleteThread(threadDelegate.modelData.id) }
                         }
                     }
                 }
@@ -348,22 +360,26 @@ ColumnLayout {
                     delegate: ChatMessageBubble {
                         id: messageBubble
                         required property var model
+                        required property int index
                         opacity: 0
                         Component.onCompleted: appear.start()
                         NumberAnimation { id: appear; target: messageBubble; property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
                         theme: root.theme
-                        role: String(model.role || "assistant")
-                        kind: String(model.kind || "reply")
-                        timestamp: String(model.timestamp || "")
-                        attachments: { const raw = model.attachments; if (!raw) return []; if (Array.isArray(raw)) return raw; const out = []; for (let i = 0; i < raw.count; i++) { const it = raw.get(i); out.push({path: String(it.path || ""), name: String(it.name || "attachment"), mime: String(it.mime || ""), preview: String(it.preview || it.path || "")}); } return out; }
+                        role: String(messageBubble.model.role || "assistant")
+                        kind: String(messageBubble.model.kind || "reply")
+                        timestamp: String(messageBubble.model.timestamp || "")
+                        attachments: { const raw = messageBubble.model.attachments; if (!raw) return []; if (Array.isArray(raw)) return raw; const out = []; for (let i = 0; i < raw.count; i++) { const it = raw.get(i); out.push({path: String(it.path || ""), name: String(it.name || "attachment"), mime: String(it.mime || ""), preview: String(it.preview || it.path || "")}); } return out; }
                         activity: messageBubble.model.activity || []
-                        messageText: String(model.msgText || "")
+                        activityExpanded: root.activityExpanded
+                        messageText: String(messageBubble.model.msgText || "")
                         onCopyRequested: root.copyText(messageText)
                         onQuoteRequested: root.quotedMessage = messageText
                         onRetryRequested: root.sendText(messageText, [], composer.selectedModel, composer.selectedMode, false)
                         onEditRequested: composer.setText(messageText)
                         onApplyRequested: root.sendApproval("yes")
                         onRejectRequested: root.sendApproval("no")
+                        onCancelRequested: root.assistantController.sendCommand("cancel", "")
+                        onActivityToggleRequested: root.activityExpanded = !root.activityExpanded
                     }
                     onCountChanged: Qt.callLater(() => chatList.positionViewAtEnd())
                     onHeightChanged: Qt.callLater(() => chatList.positionViewAtEnd())
@@ -384,9 +400,12 @@ ColumnLayout {
                                 width: 150
                                 height: 30
                                 radius: 7
+                                id: suggestionDelegate
+                                required property var modelData
+                                required property int index
                                 color: root.theme.surface_container_high
-                                Text { anchors.centerIn: parent; text: modelData; color: root.theme.primary; font.pixelSize: 8 }
-                                MouseArea { anchors.fill: parent; onClicked: root.sendText(modelData, [], composer.selectedModel, composer.selectedMode, false) }
+                                Text { anchors.centerIn: parent; text: suggestionDelegate.modelData; color: root.theme.primary; font.pixelSize: 8 }
+                                MouseArea { anchors.fill: parent; onClicked: root.sendText(suggestionDelegate.modelData, [], composer.selectedModel, composer.selectedMode, false) }
                             }
                         }
                     }
@@ -433,7 +452,20 @@ ColumnLayout {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     spacing: 3
-                    Repeater { id: approvalRepeater; model: root.assistantController?.confirmation?.files || []; delegate: ChatCheckBox { theme: root.theme; text: modelData; checked: true; font.pixelSize: 8 } }
+                    Repeater {
+                        id: approvalRepeater
+                        model: approvalFilesModel
+                        delegate: ChatCheckBox {
+                            id: approvalDelegate
+                            required property var modelData
+                            required property int index
+                            theme: root.theme
+                            text: approvalDelegate.modelData.name
+                            checked: approvalDelegate.modelData.checked
+                            font.pixelSize: 8
+                            onCheckedChanged: approvalFilesModel.setProperty(approvalDelegate.index, "checked", checked)
+                        }
+                    }
                     Text { text: root.assistantController?.confirmation?.description || "Replica wants to perform a protected action."; color: root.theme.muted; font.pixelSize: 8; wrapMode: Text.Wrap; width: parent.width }
                     Row {
                         spacing: 6
@@ -441,14 +473,16 @@ ColumnLayout {
                         Repeater {
                             model: root.assistantController?.confirmation?.attachments || []
                             delegate: Rectangle {
+                                id: confirmAttachmentDelegate
+                                required property var modelData
                                 width: 150
                                 height: 82
                                 radius: 5
                                 color: root.theme.surface
                                 border.width: 1
                                 border.color: root.theme.outline
-                                Image { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: label.top; anchors.margins: 3; source: modelData.preview || modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
-                                Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 4; text: modelData.name || "preview"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
+                                Image { anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: label.top; anchors.margins: 3; source: confirmAttachmentDelegate.modelData.preview || confirmAttachmentDelegate.modelData.path || ""; fillMode: Image.PreserveAspectFit; asynchronous: true }
+                                Text { id: label; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 4; text: confirmAttachmentDelegate.modelData.name || "preview"; color: root.theme.foreground; font.pixelSize: 8; elide: Text.ElideMiddle }
                             }
                         }
                     }
@@ -478,8 +512,17 @@ ColumnLayout {
         }
     }
 
+    function updateApprovalModel() {
+        approvalFilesModel.clear();
+        const files = root.assistantController?.confirmation?.files || [];
+        for (let i = 0; i < files.length; i++) {
+            approvalFilesModel.append({name: String(files[i]), checked: true});
+        }
+    }
+
     Connections {
         target: root.assistantController
+        function onConfirmationChanged() { root.updateApprovalModel() }
         function onActiveThreadIdChanged() {
             root.restorePanelState()
             root.approvalVisibility = root.awaitingConfirmation ? 1 : 0
@@ -512,18 +555,16 @@ ColumnLayout {
             
             if (targetIdx !== -1) {
                 let last = messagesModel.get(targetIdx)
-                const rawAct = last.activity
-                let act = []
-                if (rawAct && typeof rawAct.count === "number") {
-                    for (let i = 0; i < rawAct.count; i++) {
-                        const it = rawAct.get(i)
-                        act.push({stage: String(it.stage || "step"), activityText: String(it.activityText || ""), details: String(it.details || "")})
-                    }
-                } else if (Array.isArray(rawAct)) {
-                    act = rawAct.slice()
+                let actModel = last.activity
+                if (actModel && typeof actModel.append === "function") {
+                    actModel.append(entry)
+                } else {
+                    // Fallback for unexpected types, though ListModel usually wraps nested arrays
+                    let act = []
+                    if (Array.isArray(actModel)) act = actModel.slice()
+                    act.push(entry)
+                    messagesModel.setProperty(targetIdx, "activity", act)
                 }
-                act.push(entry)
-                messagesModel.setProperty(targetIdx, "activity", act)
             } else {
                 messagesModel.append({
                     role: "assistant", 
