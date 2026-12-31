@@ -612,12 +612,15 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
         search_calls = 0
         search_repo = False
         clean_history_len = None
-        job_deadline = time.monotonic() + 240.0
-        for step in range(15):
+        max_steps = 50
+        job_deadline = time.monotonic() + 600.0
+        for step in range(max_steps):
             if active_cancel.is_set():
                 return {"intent": "cancelled"}, dialog_history
             if time.monotonic() > job_deadline:
-                return {"intent": "reply", "text": "Остановила задачу по лимиту времени (4 мин) — сузь запрос или уточни, что проверить."}, dialog_history
+                break
+            if step == max_steps - 3:
+                messages.append({"role": "user", "content": "Осталось 3 шага до лимита сессии — заверши чтение и выдай финальный reply или propose_config."})
             if hint_provider is not None:
                 try:
                     current_hint = str(hint_provider() or "").strip()
@@ -1030,7 +1033,19 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 ]
                 continue
             return parsed, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
-        prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Правка отклонена"
-        return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'не хватило шагов для сборки патча'})."}, []
+        messages.append({"role": "user", "content": "Дальнейший вызов инструментов в этой сессии закрыт. На основе уже собранных данных сразу дай точный итоговый ответ (intent: reply) или готовый патч (intent: propose_config)."})
+        raw_final, _, _ = _request_cloud_pool(messages, 0.15, providers, max_steps, active_cancel, model_override=model_override if model_override and model_override != "Auto" else "Auto")
+        if raw_final and "{" in raw_final and "}" in raw_final:
+            try:
+                final_parsed, _ = json.JSONDecoder().raw_decode(raw_final[raw_final.find("{"):raw_final.rfind("}") + 1])
+                if isinstance(final_parsed, dict) and isinstance(final_parsed.get("intent"), str):
+                    if final_parsed["intent"] in {"final", "answer", "message", "reply"} and str(final_parsed.get("text") or "").strip():
+                        return {"intent": "reply", "text": str(final_parsed["text"]).strip()}, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw_final}]
+                    if final_parsed["intent"] == "propose_config":
+                        return final_parsed, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw_final}]
+            except Exception:
+                pass
+        prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Не удалось завершить сборку ответа"
+        return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'достигнут предел итераций'})."}, []
     except Exception as error:
         return {"intent": "reply", "text": f"Ошибка архитектора: {error}"}, dialog_history
