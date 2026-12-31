@@ -49,10 +49,12 @@
     "ui.diagnostic.staticcheck": true
   },
   "go.lintTool": "golangci-lint",
-  "go.lintFlags": [
-    "--fast"
-  ],
+  "go.lintFlags": [],
   "go.useLanguageServer": true,
+  "go.alternateTools": {
+    "gopls": "/etc/profiles/per-user/kimo/bin/gopls",
+    "go": "/etc/profiles/per-user/kimo/bin/go"
+  },
   "[go]": {
     "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {
