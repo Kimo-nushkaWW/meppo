@@ -54,10 +54,10 @@
   #PROGRAMS
   #steam
   programs.steam = {
-    enable = true;
-    gamescopeSession.enable = true;
+    enable = (hostName == "sicily");
+    gamescopeSession.enable = (hostName == "sicily");
   };
-  programs.gamescope.enable = true;
+  programs.gamescope.enable = (hostName == "sicily");
 
   #qylock
   programs.qylock = {

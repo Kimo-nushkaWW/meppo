@@ -1,4 +1,4 @@
-{...}: {
+{hostName, ...}: {
   imports = [
     ./dev.nix
     ./browsers.nix
@@ -7,6 +7,5 @@
     ./kitty.nix
     ./shell.nix
     ./soc-media.nix
-    ./gaming.nix
-  ];
+  ] ++ (if hostName == "sicily" then [ ./gaming.nix ] else []);
 }

@@ -17,10 +17,10 @@
 
   hardware.graphics = {
     enable = true;
-    enable32Bit = true;
+    enable32Bit = (hostName == "sicily");
   };
 
-  programs.gamemode.enable = true;
+  programs.gamemode.enable = (hostName == "sicily");
 
   services.lact.enable = (hostName == "sicily");
 
