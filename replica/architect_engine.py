@@ -364,7 +364,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     detail = str(error.reason)
                 error_text = (detail or str(error.reason)).lower()
                 if error.code == 429:
-                    if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "limit: 0", "exceeded your current quota")):
+                    if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "rpd", "limit: 0")) and "per minute" not in error_text:
                         with _SLOT_LOCK:
                             _SLOT_COOLDOWNS[slot] = time.monotonic() + _daily_retry_delay(error, error_text)
                         _save_slot_cooldowns()
