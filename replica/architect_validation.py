@@ -80,7 +80,9 @@ def validate_investigation(user_text, changes, evidence=None):
         added_parts.extend(line[2:] for line in diff_lines if line.startswith("+ "))
     added = "\n".join(added_parts)
     new_text = "\n".join(new_parts)
-    system_task = bool(_SYSTEM_MARKERS.search(task))
+    nix_only = bool(changes) and all(Path(path).suffix == ".nix" for _, path, _, _ in changes)
+    has_build_log = bool(re.search(r"(?:cannot find -l|returned non-zero exit status|Traceback \(most recent call last\)|error: Cannot build)", task))
+    system_task = bool(_SYSTEM_MARKERS.search(task)) and not nix_only and not has_build_log
     if re.search(r"\btry\s*:", added, re.IGNORECASE) and re.search(r"\bexcept\b", added, re.IGNORECASE) and not _MUTATION_MARKERS.search(added):
         return "Анти-костыль: добавлен try/except без изменения операции записи, переключения или системного вызова. Исправь первопричину и сохрани рабочую ветку обработки."
     if system_task and _READ_MARKERS.search(added) and not _MUTATION_MARKERS.search(added):
