@@ -930,9 +930,9 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 staged = item.get("_staged_list", [])
                 if "_selected_files" in item:
                     selected_files = set(item.get("_selected_files") or [])
-                    repo_root = os.path.abspath(architect_engine._cfg("REPO_DIR", architect_engine.REPO_DIR))
+                    repo_root = os.path.realpath(architect_engine._cfg("REPO_DIR", architect_engine.REPO_DIR))
                     def _matches_selected(path_str: str) -> bool:
-                        abs_p = os.path.abspath(path_str)
+                        abs_p = os.path.realpath(path_str)
                         rel_p = os.path.relpath(abs_p, repo_root) if os.path.commonpath([repo_root, abs_p]) == repo_root else abs_p
                         return path_str in selected_files or abs_p in selected_files or rel_p in selected_files or os.path.basename(abs_p) in selected_files
                     staged = [entry for entry in staged if _matches_selected(str(entry[1]))]
