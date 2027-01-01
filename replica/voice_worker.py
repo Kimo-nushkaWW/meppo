@@ -767,7 +767,6 @@ def request_confirmation(item: dict, text: str) -> dict:
     if cancel_event.is_set():
         return {"intent": "cancelled"}
     pending_item = item
-    chat_history = []
     changes = item.get("_changes") or []
     files = [str(change.get("file")) for change in changes if isinstance(change, dict) and change.get("file")]
     confirmation = {
@@ -905,7 +904,6 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
             if item is None or cancel_event.is_set():
                 return {"intent": "cancelled"}
             pending_item = None
-            chat_history = []
             reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             p_intent = item.get("intent")
@@ -1062,7 +1060,6 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     f"Пользователь отменил действие '{pending.get('intent', 'неизвестно')}'."
                 )
             pending_item = None
-            chat_history = []
             reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             return {"intent": "reply", "text": "Действие отменено, ошибка учтена в опыте."}
@@ -1077,7 +1074,6 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 )
             details = json.dumps({k: v for k, v in pending.items() if not k.startswith("_")}, ensure_ascii=False)[:500]
             pending_item = None
-            chat_history = []
             reset_interview()
             send_event("confirmation_required", awaiting_confirmation=False)
             return delegate_to_architect(
