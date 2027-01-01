@@ -7,4 +7,8 @@
     name = "Bibata-Modern-Classic";
     size = 24;
   };
+
+  home.packages = with pkgs; [
+    qbittorrent
+  ];
 }
