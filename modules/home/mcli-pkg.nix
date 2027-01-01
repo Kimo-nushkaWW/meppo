@@ -13,7 +13,7 @@ pkgs.rustPlatform.buildRustPackage rec {
   cargoHash = "sha256-/rGfN7fh4lgW2h12okG4/t+6qIFZOlBBvJuAVxN+5qY=";
 
   nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = [ pkgs.alsa-lib ];
+  buildInputs = [ pkgs.alsa-lib pkgs.sqlite pkgs.dbus ];
 
   postInstall = ''
     mv $out/bin/term-player $out/bin/music

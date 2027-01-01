@@ -930,7 +930,12 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 staged = item.get("_staged_list", [])
                 if "_selected_files" in item:
                     selected_files = set(item.get("_selected_files") or [])
-                    staged = [entry for entry in staged if str(entry[0]) in selected_files or os.path.basename(str(entry[0])) in selected_files]
+                    repo_root = os.path.abspath(architect_engine._cfg("REPO_DIR", architect_engine.REPO_DIR))
+                    def _matches_selected(path_str: str) -> bool:
+                        abs_p = os.path.abspath(path_str)
+                        rel_p = os.path.relpath(abs_p, repo_root) if os.path.commonpath([repo_root, abs_p]) == repo_root else abs_p
+                        return path_str in selected_files or abs_p in selected_files or rel_p in selected_files or os.path.basename(abs_p) in selected_files
+                    staged = [entry for entry in staged if _matches_selected(str(entry[1]))]
                 if not staged:
                     return {"intent": "reply", "text": "No selected files remain to apply."}
                 applied_successfully, summary = architect_engine.apply_staged_changes(
