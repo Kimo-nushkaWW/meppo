@@ -929,6 +929,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 return {"intent": "reply", "text": msg if ok else f"Не удалось изменить инструмент: {msg}"}
             if p_intent == "propose_config":
                 staged = item.get("_staged_list", [])
+                print(f"[confirm] propose_config staged={len(staged)} selected={item.get('_selected_files')}", flush=True)
                 if "_selected_files" in item:
                     selected_files = set(item.get("_selected_files") or [])
                     repo_root = os.path.realpath(architect_engine._cfg("REPO_DIR", architect_engine.REPO_DIR))
