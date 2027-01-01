@@ -326,7 +326,7 @@ ShellRoot {
                     const parsed = JSON.parse(content);
                     const customList = Array.isArray(parsed) ? parsed.filter(m =>
                         m && typeof m.id === "string" && m.id.startsWith("custom_")
-                        && typeof m.file === "string" && /^modules\/Custom[A-Za-z0-9]+\.qml$/.test(m.file)
+                        && typeof m.file === "string" && /^modules\/Custom[A-Za-z0-9]+\.qml$/i.test(m.file)
                         && Number.isFinite(m.w) && Number.isFinite(m.h)) : null;
                     if (Array.isArray(customList)) {
                         const baseModules = root.modulesRegistry.filter(m => !m.id.startsWith("custom_"));

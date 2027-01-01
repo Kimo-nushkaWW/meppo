@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
@@ -7,7 +8,7 @@ Rectangle {
     property var theme: ({})
     property string file: ""
     property string diff: ""
-    property bool expanded: true
+    property bool expanded: false
     readonly property var diffLines: root.cleanLines()
     readonly property string displayFile: root.file || root.findFile()
     readonly property string stats: {
@@ -24,6 +25,7 @@ Rectangle {
     signal applyRequested()
     signal rejectRequested()
     signal openRequested(string file)
+    signal toggleRequested()
 
     function cleanLines() {
         const fence = String.fromCharCode(96).repeat(3)
@@ -42,30 +44,38 @@ Rectangle {
     color: root.theme.surface_container
     border.width: 1
     border.color: root.theme.outline
-    implicitHeight: header.implicitHeight + (root.expanded ? content.implicitHeight + 10 : 0)
+    implicitHeight: 30 + (root.expanded ? content.implicitHeight + 10 : 0)
 
     Column {
         width: parent.width
 
-        RowLayout {
-            id: header
+        Item {
             width: parent.width
             height: 30
-            anchors.leftMargin: 20
-            anchors.rightMargin: 10
-            spacing: 8
 
-            Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14; Layout.leftMargin: 8 }
-            Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 11; elide: Text.ElideMiddle }
-            Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 10 }
-            Text {
-                z: 2
-                text: "Copy"
-                color: root.theme.primary
-                font.pixelSize: 10
-                MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.diff) }
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.toggleRequested()
             }
-            MouseArea { z: -1; anchors.fill: parent; onClicked: root.expanded = !root.expanded }
+
+            RowLayout {
+                id: header
+                anchors.fill: parent
+                anchors.leftMargin: 20
+                anchors.rightMargin: 10
+                spacing: 8
+
+                Text { text: root.expanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14; Layout.leftMargin: 8 }
+                Text { Layout.fillWidth: true; text: root.displayFile; color: root.theme.foreground; font.pixelSize: 11; elide: Text.ElideMiddle }
+                Text { text: root.stats; color: root.theme.tertiary; font.pixelSize: 10 }
+                Text {
+                    z: 2
+                    text: "Copy"
+                    color: root.theme.primary
+                    font.pixelSize: 10
+                    MouseArea { anchors.fill: parent; onClicked: root.copyRequested(root.diff) }
+                }
+            }
         }
 
         Column {
@@ -78,15 +88,16 @@ Rectangle {
             Repeater {
                 model: root.diffLines
                 delegate: Rectangle {
+                    id: lineDelegate
                     required property string modelData
-                    width: content.width
+                    width: parent.width
                     implicitHeight: lineText.implicitHeight + 5
                     color: root.theme.surface
                     Rectangle {
                         width: 3
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        color: modelData.startsWith("+") && !modelData.startsWith("+++") ? root.theme.tertiary : (modelData.startsWith("-") && !modelData.startsWith("---") ? root.theme.error : root.theme.outline)
+                        color: lineDelegate.modelData.startsWith("+") && !lineDelegate.modelData.startsWith("+++") ? root.theme.tertiary : (lineDelegate.modelData.startsWith("-") && !lineDelegate.modelData.startsWith("---") ? root.theme.error : root.theme.outline)
                     }
                     Text {
                         id: lineText
@@ -96,9 +107,9 @@ Rectangle {
                         anchors.rightMargin: 5
                         anchors.top: parent.top
                         anchors.topMargin: 2
-                        text: modelData
+                        text: lineDelegate.modelData
                         textFormat: Text.PlainText
-                        color: modelData.startsWith("+") && !modelData.startsWith("+++") ? root.theme.tertiary : (modelData.startsWith("-") && !modelData.startsWith("---") ? root.theme.error : root.theme.muted)
+                        color: lineDelegate.modelData.startsWith("+") && !lineDelegate.modelData.startsWith("+++") ? root.theme.tertiary : (lineDelegate.modelData.startsWith("-") && !lineDelegate.modelData.startsWith("---") ? root.theme.error : root.theme.muted)
                         font.family: "monospace"
                         font.pixelSize: 11
                         wrapMode: Text.WrapAnywhere

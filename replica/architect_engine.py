@@ -274,13 +274,14 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
 
 
 _LAST_GOOD_KEY: int | None = None
+_LAST_GOOD_MODEL: str | None = None
 
 
 def _request_cloud_pool(messages: list[dict], temperature: float, providers: list[dict], step: int,
                         active_cancel: threading.Event, max_wait_rounds: int = 5,
                         model_override: str = "Auto") -> tuple[str, dict | None, str]:
     """Tries every currently available slot and waits only for short rate limits."""
-    global _active_http_response, _LAST_GOOD_KEY
+    global _active_http_response, _LAST_GOOD_KEY, _LAST_GOOD_MODEL
     waited = 0.0
     publish_progress("quota", "Проверяю доступные облачные слоты", step=step)
     for round_index in range(max_wait_rounds):
@@ -290,8 +291,12 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
         model_timeouts: dict[str, int] = {}
         now = time.monotonic()
         slots = _pool_slots(providers, step)
-        if _LAST_GOOD_KEY is not None:
-            slots = [s for s in slots if s[2] == _LAST_GOOD_KEY] + [s for s in slots if s[2] != _LAST_GOOD_KEY]
+        if _LAST_GOOD_MODEL is not None or _LAST_GOOD_KEY is not None:
+            slots.sort(key=lambda s: (
+                0 if (s[1] == _LAST_GOOD_MODEL and s[2] == _LAST_GOOD_KEY)
+                else (1 if s[1] == _LAST_GOOD_MODEL
+                else (2 if s[2] == _LAST_GOOD_KEY else 3))
+            ))
         for provider, model, key_idx, api_key in slots:
             if model_override and model_override != "Auto" and model != model_override:
                 continue
@@ -347,6 +352,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if raw:
                     model_timeouts[model] = 0
                     _LAST_GOOD_KEY = key_idx
+                    _LAST_GOOD_MODEL = model
                     return raw, provider, ""
                 with _SLOT_LOCK:
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 4

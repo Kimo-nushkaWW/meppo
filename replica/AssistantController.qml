@@ -32,7 +32,7 @@ QtObject {
     property var chatMessages: currentChatThread()?.messages || []
     property string chatDraftText: currentChatThread()?.draft || ""
     property string chatQuotedMessage: currentChatThread()?.quote || ""
-    property bool chatActivityExpanded: currentChatThread()?.activityExpanded !== false
+    property bool chatActivityExpanded: currentChatThread()?.activityExpanded === true
     property var clockState: ({})
     property string activeJobId: ""
     property real jobHeartbeat: 0
@@ -267,7 +267,7 @@ QtObject {
             draft: String(item.draft || ""),
             quote: String(item.quote || ""),
             activity: Array.isArray(item.activity) ? item.activity.slice(-40) : [],
-            activityExpanded: item.activityExpanded !== false,
+            activityExpanded: item.activityExpanded === true,
             background: Boolean(item.background),
             archived: Boolean(item.archived),
             pinned: Boolean(item.pinned),
@@ -304,7 +304,7 @@ QtObject {
         chatMessages = thread ? thread.messages : [];
         chatDraftText = thread ? thread.draft : "";
         chatQuotedMessage = thread ? thread.quote : "";
-        chatActivityExpanded = thread ? thread.activityExpanded !== false : true;
+        chatActivityExpanded = thread ? thread.activityExpanded === true : false;
     }
 
     function createChatThread(title: string): string {
@@ -432,7 +432,7 @@ QtObject {
         if (!thread) return;
         const safeAttachments = Array.isArray(attachments) ? attachments.slice(-6) : [];
         chatThreads = (chatThreads || []).map((item) => item.id === threadId
-            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || "", attachments: safeAttachments, activity: []}]).slice(-80), updatedAt: Date.now()})
+            ? Object.assign({}, item, {messages: (item.messages || []).concat([{role: role, msgText: clean, kind: kind || "", attachments: safeAttachments, activity: [], activityExpanded: false, diffExpanded: false}]).slice(-80), updatedAt: Date.now()})
             : item);
         if (threadId === activeThreadId) syncLegacyChatProperties();
         persistChatThreads();

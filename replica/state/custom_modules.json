@@ -9,5 +9,16 @@
     "h": 320,
     "enabled": true,
     "pinned": false
+  },
+  {
+    "id": "custom_limits",
+    "name": "API Quotas",
+    "desc": "Monitor Gemini API usage and cooldowns",
+    "type": "panel",
+    "file": "modules/CustomLimitspanel.qml",
+    "w": 380,
+    "h": 420,
+    "enabled": true,
+    "pinned": false
   }
 ]

@@ -132,7 +132,9 @@ ColumnLayout {
                 kind: String(item.kind || "reply"),
                 timestamp: String(item.timestamp || ""),
                 attachments: root.plainAttachments(item.attachments),
-                activity: root.plainActivity(item.activity)
+                activity: root.plainActivity(item.activity),
+                activityExpanded: Boolean(item.activityExpanded !== false),
+                diffExpanded: Boolean(item.diffExpanded)
             })
         }
         return result
@@ -160,7 +162,7 @@ ColumnLayout {
         const clean = String(text || "").trim()
         if (!clean) return
         if (messagesModel.count >= 80) messagesModel.remove(0)
-        messagesModel.append({role: role, msgText: clean, kind: kind || "reply", timestamp: new Date().toISOString(), attachments: attachments || [], activity: []})
+        messagesModel.append({role: role, msgText: clean, kind: kind || "reply", timestamp: new Date().toISOString(), attachments: attachments || [], activity: [], activityExpanded: false, diffExpanded: false})
         if (!root.restoringState) root.assistantController.updateChatThread({messages: root.messagesSnapshot()})
         Qt.callLater(() => { if (chatList.count) chatList.positionViewAtEnd() })
     }
@@ -189,7 +191,7 @@ ColumnLayout {
         messagesModel.clear()
         const thread = root.currentThread()
         if (thread) {
-            for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: [], activity: []}, entry))
+            for (const entry of (thread.messages || [])) messagesModel.append(Object.assign({timestamp: new Date().toISOString(), attachments: [], activity: [], activityExpanded: false, diffExpanded: false}, entry, {activityExpanded: false, diffExpanded: false}))
         }
         if (!thread && !messagesModel.count) {
             const recent = root.assistantController?.interactionHistory.slice(-15) || []
@@ -220,7 +222,7 @@ ColumnLayout {
             const item = approvalFilesModel.get(i);
             if (item.checked) files.push(String(item.name));
         }
-        root.assistantController.sendCommand("approve_patch", "", {files: files})
+        if (approvalFilesModel.count > 0) root.assistantController.sendCommand("approve_patch", "", {files: files})
         if (approvalFilesModel.count === 0 || files.length) root.sendApproval("yes")
     }
 
@@ -370,7 +372,8 @@ ColumnLayout {
                         timestamp: String(messageBubble.model.timestamp || "")
                         attachments: { const raw = messageBubble.model.attachments; if (!raw) return []; if (Array.isArray(raw)) return raw; const out = []; for (let i = 0; i < raw.count; i++) { const it = raw.get(i); out.push({path: String(it.path || ""), name: String(it.name || "attachment"), mime: String(it.mime || ""), preview: String(it.preview || it.path || "")}); } return out; }
                         activity: messageBubble.model.activity || []
-                        activityExpanded: root.activityExpanded
+                        activityExpanded: messageBubble.model.activityExpanded === true
+                        diffExpanded: !!messageBubble.model.diffExpanded
                         messageText: String(messageBubble.model.msgText || "")
                         onCopyRequested: root.copyText(messageText)
                         onQuoteRequested: root.quotedMessage = messageText
@@ -379,7 +382,8 @@ ColumnLayout {
                         onApplyRequested: root.sendApproval("yes")
                         onRejectRequested: root.sendApproval("no")
                         onCancelRequested: root.assistantController.sendCommand("cancel", "")
-                        onActivityToggleRequested: root.activityExpanded = !root.activityExpanded
+                        onActivityToggleRequested: messagesModel.setProperty(messageBubble.index, "activityExpanded", !messageBubble.model.activityExpanded)
+                        onDiffToggleRequested: messagesModel.setProperty(messageBubble.index, "diffExpanded", !messageBubble.model.diffExpanded)
                     }
                     onCountChanged: Qt.callLater(() => chatList.positionViewAtEnd())
                     onHeightChanged: Qt.callLater(() => chatList.positionViewAtEnd())
@@ -525,6 +529,7 @@ ColumnLayout {
         function onConfirmationChanged() { root.updateApprovalModel() }
         function onActiveThreadIdChanged() {
             root.restorePanelState()
+            root.updateApprovalModel()
             root.approvalVisibility = root.awaitingConfirmation ? 1 : 0
             root.approvalReveal = root.approvalExpanded ? 1 : 0
         }
@@ -572,7 +577,8 @@ ColumnLayout {
                     kind: "thinking", 
                     timestamp: new Date().toISOString(), 
                     attachments: [], 
-                    activity: [entry]
+                    activity: [entry],
+                    activityExpanded: false
                 })
             }
             root.savePanelState()

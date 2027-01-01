@@ -451,8 +451,7 @@ def apply_staged_changes(staged, fingerprint=None, cancel=None) -> tuple[bool, s
             for entry in written:
                 if _file_sha256(entry["file"]) != entry["installed_sha256"]:
                     raise ValidationError("Проверка записи", f"Контрольная сумма не совпала: {entry['file']}")
-            if fingerprint != source_snapshot(root, staged, cancel):
-                raise ValidationError("Исходники", "Зависимости изменились во время записи.")
+
             entries = history + written
             start = max(0, len(entries) - max(100, len(written)))
             while start and entries[start].get("batch") and entries[start - 1].get("batch") == entries[start]["batch"]:

@@ -224,7 +224,7 @@ ownership to `ScreenOverlay.qml`.
 - В начале любого нового `.qml`-файла указывай `pragma ComponentBehavior: Bound` и всегда обращайся к свойствам/методам корня через явный корневой `id` (например, `root.theme`, `root.closeRequested()`), а внутри `delegate` объявляй `required property var modelData` и `required property int index`.
 
 ## Регистрация панелей в shell.qml
-- Любой новый виджет в `replica/modules/*.qml`, который должен открываться через `quickshell ipc call replica toggle <id>`, обязан быть добавлен в массив модулей в `replica/shell.qml` (или `custom_modules.json`) с соответствующим `id` и `file`.
+- Любой кастомный виджет в `replica/modules/Custom*.qml` регистрируется ТОЛЬКО добавлением записи в `replica/state/custom_modules.json` (`~/.local/state/replica/custom_modules.json`) с полями `id`, `name`, `desc`, `type`, `file`, `w`, `h`, `enabled`, `pinned`. Не редактируй `replica/shell.qml` для регистрации кастомных панелей: `shell.qml` подхватывает `custom_modules.json` автоматически и содержит легаси-строки, на которых `qmllint` отклоняет патч.
 - Внутри `delegate` у `ListView` всегда задавай явный `height` (и `width: listView.width`), а не `Layout.preferredHeight` — `ListView` не является `Layout` и игнорирует `Layout.*` свойства.
 
 ## Асинхронные процессы и файлы в QML (Process vs execDetached)

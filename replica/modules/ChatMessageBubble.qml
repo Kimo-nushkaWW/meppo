@@ -11,7 +11,8 @@ Item {
     property string timestamp: ""
     property var attachments: []
     property var activity: []
-    property bool activityExpanded: true
+    property bool activityExpanded: false
+    property bool diffExpanded: false
     readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || /(^|\n)\+[^\n]*\n(?:[^\n]*\n)?-/.test(root.messageText) || /(^|\n)-[^\n]*\n(?:[^\n]*\n)?\+/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
     readonly property bool isCode: root.kind === "code" || new RegExp(String.fromCharCode(96).repeat(3) + "(?!diff|patch)", "i").test(root.messageText)
     readonly property bool boxed: root.role === "user" || root.role === "error" || root.isDiff || root.isCode
@@ -25,6 +26,7 @@ Item {
     signal rejectRequested()
     signal cancelRequested()
     signal activityToggleRequested()
+    signal diffToggleRequested()
 
     width: parent ? parent.width : 0
     implicitHeight: bodyColumn.implicitHeight + (root.boxed ? 18 : 8)
@@ -95,7 +97,18 @@ Item {
                 onToggleRequested: root.activityToggleRequested()
             }
 
-            ChatDiffCard { visible: root.isDiff; width: parent.width; file: ""; diff: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText); onApplyRequested: root.applyRequested(); onRejectRequested: root.rejectRequested() }
+            ChatDiffCard { 
+                visible: root.isDiff; 
+                width: parent.width; 
+                file: ""; 
+                diff: root.messageText; 
+                theme: root.theme; 
+                expanded: root.diffExpanded;
+                onToggleRequested: root.diffToggleRequested()
+                onCopyRequested: root.copyRequested(root.messageText); 
+                onApplyRequested: root.applyRequested(); 
+                onRejectRequested: root.rejectRequested() 
+            }
             ChatCodeCard { visible: root.isCode && !root.isDiff; width: parent.width; source: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText) }
             ChatMarkdown { visible: !root.isDiff && !root.isCode; width: parent.width; source: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText) }
 

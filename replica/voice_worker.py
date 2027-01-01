@@ -929,10 +929,9 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 return {"intent": "reply", "text": msg if ok else f"Не удалось изменить инструмент: {msg}"}
             if p_intent == "propose_config":
                 staged = item.get("_staged_list", [])
-                print(f"[confirm] propose_config staged={len(staged)} selected={item.get('_selected_files')}", flush=True)
-                if "_selected_files" in item:
+                if item.get("_selected_files"):
                     selected_files = set(item.get("_selected_files") or [])
-                    repo_root = os.path.realpath(architect_engine._cfg("REPO_DIR", architect_engine.REPO_DIR))
+                    repo_root = os.path.realpath(getattr(architect_engine, "REPO_DIR", os.path.expanduser("~/meppo")))
                     def _matches_selected(path_str: str) -> bool:
                         abs_p = os.path.realpath(path_str)
                         rel_p = os.path.relpath(abs_p, repo_root) if os.path.commonpath([repo_root, abs_p]) == repo_root else abs_p
