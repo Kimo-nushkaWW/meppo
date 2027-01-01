@@ -1046,7 +1046,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 ]
                 continue
             return parsed, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw}]
-        messages.append({"role": "user", "content": "Дальнейший вызов инструментов в этой сессии закрыт. На основе уже собранных данных сразу дай точный итоговый ответ (intent: reply) или готовый патч (intent: propose_config)."})
+        messages.append({"role": "user", "content": f"Дальнейший вызов инструментов в этой сессии закрыт (последняя ошибка проверки: {last_error or 'нет'}). Сразу дай точный итоговый ответ пользователю (intent: reply) с конкретной причиной и тем, что осталось поправить."})
         raw_final, _, _ = _request_cloud_pool(messages, 0.15, providers, max_steps, active_cancel, model_override=model_override if model_override and model_override != "Auto" else "Auto")
         if raw_final and "{" in raw_final and "}" in raw_final:
             try:
@@ -1054,8 +1054,6 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 if isinstance(final_parsed, dict) and isinstance(final_parsed.get("intent"), str):
                     if final_parsed["intent"] in {"final", "answer", "message", "reply"} and str(final_parsed.get("text") or "").strip():
                         return {"intent": "reply", "text": str(final_parsed["text"]).strip()}, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw_final}]
-                    if final_parsed["intent"] == "propose_config":
-                        return final_parsed, list(dialog_history or []) + [{"role": "user", "content": user_text}, {"role": "assistant", "content": raw_final}]
             except Exception:
                 pass
         prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Не удалось завершить сборку ответа"
