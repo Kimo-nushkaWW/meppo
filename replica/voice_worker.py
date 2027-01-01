@@ -843,7 +843,7 @@ def delegate_to_architect(text: str, request_context: str | None = None,
 
     if intent == "propose_config":
         if not parsed.get("_staged_list"):
-            return {"intent": "reply", "text": "Правка не прошла проверку безопасности."}
+            return {"intent": "reply", "text": str(parsed.get("text") or "Правка не прошла проверку безопасности.")}
         base_confirm = "Применить проверенные правки в репозитории? Скажи «да»."
         if hosts := parsed.get("_validated_hosts"):
             base_confirm += f" Проверены конфигурации NixOS и Niri для {', '.join(hosts)}."

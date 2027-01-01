@@ -993,7 +993,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 if not rev_ok:
                     last_error = rev_reason
                     if rev_reason == "Облачный ревьюер недоступен.":
-                        return {"intent": "reply", "text": "Патч прошёл локальные проверки. Облачное ревью сейчас недоступно, поэтому патч ожидает повторной проверки."}, dialog_history
+                        LOG.warning("Cloud reviewer unavailable; proceeding with locally validated patch")
                     if repeated_failure("review", rev_reason, diffs):
                         return {"intent": "reply", "text": f"Остановила зацикливание ревью: {rev_reason[:240]}"}, dialog_history
                     messages += [{"role": "assistant", "content": raw},
@@ -1057,6 +1057,6 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             except Exception:
                 pass
         prefix = "Основная правка применена, но следующий шаг отклонён" if applied_steps else "Не удалось завершить сборку ответа"
-        return {"intent": "reply", "text": f"{prefix} ({last_error[:260] or 'достигнут предел итераций'})."}, []
+        return {"intent": "reply", "text": f"{prefix} ({last_error[-900:] or 'достигнут предел итераций'})."}, []
     except Exception as error:
         return {"intent": "reply", "text": f"Ошибка архитектора: {error}"}, dialog_history
