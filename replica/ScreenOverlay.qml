@@ -89,14 +89,14 @@ PanelWindow {
     }
 
     readonly property var moduleItem: dynamicModuleLoader.item
-    readonly property real contentMinHeight: (win.mode !== "modules" && moduleItem?.implicitHeight > 0)
-        ? (moduleItem.implicitHeight + 62)
+    readonly property real contentMinHeight: (win.mode !== "modules" && win.moduleItem?.implicitHeight > 0)
+        ? (win.moduleItem.implicitHeight + 62)
         : (win.mode === "modules" ? (moduleHubItem.hasBattery ? Math.max(335, moduleHubItem.implicitHeight + 62) : 255) : 320)
     readonly property real minWinWidth: Math.min(340, Math.max(96, win.width - 24))
-    readonly property real minWinHeight: Math.min(Math.max(96, win.height - 24), Math.max(255, contentMinHeight))
+    readonly property real minWinHeight: Math.min(Math.max(96, win.height - 24), Math.max(255, win.contentMinHeight))
 
-    readonly property real targetWidth: Math.max(minWinWidth, Math.min(win.width - 32, customWidth))
-    readonly property real targetHeight: Math.max(minWinHeight, Math.min(win.height - 32, customHeight))
+    readonly property real targetWidth: Math.max(win.minWinWidth, Math.min(win.width - 32, win.customWidth))
+    readonly property real targetHeight: Math.max(win.minWinHeight, Math.min(win.height - 32, win.customHeight))
     readonly property bool isWindowInteracting: windowDragArea.pressed || resizeRightArea.pressed || resizeBottomArea.pressed || resizeCornerArea.pressed
 
     function commitWindowGeometry() {
@@ -253,7 +253,7 @@ PanelWindow {
 
         width: (win.isExpanded && win.isTargetScreen) ? win.targetWidth : 86
         height: (win.isExpanded && win.isTargetScreen) ? win.targetHeight : 76
-        radius: (win.isExpanded && win.isTargetScreen) ? 18 : height / 2
+        radius: (win.isExpanded && win.isTargetScreen) ? 18 : replicaBody.height / 2
         clip: win.isExpanded && win.isTargetScreen
 
         color: (win.isExpanded && win.isTargetScreen) ? (win.theme.surface || "#11131a") : "transparent"

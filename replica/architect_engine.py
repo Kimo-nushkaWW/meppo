@@ -556,7 +556,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                           _continuation_plan: list | None = None, _applied_steps: list | None = None,
                           _continuation_depth: int = 0, _applied_diff_fingerprints: list[str] | None = None,
                           hint_provider=None, attachments: list | None = None,
-                          model_override: str = "Auto", mode: str = "Chat") -> tuple[dict, list]:
+                          model_override: str = "Auto", mode: str = "Chat", thread_id: str = "default") -> tuple[dict, list]:
     """Runs the architect through the dynamically configured cloud API pool."""
     providers = _get_cloud_providers()
     if not providers:
@@ -600,7 +600,18 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             + chr(10) + "Файлы репозитория: " + ", ".join(live_files)[:2500] + "."
             + chr(10) + f"Документация replica/docs/: {doc_index}. Читай нужное по запросу."
         )
-        system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block + catalog_prompt()
+        try:
+            try:
+                from . import memory_store as _ms
+            except ImportError:
+                import memory_store as _ms
+            _um = _ms.format_memory_context(25)
+            user_mem_block = (chr(10) + _um) if _um else ""
+            thread_mem_block = _ms.format_thread_memory(thread_id)
+        except Exception:
+            user_mem_block = ""
+            thread_mem_block = ""
+        system_prompt = f"{ARCHITECT_PROMPT}\n{host_context}{index}" + lessons_block + user_mem_block + thread_mem_block + catalog_prompt()
         request = user_text + ("\n\n" + request_context if request_context else "")
         request += f"\n\n<agent_mode>{mode}</agent_mode>"
         # Gemini has a million-token context.  Preserve the full continuation
@@ -1024,6 +1035,12 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                 parsed["_applied_steps"] = applied_steps
                 parsed["_continuation_depth"] = _continuation_depth
                 parsed["_diff_fingerprints"] = [diff_fingerprint]
+            elif intent in {"propose_tool", "propose_qml"}:
+                parsed["_continuation_task"] = continuation_task
+                parsed["_continuation_plan"] = continuation_plan or []
+                parsed["_applied_steps"] = applied_steps
+                parsed["_continuation_depth"] = _continuation_depth
+                parsed["_applied_diff_fingerprints"] = list(_applied_diff_fingerprints or [])
             if intent == "reply":
                 rep_txt = str(parsed.get("text", ""))
                 if not applied_steps and re.search(r"\b(?:я\s+)?(?:исправил|настроил|обновил|добавил|изменил|починил|переключил|внедрил|создал|удалил)\b", rep_txt, re.IGNORECASE):

@@ -226,7 +226,7 @@ ColumnLayout {
         if (approvalFilesModel.count === 0 || files.length) root.sendApproval("yes")
     }
 
-    Timer { id: undoTimer; interval: 6000; repeat: false; onTriggered: root.undoThreadId = "" }
+    Timer { id: undoTimer; interval: 6000; repeat: false; onTriggered: { if (root.undoThreadId.length > 0 && root.assistantController) root.assistantController.sendCommand("delete_thread", "", {thread_id: root.undoThreadId}); root.undoThreadId = "" } }
 
     Item {
         Layout.preferredWidth: 0

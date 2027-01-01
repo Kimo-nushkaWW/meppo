@@ -109,8 +109,14 @@ def activate_thread(thread_id: str | None, seed_history: list | None = None) -> 
     next_id = str(thread_id or "default")[:160]
     if active_thread_id != next_id:
         chat_histories[active_thread_id] = list(chat_history)
+        memory_store.save_thread_dialog(active_thread_id, chat_history)
         active_thread_id = next_id
-        chat_history = list(chat_histories.get(next_id, []))
+        chat_history = list(chat_histories.get(next_id) or memory_store.load_thread_dialog(next_id))
+    elif not chat_history:
+        saved_hist = memory_store.load_thread_dialog(next_id)
+        if saved_hist:
+            chat_history = saved_hist
+            chat_histories[next_id] = list(chat_history)
     if seed_history and not chat_history and not chat_histories.get(next_id):
         chat_history = []
         for item in seed_history[-80:]:
@@ -126,6 +132,17 @@ def activate_thread(thread_id: str | None, seed_history: list | None = None) -> 
 
 def persist_active_thread() -> None:
     chat_histories[active_thread_id] = list(chat_history)
+    memory_store.save_thread_dialog(active_thread_id, chat_history)
+
+
+def delete_thread_memory(thread_id: str) -> bool:
+    tid = str(thread_id or "").strip()[:160]
+    if not tid:
+        return False
+    chat_histories.pop(tid, None)
+    if active_thread_id == tid:
+        chat_history.clear()
+    return memory_store.delete_thread_memory(tid)
 
 
 def _job_status_path(job_id: str) -> str:
@@ -298,7 +315,7 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                     return ""
             parsed, _ = architect_engine.run_architect_session(
                 text, [], stop_fast_llm, start_fast_llm, request_context, job_event,
-                attachments=attachments or [], model_override=model, mode=mode,
+                attachments=attachments or [], model_override=model, mode=mode, thread_id=active_thread_id,
                 hint_provider=read_hint,
             )
             if job_event.is_set():
@@ -921,7 +938,31 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     item["name"], item.get("description", item["name"]), item.get("language", "python"),
                     item["code"], item.get("parameters"), item.get("_tool_test"),
                 )
-                return {"intent": "reply", "text": msg if ok else f"Инструмент отклонён: {msg}"}
+                if not ok:
+                    return {"intent": "reply", "text": f"Инструмент отклонён: {msg}"}
+                memory_store.record_thread_note(active_thread_id, f"Установлен инструмент: {item['name']} ({item.get('description', '')[:120]})")
+                task = item.get("_continuation_task")
+                depth = item.get("_continuation_depth", 0)
+                plan = [str(st).strip() for st in (item.get("_continuation_plan") or []) if str(st).strip()]
+                step_tag = f"tool:{item['name']}"
+                applied_steps = list(item.get("_applied_steps") or [])
+                if task and isinstance(depth, int) and depth < 8 and step_tag not in applied_steps:
+                    applied_steps.append(step_tag)
+                    ctx = chr(10).join([
+                        f"Исходная задача пользователя: {task}",
+                        f"План: {plan}",
+                        f"Уже выполнено: {applied_steps}",
+                        f"Результат: {msg}",
+                        "Инструмент успешно установлен и включён. Если по задаче осталось создать QML-панель, зарегистрировать модуль в custom_modules.json или доделать интеграцию — переходи к следующему шагу. Если вся задача полностью завершена — ответь пользователю через reply.",
+                    ])
+                    return delegate_to_architect(
+                        task, request_context=ctx,
+                        _continuation_task=task, _continuation_plan=plan,
+                        _applied_steps=applied_steps, _continuation_depth=depth + 1,
+                        _applied_diff_fingerprints=list(item.get("_applied_diff_fingerprints") or []),
+                        display_text=f"Продолжаю: {task}", model=model, mode=mode,
+                    )
+                return {"intent": "reply", "text": msg}
             if p_intent == "manage_tool":
                 ok, msg = manage_tool(item["name"], item["action"])
                 return {"intent": "reply", "text": msg if ok else f"Не удалось изменить инструмент: {msg}"}
@@ -942,6 +983,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 )
                 if not applied_successfully:
                     return {"intent": "reply", "text": summary}
+                memory_store.record_thread_note(active_thread_id, f"Применены правки ({item.get('desc', 'config')[:120]}): {summary[:160]}")
                 reload_arch = any(os.path.basename(path) == "architect_engine.py" for _, path, _, _ in staged)
                 restart_voice = any(os.path.basename(path) == "voice_worker.py" for _, path, _, _ in staged)
                 if item.get("_validated_hosts"):
@@ -953,7 +995,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 task = item.get("_continuation_task")
                 depth = item.get("_continuation_depth", 0)
                 plan = [str(s).strip() for s in (item.get("_continuation_plan") or []) if str(s).strip()]
-                max_depth = 3 if plan else 1
+                max_depth = 8 if plan else 5
                 if task and isinstance(depth, int) and depth < max_depth:
                     applied_steps = list(item.get("_applied_steps") or [])
                     if item.get("desc"):
@@ -1044,6 +1086,30 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     item.get("h", 360),
                     item["code"],
                 )
+                if not ok:
+                    return {"intent": "reply", "text": msg}
+                memory_store.record_thread_note(active_thread_id, f"Создан QML-виджет: {item['name']} (modules/Custom{item['name'].capitalize()}.qml)")
+                task = item.get("_continuation_task")
+                depth = item.get("_continuation_depth", 0)
+                plan = [str(st).strip() for st in (item.get("_continuation_plan") or []) if str(st).strip()]
+                step_tag = f"qml:{item['name']}"
+                applied_steps = list(item.get("_applied_steps") or [])
+                if task and isinstance(depth, int) and depth < 8 and step_tag not in applied_steps:
+                    applied_steps.append(step_tag)
+                    ctx = chr(10).join([
+                        f"Исходная задача пользователя: {task}",
+                        f"План: {plan}",
+                        f"Уже выполнено: {applied_steps}",
+                        f"Результат: {msg}",
+                        "QML-виджет сохранён и зарегистрирован. Проверь, остались ли невыполненные части исходной задачи (конфиги, интеграция, скрипты); если остались — продолжай, если всё готово — ответь пользователю через reply.",
+                    ])
+                    return delegate_to_architect(
+                        task, request_context=ctx,
+                        _continuation_task=task, _continuation_plan=plan,
+                        _applied_steps=applied_steps, _continuation_depth=depth + 1,
+                        _applied_diff_fingerprints=list(item.get("_applied_diff_fingerprints") or []),
+                        display_text=f"Продолжаю: {task}", model=model, mode=mode,
+                    )
                 return {"intent": "reply", "text": msg}
 
         elif rejected:

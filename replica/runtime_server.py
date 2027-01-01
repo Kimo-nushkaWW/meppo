@@ -323,7 +323,7 @@ class ReplicaRuntime:
             return
         if not isinstance(cmd, str) or cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
-            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch",
+            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch", "delete_thread",
             "clipboard_image", "screenshot", "screenshot_area",
         }:
             self.report_error(request_id, "Unknown command", cmd=cmd)
@@ -364,6 +364,10 @@ class ReplicaRuntime:
             files = command.get("files") if isinstance(command.get("files"), list) else []
             ok = voice_worker.select_pending_changes(files)
             self.publish("debug", request_id, stage="approve_patch", ok=ok, text="Patch selection saved." if ok else "No pending patch.")
+        elif cmd == "delete_thread":
+            tid = str(command.get("thread_id") or "")
+            ok = voice_worker.delete_thread_memory(tid)
+            self.publish("debug", request_id, stage="delete_thread", ok=ok, thread_id=tid)
         elif cmd == "job_status":
             jobs = voice_worker.list_background_jobs()[:8]
             self.publish("result", request_id, intent="reply", text=json.dumps(jobs, ensure_ascii=False), jobs=jobs)

@@ -9,5 +9,16 @@
     "h": 380,
     "enabled": true,
     "pinned": false
+  },
+  {
+    "id": "custom_dota",
+    "name": "Dota 2 Helper",
+    "desc": "GSI-powered game assistant",
+    "type": "panel",
+    "file": "modules/CustomDota.qml",
+    "w": 360,
+    "h": 380,
+    "enabled": true,
+    "pinned": true
   }
 ]
