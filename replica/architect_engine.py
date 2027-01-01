@@ -324,15 +324,16 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                response_context = _open_cloud_request(request, timeout=20)
+                max_read = 35.0 if model == "gemini-4-helium" else 95.0
+                response_context = _open_cloud_request(request, timeout=int(max_read))
                 with response_context as response:
                     with _active_http_lock:
                         _active_http_response = response
                     try:
-                        chunks, read_deadline = [], time.monotonic() + 45.0
+                        chunks, read_deadline = [], time.monotonic() + max_read
                         while True:
                             if active_cancel.is_set() or time.monotonic() > read_deadline:
-                                raise TimeoutError("Cloud response read exceeded 45s")
+                                raise TimeoutError(f"Cloud response read exceeded {int(max_read)}s")
                             chunk = response.read(16384)
                             if not chunk:
                                 break
@@ -357,7 +358,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     detail = str(error.reason)
                 error_text = (detail or str(error.reason)).lower()
                 if error.code == 429:
-                    if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "limit: 0")):
+                    if any(marker in error_text for marker in ("tokens per day", "tpd", "requests per day", "limit: 0", "exceeded your current quota")):
                         with _SLOT_LOCK:
                             _SLOT_COOLDOWNS[slot] = time.monotonic() + _daily_retry_delay(error, error_text)
                         _save_slot_cooldowns()
@@ -391,9 +392,9 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if isinstance(error, TimeoutError) or "timed out" in str(error).lower():
                     model_timeouts[model] = model_timeouts.get(model, 0) + 1
                     publish_progress("quota", f"Таймаут {model} [k{key_idx}], переключаю слот", step=step)
-                    if model_timeouts[model] >= 2:
-                        _MODEL_COOLDOWNS[model] = time.monotonic() + 300
-                        LOG.warning("Model %s timed out twice, cooling down 300s and failing over", model)
+                    if model == "gemini-4-helium" and model_timeouts[model] >= 2:
+                        _MODEL_COOLDOWNS[model] = time.monotonic() + 900
+                        LOG.warning("Model %s timed out twice, cooling down 900s and failing over", model)
                 else:
                     model_timeouts[model] = 0
         if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
@@ -403,7 +404,9 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 continue
             return "", None, "cancelled"
         if failures:
+            summary = "; ".join(failures[:3])
             LOG.warning("Cloud architect slots unavailable: %s", "; ".join(failures))
+            return "", None, summary
         return "", None, "all cloud slots are unavailable"
     return "", None, "cloud cooldown wait expired"
 
@@ -655,7 +658,8 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
             if not raw:
                 if cloud_error == "cancelled":
                     return {"intent": "cancelled"}, dialog_history
-                return {"intent": "reply", "text": "Облачные слоты временно недоступны или исчерпали квоты. Попробуй чуть позже."}, dialog_history
+                detail = f" ({cloud_error[:240]})" if cloud_error and cloud_error != "all cloud slots are unavailable" else ""
+                return {"intent": "reply", "text": f"Облачные слоты временно недоступны{detail}. Попробуй чуть позже."}, dialog_history
             try:
                 clean_raw = raw[raw.find("{"):raw.rfind("}") + 1] if "{" in raw and "}" in raw else raw
                 parsed, _ = json.JSONDecoder().raw_decode(clean_raw)
