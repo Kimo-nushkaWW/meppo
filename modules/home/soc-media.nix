@@ -145,6 +145,7 @@ in {
     pulseaudio
     playerctl
     wireplumber
+    (pkgs.callPackage ./mcli-pkg.nix { })
     recordApp
     (writeShellApplication {
       name = "niri-record-mic";

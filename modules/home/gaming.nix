@@ -1,6 +1,6 @@
 {pkgs, ...}: {
   home.packages = with pkgs; [
-    bottles # Универсальный менеджер префиксов для Windows-софта
+    (bottles.override { removeWarningPopup = true; }) # Универсальный менеджер префиксов для Windows-софта
     lutris  # Комбайн для игр (GOG, Epic, локальные)
     heroic  # Лаунчер для Epic Games и GOG
     protonup-qt # Удобная установка Proton-GE и Wine-GE

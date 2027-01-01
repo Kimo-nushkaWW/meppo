@@ -286,6 +286,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
         if active_cancel.is_set():
             return "", None, "cancelled"
         upcoming_waits, failures = [], []
+        consecutive_timeouts = 0
         now = time.monotonic()
         slots = _pool_slots(providers, step)
         if _LAST_GOOD_KEY is not None:
@@ -340,6 +341,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if active_cancel.is_set():
                     return "", None, "cancelled"
                 if raw:
+                    consecutive_timeouts = 0
                     _LAST_GOOD_KEY = key_idx
                     return raw, provider, ""
                 with _SLOT_LOCK:
@@ -383,6 +385,14 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                     _SLOT_COOLDOWNS[slot] = time.monotonic() + 120
                 _save_slot_cooldowns()
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
+                if isinstance(error, TimeoutError) or "timed out" in str(error).lower():
+                    consecutive_timeouts += 1
+                    publish_progress("quota", f"Таймаут слота k{key_idx} ({consecutive_timeouts}/4), пробую следующий", step=step)
+                    if consecutive_timeouts >= 4:
+                        LOG.warning("Stopping slot scan after 4 consecutive timeouts on step %s", step)
+                        return "", None, "cloud request timed out across 4 consecutive keys"
+                else:
+                    consecutive_timeouts = 0
         if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
             wait_seconds = min(min(upcoming_waits) + 0.5, 65.0 - waited)
             if wait_seconds > 0 and not active_cancel.wait(wait_seconds):

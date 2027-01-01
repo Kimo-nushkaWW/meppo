@@ -390,7 +390,10 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
             for number in range(max(1, line_number - context_lines), min(len(lines), line_number + context_lines) + 1):
                 if number != line_number:
                     rendered.append(f"  {rel_path}:{number} | {lines[number - 1].rstrip(chr(13) + chr(10))}")
-    return "\n".join(rendered)
+    out = "\n".join(rendered)
+    if len(out) > TOOL_OUTPUT_CHAR_LIMIT:
+        out = out[:TOOL_OUTPUT_CHAR_LIMIT].rstrip() + "\n... (вывод search_code сокращён; уточни path или query)"
+    return out
 
 
 def file_outline(rel_path: str) -> str:
