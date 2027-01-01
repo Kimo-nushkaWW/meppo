@@ -197,7 +197,7 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
     if not all(isinstance(value, str) for value in (rel_path, old_text, new_text)) or not rel_path.strip():
         return False, "Путь и содержимое правки должны быть строками.", "", ""
     if "..." in old_text or "existing code" in old_text:
-        return False, "Запрещено использовать заглушки '...' в old_text! Укажи реальную строку или ключевое слово (например 'Mod+D').", "", ""
+        return False, "Запрещено использовать заглушки '...' в old_text! Не сокращай блок пропусками — возьми из read_file только 3-6 точных соседних строк подряд вокруг места правки. Укажи реальную строку или ключевое слово (например 'Mod+D').", "", ""
     destructive = "Запрещено удалять существующие импорты и писать заглушки; вставь новый код рядом с опорной строкой"
     if any(marker in new_text for marker in ("# Ваш код", "# TODO", "# Здесь", "pass  #")):
         return False, destructive, "", ""

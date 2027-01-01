@@ -7,5 +7,6 @@
     ./kitty.nix
     ./shell.nix
     ./soc-media.nix
+    ./gaming.nix
   ];
 }

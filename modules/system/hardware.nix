@@ -20,7 +20,7 @@
     enable32Bit = true;
   };
 
-  programs.gamemode.enable = (hostName == "sicily");
+  programs.gamemode.enable = true;
 
   services.lact.enable = (hostName == "sicily");
 
