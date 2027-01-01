@@ -60,6 +60,7 @@ cancel_event = threading.Event()
 _active_http_response = None
 _active_http_lock = threading.Lock()
 _SLOT_COOLDOWNS: dict[str, float] = {}
+_MODEL_COOLDOWNS: dict[str, float] = {}
 _SLOT_LOCK = threading.Lock()
 CLOUD_CONFIG_PATH = os.path.expanduser("~/.config/replica/coder_api.env")
 SLOT_COOLDOWN_PATH = Path(os.path.expanduser("~/.local/state/replica/slot_cooldowns.json"))
@@ -286,13 +287,15 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
         if active_cancel.is_set():
             return "", None, "cancelled"
         upcoming_waits, failures = [], []
-        consecutive_timeouts = 0
+        model_timeouts: dict[str, int] = {}
         now = time.monotonic()
         slots = _pool_slots(providers, step)
         if _LAST_GOOD_KEY is not None:
             slots = [s for s in slots if s[2] == _LAST_GOOD_KEY] + [s for s in slots if s[2] != _LAST_GOOD_KEY]
         for provider, model, key_idx, api_key in slots:
             if model_override and model_override != "Auto" and model != model_override:
+                continue
+            if (not model_override or model_override == "Auto") and _MODEL_COOLDOWNS.get(model, 0.0) > now:
                 continue
             if active_cancel.is_set():
                 return "", None, "cancelled"
@@ -321,7 +324,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                response_context = _open_cloud_request(request, timeout=30)
+                response_context = _open_cloud_request(request, timeout=20)
                 with response_context as response:
                     with _active_http_lock:
                         _active_http_response = response
@@ -341,7 +344,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if active_cancel.is_set():
                     return "", None, "cancelled"
                 if raw:
-                    consecutive_timeouts = 0
+                    model_timeouts[model] = 0
                     _LAST_GOOD_KEY = key_idx
                     return raw, provider, ""
                 with _SLOT_LOCK:
@@ -386,13 +389,13 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 _save_slot_cooldowns()
                 failures.append(f"{provider['name']}/{model}[k{key_idx}]: {type(error).__name__}: {error}")
                 if isinstance(error, TimeoutError) or "timed out" in str(error).lower():
-                    consecutive_timeouts += 1
-                    publish_progress("quota", f"Таймаут слота k{key_idx} ({consecutive_timeouts}/4), пробую следующий", step=step)
-                    if consecutive_timeouts >= 4:
-                        LOG.warning("Stopping slot scan after 4 consecutive timeouts on step %s", step)
-                        return "", None, "cloud request timed out across 4 consecutive keys"
+                    model_timeouts[model] = model_timeouts.get(model, 0) + 1
+                    publish_progress("quota", f"Таймаут {model} [k{key_idx}], переключаю слот", step=step)
+                    if model_timeouts[model] >= 2:
+                        _MODEL_COOLDOWNS[model] = time.monotonic() + 300
+                        LOG.warning("Model %s timed out twice, cooling down 300s and failing over", model)
                 else:
-                    consecutive_timeouts = 0
+                    model_timeouts[model] = 0
         if upcoming_waits and waited < 65.0 and round_index + 1 < max_wait_rounds:
             wait_seconds = min(min(upcoming_waits) + 0.5, 65.0 - waited)
             if wait_seconds > 0 and not active_cancel.wait(wait_seconds):
