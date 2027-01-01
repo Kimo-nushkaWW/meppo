@@ -30,14 +30,18 @@ Column {
         let out = ""
         let inCode = false
         let code = []
-        let list = false
+        let listTag = ""
+        function closeList() {
+            if (listTag) { out += "</" + listTag + ">"; listTag = "" }
+        }
         const plusLines = lines.filter((item) => /^\s*\+/.test(item)).length
         const minusLines = lines.filter((item) => /^\s*-/.test(item)).length
         const diffBlock = lines.some((item) => /^(?:diff --git |index |@@ |\+\+\+ |--- )/.test(item)) || (plusLines > 0 && minusLines > 0)
         for (const line of lines) {
             if (line.startsWith(fence)) {
+                closeList()
                 if (inCode) {
-                    out += "<pre style='font-family: monospace'>" + esc(code.join("\n")) + "</pre>"
+                    out += "<pre style=\x27font-family: monospace\x27>" + esc(code.join("\n")) + "</pre>"
                     code = []
                     inCode = false
                 } else {
@@ -46,26 +50,26 @@ Column {
                 continue
             }
             if (inCode) { code.push(line); continue }
-            if (!line.trim()) { if (list) { out += "</ul>"; list = false } out += "<br>"; continue }
+            if (!line.trim()) { closeList(); out += "<br>"; continue }
             let match = line.match(/^(#{1,4})\s+(.*)$/)
-            if (match) { if (list) { out += "</ul>"; list = false } out += "<font size='" + (match[1].length === 1 ? "5" : "4") + "'><b>" + inline(match[2]) + "</b></font><br>"; continue }
+            if (match) { closeList(); out += "<font size=\x27" + (match[1].length === 1 ? "5" : "4") + "\x27><b>" + inline(match[2]) + "</b></font><br>"; continue }
             if (diffBlock && /^\s*[+-]/.test(line)) {
-                if (list) { out += "</ul>"; list = false }
+                closeList()
                 const color = /^\s*\+/.test(line) ? root.theme.tertiary : root.theme.error
-                out += "<font face='monospace' color='" + color + "'>" + esc(line) + "</font><br>"
+                out += "<font face=\x27monospace\x27 color=\x27" + color + "\x27>" + esc(line) + "</font><br>"
                 continue
             }
             match = line.match(/^\s*[-*+]\s+(.*)$/)
-            if (match) { if (!list) { out += "<ul>"; list = true } out += "<li>" + inline(match[1]) + "</li>"; continue }
-            match = line.match(/^\s*\d+\.\s+(.*)$/)
-            if (match) { if (!list) { out += "<ol>"; list = true } out += "<li>" + inline(match[1]) + "</li>"; continue }
-            if (/^\s*>/.test(line)) { if (list) { out += "</ul>"; list = false } out += "<font color='" + root.theme.muted + "'><i>" + inline(line.replace(/^\s*>\s?/, "")) + "</i></font><br>"; continue }
-            if (/^\|.*\|$/.test(line)) { if (list) { out += "</ul>"; list = false } out += "<font color='" + root.theme.primary + "'>" + inline(line) + "</font><br>"; continue }
-            if (list) { out += "</ul>"; list = false }
+            if (match) { if (listTag !== "ul") { closeList(); out += "<ul>"; listTag = "ul" } out += "<li>" + inline(match[1]) + "</li>"; continue }
+            match = line.match(/^\s*(\d+)\.\s+(.*)$/)
+            if (match) { if (listTag !== "ol") { closeList(); out += "<ol>"; listTag = "ol" } out += "<li value=\x27" + match[1] + "\x27>" + inline(match[2]) + "</li>"; continue }
+            if (/^\s*>/.test(line)) { closeList(); out += "<font color=\x27" + root.theme.muted + "\x27><i>" + inline(line.replace(/^\s*>\s?/, "")) + "</i></font><br>"; continue }
+            if (/^\|.*\|$/.test(line)) { closeList(); out += "<font color=\x27" + root.theme.primary + "\x27>" + inline(line) + "</font><br>"; continue }
+            closeList()
             out += inline(line) + "<br>"
         }
-        if (inCode) out += "<pre style='font-family: monospace'>" + esc(code.join("\n")) + "</pre>"
-        if (list) out += "</ul>"
+        if (inCode) out += "<pre style=\x27font-family: monospace\x27>" + esc(code.join("\n")) + "</pre>"
+        closeList()
         return out.replace(/(<br>)+$/, "")
     }
 

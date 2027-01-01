@@ -234,7 +234,7 @@ def _retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
     match = re.search(r"try again in\s+(?:(\d+)m)?([0-9.]+)s", detail, re.IGNORECASE)
     if match:
         return float(match.group(1) or 0) * 60 + float(match.group(2)) + 1.5
-    return 8.0
+    return 18.0
 
 
 def _daily_retry_delay(error: urllib.error.HTTPError, detail: str) -> float:
@@ -278,7 +278,7 @@ _LAST_GOOD_MODEL: str | None = None
 
 
 def _request_cloud_pool(messages: list[dict], temperature: float, providers: list[dict], step: int,
-                        active_cancel: threading.Event, max_wait_rounds: int = 5,
+                        active_cancel: threading.Event, max_wait_rounds: int = 6,
                         model_override: str = "Auto") -> tuple[str, dict | None, str]:
     """Tries every currently available slot and waits only for short rate limits."""
     global _active_http_response, _LAST_GOOD_KEY, _LAST_GOOD_MODEL

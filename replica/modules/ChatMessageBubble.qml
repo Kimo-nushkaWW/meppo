@@ -13,7 +13,7 @@ Item {
     property var activity: []
     property bool activityExpanded: false
     property bool diffExpanded: false
-    readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || /(^|\n)\+[^\n]*\n(?:[^\n]*\n)?-/.test(root.messageText) || /(^|\n)-[^\n]*\n(?:[^\n]*\n)?\+/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
+    readonly property bool isDiff: ["diff", "propose_config", "propose_qml"].includes(root.kind) || /(^|\n)(diff --git |\+\+\+ |--- |@@ )/.test(root.messageText) || /(^|\n)\[[^\]]+\]\n[+-]/.test(root.messageText) || /(^|\n)\+[^\n]*\n(?:[^\n]*\n)?-/.test(root.messageText) || /(^|\n)-[^\n]*\n(?:[^\n]*\n)?\+/.test(root.messageText) || new RegExp(String.fromCharCode(96).repeat(3) + "(?:diff|patch)", "i").test(root.messageText)
     readonly property bool isCode: root.kind === "code" || new RegExp(String.fromCharCode(96).repeat(3) + "(?!diff|patch)", "i").test(root.messageText)
     readonly property bool boxed: root.role === "user" || root.role === "error" || root.isDiff || root.isCode
     property bool hovered: false
