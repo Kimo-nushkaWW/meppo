@@ -234,6 +234,7 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
     if error := _write_error(full_path):
         return False, error, "", ""
+    full_path = os.path.realpath(full_path)
     if _is_binary_file(full_path):
         return False, f"Файл '{rel_path}' бинарный и не может быть отредактирован как текст.", "", ""
     try:

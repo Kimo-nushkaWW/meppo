@@ -220,6 +220,7 @@ def select_pending_changes(files: list[str]) -> bool:
 
 
 def start_background_job(text: str, selected_quote: str = "", *, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> str:
+    job_thread_id = active_thread_id
     job_id = f"job-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
     job_event = threading.Event()
     job_pause = threading.Event()
@@ -282,7 +283,7 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                 if job_event.is_set():
                     return
             _write_job_status(job_id, state="running", stage=stage, message=message, **{k: v for k, v in data.items() if isinstance(v, (str, int, float, bool))})
-            send_event("progress", job_id=job_id, stage=stage, message=message, **data)
+            send_event("progress", job_id=job_id, thread_id=job_thread_id, stage=stage, message=message, **data)
         architect_engine.set_thread_progress_callback(progress)
         try:
             request_context = f"Фоновая задача {job_id}. Черновики храни в scratch/."
@@ -315,10 +316,10 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                         send_event("job", job_id=job_id, state="awaiting_confirmation", result=pending)
                 else:
                     _write_job_status(job_id, state="done", stage="done", message="Задача завершена", result=parsed)
-                    send_event("job", job_id=job_id, state="done", result=parsed)
+                    send_event("job", job_id=job_id, thread_id=job_thread_id, state="done", result=parsed)
         except Exception as error:
             _write_job_status(job_id, state="error", stage="error", message=str(error), error=type(error).__name__)
-            send_event("job", job_id=job_id, state="error", error=str(error))
+            send_event("job", job_id=job_id, thread_id=job_thread_id, state="error", error=str(error))
         finally:
             heartbeat_stop.set()
             with _job_lock:
@@ -981,6 +982,8 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                         _applied_diff_fingerprints=diff_fingerprints,
                         _pre_read={os.path.realpath(os.path.expanduser("~/meppo/replica/docs/replica-arch.md"))},
                         display_text=f"Продолжаю: {task}",
+                        model=model,
+                        mode=mode,
                     )
                 if restart_voice:
                     stop_fast_llm()

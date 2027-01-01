@@ -413,7 +413,7 @@ class ReplicaRuntime:
             self.active_model = model
             self.active_mode = mode
             self.active_thread_id = thread_id
-            background = bool(command.get("background")) or voice_worker.should_background(text)
+            background = False if voice_worker.pending_item is not None else (bool(command.get("background")) or voice_worker.should_background(text))
             if background:
                 job_id = voice_worker.start_background_job(text.strip(), selected_quote, attachments=attachments, model=model, mode=mode)
                 self.active_job_id = job_id

@@ -92,9 +92,11 @@ QtObject {
                         const errText = msg.error || msg.message || "Voice engine error";
                         if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("error", errText, "error");
                         else assistant.rememberChatMessageForThread(eventThreadId, "error", errText, "error");
-                        if (errText !== "Runtime is busy") {
-                            assistant.micLevel = 0.0;
-                            assistant.appendHistory("error", errText);
+                        assistant.micLevel = 0.0;
+                        assistant.appendHistory("error", errText);
+                        if (errText === "Runtime is busy") {
+                            const busyMsg = "Предыдущий запрос ещё выполняется. Нажми Stop, чтобы прервать его.";
+                            assistant.messageReceived("error", busyMsg, "error");
                         }
                     } else if (msg.event === "state") {
                         assistant.state = msg.state;
@@ -162,13 +164,30 @@ QtObject {
                         const jid = String(msg.job_id || "");
                         if (jid && !["done", "error", "cancelled"].includes(String(msg.state || ""))) assistant.activeJobId = jid;
                         else if (jid) assistant.activeJobId = "";
-                        if (String(msg.state || "") === "awaiting_confirmation") {
+                        const jobState = String(msg.state || "");
+                        if (jobState === "awaiting_confirmation") {
                             assistant.awaiting_confirmation = true;
                             const pending = msg.result || {};
                             assistant.confirmation = {action: String(pending.intent || "propose_config"), description: String(pending.confirm_text || "Background task proposes a protected action."), files: (pending._changes || []).map((item) => String(item.file || "")).filter((item) => item), risk: "Background task requires approval", attachments: Array.isArray(pending.attachments) ? pending.attachments : []};
+                        } else if (jobState === "done") {
+                            const jobResult = msg.result || {};
+                            const replyText = String(jobResult.text || "").trim();
+                            if (replyText) {
+                                if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
+                                else assistant.rememberChatMessageForThread(eventThreadId, "assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
+                                assistant.lastText = replyText;
+                                assistant.appendHistory("assistant", replyText);
+                            }
+                        } else if (jobState === "error") {
+                            const errText = String(msg.error || msg.message || "Ошибка фоновой задачи").trim();
+                            if (errText) {
+                                if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("error", errText, "error");
+                                else assistant.rememberChatMessageForThread(eventThreadId, "error", errText, "error");
+                                assistant.appendHistory("error", errText);
+                            }
                         }
                         assistant.jobHeartbeat = Date.now() / 1000;
-                        assistant.jobUpdated(jid, String(msg.state || ""), msg);
+                        assistant.jobUpdated(jid, jobState, msg);
                     } else if (msg.event === "proactive") {
                         if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", msg.text || "", "proactive");
                         else assistant.rememberChatMessageForThread(eventThreadId, "assistant", msg.text || "", "proactive");
