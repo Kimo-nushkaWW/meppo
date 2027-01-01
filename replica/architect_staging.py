@@ -183,7 +183,9 @@ def _validate_source(path: str, content: str) -> str:
     except (OSError, subprocess.SubprocessError) as error:
         return f"Сбой валидатора {argv[0]}: {error}"
     if result.returncode:
-        output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or result.stdout).strip()
+        raw_out = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or result.stdout).strip()
+        filtered = [l for l in raw_out.splitlines() if not l.startswith(("Two plugins named ", "Using import directories passed from environment variable "))]
+        output = "\n".join(filtered).strip() or raw_out
         return f"Ошибка {argv[0]}:\n{output[:1200] or result.returncode}"
     return ""
 
@@ -301,8 +303,20 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return False, f"Ошибка в {rel_path}: поле old_text пустое! В коде запрещено вставлять через пустой old_text. Скопируй в old_text 1–2 реальные существующие строки из прочитанного файла (например, соседний блок 'if' или начало функции), а в new_text верни эти же строки вместе с твоим новым кодом!", "", ""
     elif content.count(old_text) == 1:
         updated = content.replace(old_text, new_text, 1)
+    elif content.count(old_text) == 0:
+        target_line = next((l.strip() for l in old_text.splitlines() if l.strip()), "")
+        file_lines = content.splitlines()
+        near = difflib.get_close_matches(target_line, [l.strip() for l in file_lines if l.strip()], n=3, cutoff=0.45) if target_line else []
+        hints = []
+        for m in near:
+            for idx, fl in enumerate(file_lines, 1):
+                if fl.strip() == m:
+                    hints.append(f"{idx}: {fl}")
+                    break
+        hint_block = ("\nПохожие строки в файле:\n" + "\n".join(hints)) if hints else ""
+        return False, f"Фрагмент old_text не найден в {rel_path} (0 совпадений). Сверь точные символы/отступы или используй start_line и end_line.{hint_block}", "", ""
     else:
-        return False, f"Фрагмент в {rel_path} встречается несколько раз — используй start_line и end_line (или insert_after_line) из вывода read_file вместо old_text.", "", ""
+        return False, f"Фрагмент в {rel_path} встречается {content.count(old_text)} раз — добавь пару соседних строк или используй start_line и end_line из read_file.", "", ""
     import_pattern = r"^\s*(?:import\s+|from\s+.+\s+import\s+)"
     if len(re.findall(import_pattern, replaced, re.MULTILINE)) > len(re.findall(import_pattern, new_text, re.MULTILINE)):
         return False, destructive, "", ""
