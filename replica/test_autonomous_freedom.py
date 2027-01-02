@@ -212,5 +212,15 @@ class AutonomousFreedomTests(unittest.TestCase):
         voice_worker.pending_item = None
 
 
+
+    def test_capability_broker_executes_reply_without_typeerror(self):
+        import capability_broker
+        broker = capability_broker.CapabilityBroker()
+        with mock.patch("subprocess.Popen") as popen_mock:
+            ok, err = broker.execute({"intent": "reply", "text": "Привет"})
+            self.assertTrue(ok, err)
+            popen_mock.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

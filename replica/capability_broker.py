@@ -250,7 +250,7 @@ class CapabilityBroker:
             return False, f"Фоновый сервис {unit_name}.service упал после запуска. Журнал:\n{detail[-6000:]}"
         return True, f"Фоновый сервис запущен: {unit_name}.service"
 
-    def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:
+    def _spawn(self, argv: tuple[str, ...]) -> tuple[bool, str]:
         try:
             subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True, ""
