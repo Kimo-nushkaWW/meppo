@@ -204,7 +204,7 @@ class AutonomousFreedomTests(unittest.TestCase):
 
     def test_confirm_action_command_resolves_pending_without_new_job(self):
         voice_worker.pending_item = {"intent": "propose_shell", "cmd": "echo ok"}
-        with mock.patch.object(voice_worker, "handle_confirmation_reply", return_value={"intent": "reply", "text": "Выполнено"}) as mock_reply,              mock.patch.object(voice_worker, "send_event"):
+        with mock.patch.object(voice_worker, "process_with_ai", return_value={"intent": "reply", "text": "Выполнено"}) as mock_reply,              mock.patch.object(voice_worker, "send_event"):
             ok, msg = voice_worker.resolve_pending_confirmation(True, [])
             self.assertTrue(ok)
             self.assertEqual(msg, "Выполнено")

@@ -369,9 +369,11 @@ class ReplicaRuntime:
         elif cmd == "confirm_action":
             approved = bool(command.get("approved", True))
             files = command.get("files") if isinstance(command.get("files"), list) else []
-            ok, msg_text = voice_worker.resolve_pending_confirmation(approved, files)
             self.publish("confirmation_required", request_id, awaiting_confirmation=False)
-            self.publish("debug", request_id, stage="confirm_action", ok=ok, approved=approved, text=msg_text)
+            def _run_confirm() -> None:
+                ok, msg_text = voice_worker.resolve_pending_confirmation(approved, files)
+                self.publish("debug", request_id, stage="confirm_action", ok=ok, approved=approved, text=msg_text)
+            threading.Thread(target=_run_confirm, daemon=True).start()
         elif cmd == "delete_thread":
             tid = str(command.get("thread_id") or "")
             ok = voice_worker.delete_thread_memory(tid)

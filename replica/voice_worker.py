@@ -278,16 +278,13 @@ def resolve_pending_confirmation(approved: bool, files: list | None = None) -> t
     if approved and isinstance(files, list) and files:
         select_pending_changes(files)
     answer_text = "yes" if approved else "no"
-    out = handle_confirmation_reply(answer_text)
+    out = process_with_ai(answer_text)
     if isinstance(out, dict):
-        if out.get("intent") == "cancelled":
-            send_event("confirmation_required", awaiting_confirmation=False)
-            return True, str(out.get("text") or "Действие отклонено.")
-        if out.get("intent") == "reply" and out.get("text"):
-            send_event("confirmation_required", awaiting_confirmation=False)
-            return True, str(out.get("text"))
-    send_event("confirmation_required", awaiting_confirmation=False)
-    return True, "Подтверждение передано в задачу." if approved else "Действие отклонено."
+        reply_text = str(out.get("text") or ("Выполнено." if approved else "Действие отклонено.")).strip()
+        if reply_text:
+            send_event("result", intent=str(out.get("intent") or "reply"), text=reply_text, thread_id=active_thread_id)
+        return True, reply_text
+    return True, "Выполнено." if approved else "Действие отклонено."
 
 def start_background_job(text: str, selected_quote: str = "", *, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> str:
     job_thread_id = active_thread_id
