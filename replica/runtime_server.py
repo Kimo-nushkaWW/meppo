@@ -288,10 +288,6 @@ class ReplicaRuntime:
         if selected_quote or attachments:
             return False
         voice_worker.activate_thread(thread_id, thread_context)
-        bg_reply = voice_worker.describe_active_background_progress(text, thread_id)
-        if bg_reply:
-            self.voice_event("result", request_id=request_id, intent="reply", text=bg_reply)
-            return True
         result = voice_worker.parse_deterministic_fast_intent(text)
         if not result:
             return False

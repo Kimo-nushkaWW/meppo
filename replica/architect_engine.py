@@ -552,21 +552,18 @@ def _list_directory(rel_path: str) -> str:
 
 
 
-def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240, timeout: float = 3.5) -> str:
-    """Fast conversational head using gemini-3.1-flash-lite with strict 4.5s total deadline."""
-    providers = _cloud_providers()
-    deadline = time.monotonic() + 4.5
+def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240, timeout: float = 4.0) -> str:
+    """Fast conversational head using gemini-3.1-flash-lite with strict 5s total deadline."""
+    providers = _get_cloud_providers()
+    deadline = time.monotonic() + 5.0
     attempts = 0
     for provider in providers:
         keys = provider.get("keys") or []
         cfg_models = provider.get("models") or []
-        lite_models = [m for m in cfg_models if "flash-lite" in m.lower()] or ["gemini-3.1-flash-lite"]
-        for fb in cfg_models:
-            if "flash" in fb.lower() and fb not in lite_models:
-                lite_models.append(fb)
+        lite_models = [m for m in cfg_models if "flash-lite" in m.lower()] or ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"]
         for model in lite_models:
             for key_idx, api_key in enumerate(keys):
-                if attempts >= 2 or time.monotonic() >= deadline:
+                if attempts >= 3 or time.monotonic() >= deadline:
                     return ""
                 slot = (provider["name"], model, key_idx)
                 if _slot_cooldown_remaining(slot) > 0:

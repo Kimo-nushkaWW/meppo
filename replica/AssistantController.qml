@@ -208,6 +208,10 @@ QtObject {
                         if (result.observer && result.text) {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
+                        if (result.job_id) {
+                            assistant.activeJobId = String(result.job_id);
+                            assistant.jobHeartbeat = Date.now() / 1000;
+                        }
                         if (result.intent || result.text || result.confirm_text) {
                             const replyBody = String(result.text || result.confirm_text || (result.confirmation && result.confirmation.description) || "").trim();
                             const displayMsg = replyBody || String(result.intent || "Выполнено");

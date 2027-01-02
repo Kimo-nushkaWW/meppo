@@ -538,10 +538,12 @@ ColumnLayout {
             if (role === "assistant" && messagesModel.count > 0) {
                 let lastIdx = messagesModel.count - 1
                 let last = messagesModel.get(lastIdx)
+                const curJobId = String((root.assistantController && root.assistantController.activeJobId) || "")
                 if (last.role === "assistant" && (!last.msgText || last.kind === "thinking")) {
                     messagesModel.setProperty(lastIdx, "msgText", text)
                     messagesModel.setProperty(lastIdx, "kind", kind || "reply")
                     messagesModel.setProperty(lastIdx, "attachments", attachments || [])
+                    if (curJobId && !last.jobId) messagesModel.setProperty(lastIdx, "jobId", curJobId)
                     root.savePanelState()
                     return
                 }
