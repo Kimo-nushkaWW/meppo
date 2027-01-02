@@ -128,5 +128,70 @@ class AutonomousFreedomTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("~/meppo", msg)
 
+
+    def test_cleanup_orphaned_jobs_marks_dead_pid_as_cancelled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_job_root = voice_worker.JOB_ROOT
+            try:
+                voice_worker.JOB_ROOT = tmp
+                p = Path(tmp) / "job-orphan-1"
+                p.mkdir(parents=True)
+                (p / "status.json").write_text("{\"state\": \"running\", \"pid\": 999999}", encoding="utf-8")
+                voice_worker._cleanup_orphaned_jobs()
+                self.assertEqual(voice_worker.active_background_jobs_context("default"), "")
+            finally:
+                voice_worker.JOB_ROOT = old_job_root
+
+    def test_custom_chat_qml_prevents_stale_thinking_spinners(self):
+        qml_src = (Path(__file__).resolve().parent / "modules" / "CustomChat.qml").read_text(encoding="utf-8")
+        self.assertIn("=== \"thinking\" ? \"job\"", qml_src)
+        self.assertIn("messagesModel.setProperty(i, \"kind\"", qml_src)
+
+    def test_job_pause_hint_resume_cancel_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_job_root = voice_worker.JOB_ROOT
+            try:
+                voice_worker.JOB_ROOT = tmp
+                jid = "job-life-1"
+                ev_cancel = threading.Event()
+                ev_pause = threading.Event()
+                ev_pause.set()
+                with voice_worker._job_lock:
+                    voice_worker._job_cancel[jid] = ev_cancel
+                    voice_worker._job_pause[jid] = ev_pause
+                voice_worker._write_job_status(jid, state="running", pid=os.getpid())
+                self.assertTrue(voice_worker.pause_background_job(jid))
+                self.assertFalse(ev_pause.is_set())
+                self.assertTrue(voice_worker.append_job_hint(jid, "проверь порт 8080"))
+                self.assertIn("проверь порт 8080", (Path(tmp) / jid / "hint.txt").read_text(encoding="utf-8"))
+                self.assertTrue(voice_worker.resume_background_job(jid))
+                self.assertTrue(ev_pause.is_set())
+                self.assertTrue(voice_worker.cancel_background_job(jid))
+                self.assertTrue(ev_cancel.is_set())
+            finally:
+                with voice_worker._job_lock:
+                    voice_worker._job_cancel.pop("job-life-1", None)
+                    voice_worker._job_pause.pop("job-life-1", None)
+                voice_worker.JOB_ROOT = old_job_root
+
+    def test_custom_modules_registry_matches_existing_qml_files(self):
+        base = Path(__file__).resolve().parent
+        cfg = base / "state" / "custom_modules.json"
+        if cfg.exists():
+            import json as _json
+            data = _json.loads(cfg.read_text(encoding="utf-8"))
+            items = data if isinstance(data, list) else data.get("modules", [])
+            for item in items:
+                rel = str(item.get("file") or item.get("source") or "")
+                if rel:
+                    target = base / rel.removeprefix("replica/")
+                    self.assertTrue(target.exists(), f"Missing QML file referenced in custom_modules.json: {rel}")
+
+    def test_all_python_modules_compile_without_syntax_errors(self):
+        base = Path(__file__).resolve().parent
+        for py_file in sorted(base.glob("*.py")):
+            src = py_file.read_text(encoding="utf-8")
+            compile(src, str(py_file), "exec")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
