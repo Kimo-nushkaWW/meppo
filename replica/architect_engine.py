@@ -523,15 +523,17 @@ def _list_directory(rel_path: str) -> str:
     raw = str(rel_path or "").strip()
     repo_base = os.path.realpath(REPO_DIR)
     state_base = os.path.realpath(STATE_DIR)
+    home_base = os.path.realpath(os.path.expanduser("~"))
     if raw.startswith("~/") or raw.startswith("/"):
         target = os.path.realpath(os.path.expanduser(raw))
         allowed = (target == repo_base or target.startswith(repo_base + os.sep) or
-                   target == state_base or target.startswith(state_base + os.sep))
+                   target == state_base or target.startswith(state_base + os.sep) or
+                   target == home_base or target.startswith(home_base + os.sep))
         if not allowed:
             return f"Папка не найдена: {rel_path or '.'}"
     else:
         base = repo_base
-        sub = raw.replace("~/meppo", "", 1).replace(str(REPO_DIR), "", 1).lstrip("/")
+        sub = raw.replace(str(REPO_DIR), "", 1).lstrip("/")
         target = os.path.realpath(os.path.join(base, sub)) if sub else base
         if target != base and not target.startswith(base + os.sep):
             return f"Папка не найдена: {rel_path or '.'}"
@@ -981,7 +983,7 @@ def run_architect_session(user_text: str, dialog_history: list, stop_fast_cb, st
                         invalid = "create_file должен быть булевым."
                         break
                     if not create_file and not full_path:
-                        invalid = f"Файл {rel_path} не найден от корня репозитория (пути указываются от ~/meppo, например replica/...). Проверь путь через list_dir или search_code."
+                        invalid = f"Файл {rel_path} не найден внутри $HOME (например replica/... или ~/.config/...). Проверь путь через list_dir или search_code."
                         break
                     if not create_file and full_path not in read_hashes:
                         invalid = f"Прочитай актуальный файл {rel_path} через read_file."

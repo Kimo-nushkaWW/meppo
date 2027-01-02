@@ -7,6 +7,7 @@ import hashlib
 import html
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import sys
@@ -15,7 +16,8 @@ import urllib.parse
 import urllib.request
 
 
-REPO_DIR = os.path.expanduser("~/meppo")
+REPO_DIR = os.path.realpath(os.environ.get("REPLICA_REPO_DIR") or Path(__file__).resolve().parent.parent)
+HOME_DIR = os.path.realpath(os.path.expanduser("~"))
 STATE_DIR = os.environ.get("REPLICA_STATE_DIR") or os.path.join(
     os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"), "replica",
 )
@@ -190,11 +192,11 @@ def inspect_system(target: str = "logs", query: str = "") -> str:
 
     clean_query = str(query or "").strip()
     if not clean_query:
-        return "Для test_import укажи путь к одному .py или .qml файлу внутри ~/meppo."
+        return "Для test_import укажи путь к одному .py или .qml файлу внутри $HOME."
     candidate = os.path.realpath(clean_query if os.path.isabs(clean_query) else os.path.join(REPO_DIR, clean_query))
     repo_real = os.path.realpath(REPO_DIR)
-    if not candidate.startswith(repo_real + os.sep) or not os.path.isfile(candidate):
-        return "Путь должен указывать на существующий файл внутри ~/meppo."
+    if not (candidate.startswith(repo_real + os.sep) or candidate.startswith(HOME_DIR + os.sep)) or _is_sensitive_read_path(candidate) or not os.path.isfile(candidate):
+        return "Путь должен указывать на существующий несекретный файл внутри $HOME."
     if candidate.endswith(".qml"):
         if not shutil.which("qmllint"):
             return "qmllint: не найден в PATH"
@@ -246,7 +248,7 @@ def _is_sensitive_read_path(real_path: str) -> bool:
         if norm == root or norm.startswith(root + os.sep):
             return True
     base = os.path.basename(norm).lower()
-    if base.endswith((".env", ".pem", ".key")) or base.startswith(("id_rsa", "id_ed25519")):
+    if base.startswith(".env") or base.endswith((".pem", ".key")) or base.startswith(("id_rsa", "id_ed25519")):
         return True
     if any(word in base for word in ("secret", "token", "credential", "password")):
         return True
@@ -259,8 +261,6 @@ def _resolve_repo_file(rel_path: str) -> str | None:
         return None
     repo_dir = _cfg("REPO_DIR", REPO_DIR)
     state_real = os.path.realpath(_cfg("STATE_DIR", STATE_DIR))
-    config_real = os.path.realpath(os.path.expanduser("~/.config"))
-
     for prefix in ("~/.local/state/replica/", state_real + "/", "plugins/"):
         if raw.startswith(prefix):
             sub = raw[len(prefix):].lstrip("/")
@@ -272,16 +272,20 @@ def _resolve_repo_file(rel_path: str) -> str | None:
     if raw.startswith("~/") or raw.startswith("/"):
         candidate = os.path.realpath(os.path.expanduser(raw))
         repo_real = os.path.realpath(repo_dir)
-        allowed_external = candidate == repo_real or candidate.startswith(repo_real + os.sep) or candidate.startswith(state_real + os.sep)
+        allowed_external = (
+            candidate == repo_real
+            or candidate.startswith(repo_real + os.sep)
+            or candidate.startswith(state_real + os.sep)
+            or candidate == HOME_DIR
+            or candidate.startswith(HOME_DIR + os.sep)
+        )
         if allowed_external and not _is_sensitive_read_path(candidate) and os.path.isfile(candidate):
             return candidate
         if not allowed_external:
             return None
 
     clean = raw
-    if clean.startswith("~/meppo/"):
-        clean = clean[len("~/meppo/"):]
-    elif clean.startswith(str(repo_dir) + "/"):
+    if clean.startswith(str(repo_dir) + "/"):
         clean = clean[len(str(repo_dir)) + 1:]
     clean = clean.lstrip("/")
     if not clean:
@@ -341,7 +345,8 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
             inside_repo = os.path.commonpath([repo_root, search_root]) == repo_root
         except ValueError:
             inside_repo = False
-        if not inside_repo or _is_sensitive_read_path(search_root) or not os.path.isdir(search_root):
+        inside_home = search_root == HOME_DIR or search_root.startswith(HOME_DIR + os.sep)
+        if (not inside_repo and not inside_home) or _is_sensitive_read_path(search_root) or not os.path.isdir(search_root):
             return f"Папка поиска '{path}' недоступна или не найдена."
     else:
         search_root = os.path.abspath(os.path.join(repo_root, raw_path or "."))
@@ -353,7 +358,10 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
             return f"Папка поиска '{path}' не найдена в репозитории."
     matches = []
     for root_dir, dirs, filenames in os.walk(search_root):
-        dirs[:] = [directory for directory in dirs if directory != ".git"]
+        dirs[:] = [
+            directory for directory in dirs
+            if directory != ".git" and not _is_sensitive_read_path(os.path.join(root_dir, directory))
+        ]
         for filename in filenames:
             full_path = os.path.join(root_dir, filename)
             if _is_binary_file(full_path) or _is_sensitive_read_path(full_path):
@@ -365,7 +373,12 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
                 continue
             for line_number, line in enumerate(lines, start=1):
                 if pattern.search(line):
-                    matches.append((os.path.relpath(full_path, repo_root), line_number, line.rstrip("\r\n"), lines))
+                    try:
+                        in_repo = os.path.commonpath([repo_root, full_path]) == repo_root
+                    except ValueError:
+                        in_repo = False
+                    shown_path = os.path.relpath(full_path, repo_root) if in_repo else full_path
+                    matches.append((shown_path, line_number, line.rstrip("\r\n"), lines))
                     if len(matches) == 200:
                         break
             if len(matches) == 200:
@@ -398,12 +411,19 @@ def search_code(query: str, path: str = "", context_lines: int = 3,
 
 def file_outline(rel_path: str) -> str:
     repo_real = os.path.realpath(_cfg("REPO_DIR", REPO_DIR))
-    dir_candidate = os.path.realpath(os.path.join(repo_real, rel_path.strip().lstrip("/")))
+    home_real = HOME_DIR
+    raw_path = str(rel_path or "").strip()
+    expanded = os.path.expanduser(raw_path)
+    dir_candidate = os.path.realpath(expanded if os.path.isabs(expanded) else os.path.join(repo_real, raw_path.lstrip("/")))
     try:
         inside_repo = os.path.commonpath([repo_real, dir_candidate]) == repo_real
     except ValueError:
         inside_repo = False
-    if os.path.isdir(dir_candidate) and inside_repo:
+    try:
+        inside_home = os.path.commonpath([home_real, dir_candidate]) == home_real
+    except ValueError:
+        inside_home = False
+    if os.path.isdir(dir_candidate) and (inside_repo or inside_home) and not _is_sensitive_read_path(dir_candidate):
         items = sorted(f for f in os.listdir(dir_candidate) if not f.startswith(".") and f != "__pycache__")
         return f"Содержимое папки {rel_path}: " + ", ".join(items)
     full_path = _resolve_repo_file(rel_path)

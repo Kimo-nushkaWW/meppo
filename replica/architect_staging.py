@@ -34,6 +34,10 @@ EVOLUTION_LOG_FILE = os.path.join(STATE_DIR, "evolution_log.json")
 PLUGINS_DIR = os.path.join(STATE_DIR, "plugins")
 CUSTOM_MODULES_FILE = os.path.join(STATE_DIR, "custom_modules.json")
 _CHANGE_LOCK = threading.RLock()
+_RUNTIME_CORE_FILES = frozenset({
+    "architect_engine.py", "architect_staging.py", "architect_tools.py",
+    "voice_worker.py", "runtime_server.py", "capability_broker.py",
+})
 
 
 def _backup_existing(path: Path) -> str:
@@ -105,14 +109,20 @@ def _write_error(path: str) -> str:
     base = os.path.realpath(_cfg("REPO_DIR", REPO_DIR))
     home = os.path.realpath(os.path.expanduser("~"))
     if os.path.islink(path) and os.path.realpath(path).startswith("/nix/store/"):
-        return f"Файл {os.path.basename(path)} управляется Home Manager (/nix/store) — редактируй исходный модуль в ~/meppo."
+        return f"Файл {os.path.basename(path)} управляется Home Manager (/nix/store) — редактируй исходный модуль в репозитории."
     resolved = os.path.realpath(path)
+    if resolved == "/nix/store" or resolved.startswith("/nix/store/"):
+        return "Файлы /nix/store управляются Nix и недоступны для записи."
+    if resolved.startswith(("/etc/", "/usr/", "/run/current-system/")) and resolved.endswith(".nix"):
+        return "Системные .nix-файлы защищены; меняй исходную пользовательскую конфигурацию."
     if os.path.basename(resolved) in {"configuration.nix", "hardware-configuration.nix", "flake.lock", "architect_validation.py"}:
         return f"Файл {os.path.basename(resolved)} защищён от правок Replica."
     if resolved == base or resolved.startswith(base + os.sep):
         relative = Path(os.path.relpath(resolved, base))
         if not relative.parts or relative.parts[0] in {"..", ".git", ".aws", ".codex", ".agents"}:
             return "Путь выходит за пределы доступных для правки файлов."
+        if relative.name in _RUNTIME_CORE_FILES:
+            return f"Файл {relative.name} относится к ядру рантайма и защищён от автоправок."
         return ""
     if resolved == home or resolved.startswith(home + os.sep):
         blocked_dirs = [
@@ -129,10 +139,47 @@ def _write_error(path: str) -> str:
             if resolved == bdir or resolved.startswith(bdir + os.sep):
                 return "Путь относится к защищённым настройкам/ключам."
         bname = os.path.basename(resolved).lower()
-        if bname.endswith((".env", ".pem", ".key")) or bname.startswith(("id_rsa", "id_ed25519")) or any(w in bname for w in ("secret", "token", "credential", "password")):
+        if bname.startswith(".env") or bname.endswith((".pem", ".key")) or bname.startswith(("id_rsa", "id_ed25519")) or any(w in bname for w in ("secret", "token", "credential", "password")):
             return f"Файл {os.path.basename(resolved)} защищён от правок Replica."
         return ""
     return "Путь выходит за пределы домашнего каталога пользователя."
+
+
+def _is_custom_qml(path: str) -> bool:
+    candidate = Path(path)
+    return candidate.suffix.casefold() == ".qml" and candidate.name.startswith("Custom")
+
+
+def _qml_offscreen_error(path: str, content: str) -> str:
+    """Require a real offscreen load/render before installing Custom*.qml."""
+    if not _is_custom_qml(path):
+        return ""
+    try:
+        try:
+            from . import freefall
+        except ImportError:
+            import freefall
+        root = Path(_cfg("REPO_DIR", REPO_DIR)).resolve()
+        try:
+            rel_name = Path(path).resolve().relative_to(root).as_posix()
+        except ValueError:
+            rel_name = Path(path).name
+        result = freefall.sandbox_qml_content(rel_name, content)
+    except Exception as error:
+        return f"Обязательная offscreen-проверка {Path(path).name} не запустилась: {error}"
+    if not result.get("ok"):
+        lint = result.get("lint") or {}
+        render = result.get("render") or {}
+        detail = "\n".join(part for part in (
+            str(result.get("error") or ""),
+            str(lint.get("stderr") or lint.get("stdout") or "")[-1200:],
+            str(render.get("stderr") or render.get("stdout") or "")[-2000:],
+        ) if part.strip())
+        return f"Offscreen-проверка {Path(path).name} не прошла до выката:\n{detail[:4000]}"
+    vision = str(result.get("vision") or "").lower()
+    if any(marker in vision for marker in ("критическ", "обрезан", "перекрыва", "пустой экран", "нечитаем")):
+        return f"Визуальный аудит {Path(path).name} нашёл дефект до выката: {str(result.get('vision'))[:1000]}"
+    return ""
 
 
 def _validate_source(path: str, content: str) -> str:
@@ -302,7 +349,7 @@ def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str =
         return True, candidate, new_text, ""
     full_path = _resolve_repo_file(rel_path)
     if not full_path:
-        return False, f"Ошибка валидации: путь '{rel_path}' выходит за пределы репозитория.", "", ""
+        return False, f"Ошибка валидации: путь '{rel_path}' не является доступным файлом внутри $HOME.", "", ""
     if error := _write_error(full_path):
         return False, error, "", ""
     full_path = os.path.realpath(full_path)
@@ -479,6 +526,8 @@ def apply_staged_changes(staged, fingerprint=None, cancel=None) -> tuple[bool, s
             for _, path, _, source_hash in staged:
                 if error := check_staged_source(path, source_hash):
                     raise ValidationError("Исходники", error)
+                if error := _write_error(path):
+                    raise ValidationError("Права записи", error)
             root = Path(_cfg("REPO_DIR", REPO_DIR)).resolve()
             if fingerprint is None:
                 fingerprint, _ = validate_staged_changes(staged, cancel)
@@ -492,6 +541,10 @@ def apply_staged_changes(staged, fingerprint=None, cancel=None) -> tuple[bool, s
                     raise ValidationError("cancelled", "Применение отменено пользователем.")
                 if error := check_staged_source(path, source_hash):
                     raise ValidationError("Исходники", error)
+                if error := _write_error(path):
+                    raise ValidationError("Права записи", error)
+                if error := _qml_offscreen_error(path, content):
+                    raise ValidationError("QML sandbox", error)
                 data = content.encode("utf-8")
                 backup = ""
                 if source_hash:
@@ -587,6 +640,8 @@ def validate_and_save_qml(name: str, title: str, desc: str, w: int, h: int, code
     filename = "Custom" + safe_name.capitalize() + ".qml"
     module_path = modules_dir / filename
     if error := _validate_source(str(module_path), code):
+        return False, error
+    if error := _qml_offscreen_error(str(module_path), code):
         return False, error
     modules_dir.mkdir(parents=True, exist_ok=True)
     modules_file = _cfg("CUSTOM_MODULES_FILE", CUSTOM_MODULES_FILE)

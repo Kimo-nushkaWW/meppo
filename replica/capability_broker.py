@@ -222,7 +222,7 @@ class CapabilityBroker:
         low = clean.casefold()
         if any(bad in low for bad in ("sudo ", "rm -rf /", "mkfs", "dd if=", ":(){", "shutdown", "reboot")):
             return False, "Опасная системная команда заблокирована."
-        repo_root = str(Path("~/meppo").expanduser().resolve())
+        repo_root = str(Path(os.environ.get("REPLICA_REPO_DIR") or Path(__file__).resolve().parent.parent).expanduser().resolve())
         unit_name = f"replica-bg-{int(time.time())}-{os.getpid()}"
         res = subprocess.run(
             ["systemd-run", "--user", f"--unit={unit_name}", f"--working-directory={repo_root}", "/bin/sh", "-c", clean],
@@ -231,6 +231,23 @@ class CapabilityBroker:
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "").strip()
             return False, f"Не удалось запустить фоновый сервис: {err[:240]}"
+        # systemd-run only means that the unit was accepted.  Give the
+        # process a moment to start, then verify the actual unit state and
+        # return its journal tail when it crashed during initialization.
+        time.sleep(0.8)
+        state = subprocess.run(
+            ["systemctl", "--user", "is-active", f"{unit_name}.service"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if state.returncode != 0 or state.stdout.strip() != "active":
+            journal = subprocess.run(
+                ["journalctl", "--user", "-u", f"{unit_name}.service", "-n", "80", "--no-pager", "-o", "short-precise"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            detail = (journal.stdout or journal.stderr or "").strip()
+            if not detail:
+                detail = (state.stderr or state.stdout or "неизвестное состояние").strip()
+            return False, f"Фоновый сервис {unit_name}.service упал после запуска. Журнал:\n{detail[-6000:]}"
         return True, f"Фоновый сервис запущен: {unit_name}.service"
 
     def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:

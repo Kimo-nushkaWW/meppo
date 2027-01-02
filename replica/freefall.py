@@ -30,7 +30,22 @@ def _call_gemini_vision(*args, **kwargs):
 def _qml_roots() -> tuple[Path, ...]:
     replica_root = Path(__file__).resolve().parent
     state_root = Path(os.environ.get("REPLICA_STATE_DIR") or "~/.local/state/replica").expanduser().resolve()
-    return (replica_root / "modules", replica_root, state_root / "jobs")
+    return (replica_root / "modules", replica_root, state_root / "jobs", Path(tempfile.gettempdir()) / "replica-qml-sandbox")
+
+
+# Keep the public widget names stable while resolving them to the actual QML
+# component files.  ``qa_widget`` is called with these names by the architect
+# prompt and by the UI, so silently treating ``clock`` as ``clock.qml`` made
+# four of the advertised visual checks unusable.
+_WIDGET_SOURCES = {
+    "chat": "CustomChat.qml",
+    "clock": "ClockPanel.qml",
+    "notifications": "NotificationPanel.qml",
+    "launcher": "LauncherMenu.qml",
+    "modules": "ModuleHub.qml",
+    "power": "CustomPowermenu.qml",
+    "clipboard": "Clipboard.qml",
+}
 
 
 def _resolve_qml_source(source: str | os.PathLike) -> Path | None:
@@ -40,7 +55,7 @@ def _resolve_qml_source(source: str | os.PathLike) -> Path | None:
     path = Path(raw).expanduser()
     candidates = [path] if path.is_absolute() else [Path.cwd() / path]
     if "/" not in raw and "\\" not in raw:
-        name = "CustomChat.qml" if raw == "chat" else (raw if raw.endswith(".qml") else raw + ".qml")
+        name = _WIDGET_SOURCES.get(raw.casefold(), raw if raw.endswith(".qml") else raw + ".qml")
         candidates.insert(0, Path(__file__).resolve().parent / "modules" / name)
     for candidate in candidates:
         try:
@@ -66,8 +81,10 @@ def _load_theme() -> dict:
 def _qml_capture_wrapper(source_name: str, output_name: str, theme: dict) -> str:
     theme_json = json.dumps(theme, ensure_ascii=False, separators=(",", ":"))
     background = json.dumps(str(theme.get("background", "#101218")))
+    initial_properties = "{modulesModel: []}" if source_name.endswith("/ModuleHub.qml") else "{}"
     return f'''import QtQuick
 import QtQuick.Window
+import "modules"
 
 Window {{
     visible: true
@@ -78,7 +95,7 @@ Window {{
     Loader {{
         id: preview
         anchors.fill: parent
-        source: "{source_name}"
+        Component.onCompleted: preview.setSource("{source_name}", {initial_properties})
         onLoaded: if (item && ("theme" in item)) item.theme = replicaTheme
     }}
     Timer {{
@@ -96,7 +113,18 @@ Window {{
 
 def _run_isolated(argv: list[str], cwd: str, timeout: float = 30, env: dict | None = None, cancel_event=None) -> dict:
     isolated_env = os.environ.copy()
-    isolated_env.update({"TMPDIR": cwd, "STATE_DIR": os.path.join(cwd, "state"), "QT_QPA_PLATFORM": "offscreen"})
+    runtime_dir = os.path.join(cwd, "runtime")
+    os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
+    # Quickshell creates locks, IPC sockets and logs below XDG_RUNTIME_DIR.
+    # Inheriting the desktop runtime directory makes an offscreen check fail
+    # in containers and can also collide with the live shell instance.
+    isolated_env.update({
+        "TMPDIR": cwd,
+        "STATE_DIR": os.path.join(cwd, "state"),
+        "XDG_RUNTIME_DIR": runtime_dir,
+        "QT_QPA_PLATFORM": "offscreen",
+        "WAYLAND_DISPLAY": "",
+    })
     if env:
         isolated_env.update({str(k): str(v) for k, v in env.items()})
     started = time.monotonic()
@@ -160,8 +188,11 @@ def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
         if source_modules == path.parent or source_modules in path.parents:
             copied = modules_copy / path.relative_to(source_modules)
         else:
-            copied = work_root / "target" / path.name
-            copied.parent.mkdir(parents=True, exist_ok=True)
+            # Candidate Custom*.qml files are staged in the state/jobs area.
+            # Put the candidate beside the real components in the sandbox so
+            # relative QML type resolution (ChatButton, ChatToolButton, …)
+            # behaves exactly as it does in the live modules directory.
+            copied = modules_copy / path.name
             copied.write_bytes(path.read_bytes())
         screenshot = Path(workdir) / "screenshot.png"
         wrapper = Path(workdir) / "capture.qml"
@@ -200,13 +231,19 @@ def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
         preview_dir = Path(os.environ.get("REPLICA_PREVIEW_DIR") or (Path(os.environ.get("REPLICA_STATE_DIR") or "~/.local/state/replica").expanduser() / "preview_cache"))
         preview_path = ""
         if screenshot.is_file():
-            preview_dir.mkdir(parents=True, exist_ok=True)
-            preview_file = preview_dir / f"qml-{time.time_ns()}.png"
-            shutil.copy2(screenshot, preview_file)
-            preview_path = str(preview_file)
-            cached = sorted(preview_dir.glob("qml-*.png"), key=lambda item: item.stat().st_mtime, reverse=True)
-            for stale in cached[20:]:
-                stale.unlink(missing_ok=True)
+            try:
+                preview_dir.mkdir(parents=True, exist_ok=True)
+                preview_file = preview_dir / f"qml-{time.time_ns()}.png"
+                shutil.copy2(screenshot, preview_file)
+                preview_path = str(preview_file)
+                cached = sorted(preview_dir.glob("qml-*.png"), key=lambda item: item.stat().st_mtime, reverse=True)
+                for stale in cached[20:]:
+                    stale.unlink(missing_ok=True)
+            except OSError:
+                # A QA run must still return lint/render data on a read-only
+                # host.  The temporary screenshot is intentionally discarded
+                # with the sandbox when no preview cache is writable.
+                preview_path = ""
         return {"ok": lint["returncode"] == 0 and not lint["timeout"] and render["returncode"] in (0, -15), "lint": lint, "render": render, "vision": vision, "screenshot": preview_path}
 
 
@@ -233,9 +270,19 @@ def sandbox_qml_content(rel_name: str, content: str, cancel_event=None) -> dict:
     """Render candidate QML content offscreen before staging it on disk."""
     state_root = Path(os.environ.get("REPLICA_STATE_DIR") or "~/.local/state/replica").expanduser().resolve()
     jobs_dir = state_root / "jobs"
-    jobs_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        jobs_dir = Path(tempfile.gettempdir()) / "replica-qml-sandbox"
+        jobs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(rel_name or "Candidate").stem) or "Candidate"
-    with tempfile.NamedTemporaryFile(dir=jobs_dir, prefix=f"{safe_stem}_", suffix=".qml", mode="w", encoding="utf-8", delete=False) as tmp:
+    try:
+        tmp = tempfile.NamedTemporaryFile(dir=jobs_dir, prefix=f"{safe_stem}_", suffix=".qml", mode="w", encoding="utf-8", delete=False)
+    except OSError:
+        jobs_dir = Path(tempfile.gettempdir()) / "replica-qml-sandbox"
+        jobs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = tempfile.NamedTemporaryFile(dir=jobs_dir, prefix=f"{safe_stem}_", suffix=".qml", mode="w", encoding="utf-8", delete=False)
+    with tmp:
         tmp_path = Path(tmp.name)
         tmp.write(content)
     try:

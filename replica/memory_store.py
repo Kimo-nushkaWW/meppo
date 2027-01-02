@@ -12,6 +12,21 @@ THREAD_MEMORY_FILE = os.path.join(LOCAL_STATE_DIR, "thread_memory.json")
 CHAT_THREADS_FILE = os.path.join(LOCAL_STATE_DIR, "chat_threads.json")
 MAX_MEMORIES = 80
 
+
+def _safe_write_json(path: str, value) -> None:
+    """Keep the assistant usable when an external state directory is read-only."""
+    try:
+        atomic_write_json(path, value)
+    except OSError:
+        return
+
+
+def _safe_update_json(path: str, update, default_factory):
+    try:
+        return atomic_update_json(path, update, default_factory)
+    except OSError:
+        return default_factory()
+
 _PERSONAL_MARKERS = re.compile(
     r"\b(?:я\s+(?:люблю|предпочитаю|обычно|часто|редко|работаю|пишу|делаю|играю|использую|живу|учусь|не\s+люблю)|"
     r"мне\s+(?:нравится|не\s+нравится|удобнее|проще|важно|нужно)|"
@@ -34,7 +49,7 @@ def load_memories() -> list[dict]:
         return []
 
 def _save_all(items: list[dict]) -> None:
-    atomic_write_json(MEMORY_FILE, items[-MAX_MEMORIES:])
+    _safe_write_json(MEMORY_FILE, items[-MAX_MEMORIES:])
 
 def _classify_fact(text: str) -> str:
     t = text.lower()
@@ -60,7 +75,7 @@ def remember_fact(fact_text: str, category: str = "") -> tuple[bool, str]:
         items = [x for x in items if isinstance(x, dict) and str(x.get("text", "")).lower().strip() != norm]
         items.append({"text": clean, "category": cat, "updated_at": time.strftime("%Y-%m-%d %H:%M")})
         return items[-MAX_MEMORIES:]
-    atomic_update_json(MEMORY_FILE, update, list)
+    _safe_update_json(MEMORY_FILE, update, list)
     return True, f"Запомнила: {clean}"
 
 def forget_fact(query: str) -> tuple[bool, str]:
@@ -68,7 +83,7 @@ def forget_fact(query: str) -> tuple[bool, str]:
     if len(q) < 2:
         return False, "Уточни, что именно нужно удалить из памяти."
     if q in ("всё", "все", "память", "всю память"):
-        atomic_write_json(MEMORY_FILE, [])
+        _safe_write_json(MEMORY_FILE, [])
         return True, "Долгосрочная память полностью очищена."
     stems = [w[:4] if len(w) > 3 else w for w in q.split() if len(w) > 1]
     removed: list[str] = []
@@ -86,7 +101,7 @@ def forget_fact(query: str) -> tuple[bool, str]:
             else:
                 kept.append(it)
         return kept[-MAX_MEMORIES:]
-    atomic_update_json(MEMORY_FILE, update, list)
+    _safe_update_json(MEMORY_FILE, update, list)
     if not removed:
         return False, f"В памяти не нашлось записей про «{query}»."
     return True, f"Удалила из памяти ({len(removed)}): " + "; ".join(removed[:2])
@@ -130,11 +145,15 @@ def _extract_with_llm(user_text: str) -> str:
     import random
     models = ["gemini-3-flash-preview", "gemini-3.1-flash-lite"]
     if os.path.exists(env_file):
-        for raw in open(env_file, encoding="utf-8"):
-                mv = [m.strip() for m in raw.split("=", 1)[1].strip().strip(chr(34) + chr(39)).split(",") if m.strip() and "helium" not in m]
-                mv = [m.strip() for m in raw.split("=", 1)[1].strip().strip(chr(34) + chr(39)).split(",") if m.strip() and "helium" not in m]
-                if mv:
-                    models = mv + [m for m in models if m not in mv]
+        with open(env_file, encoding="utf-8") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line.startswith("REPLICA_GEMINI_MODELS="):
+                    continue
+                configured = line.split("=", 1)[1].strip().strip("\"'")
+                model_names = [m.strip() for m in configured.split(",") if m.strip() and "helium" not in m]
+                if model_names:
+                    models = model_names + [m for m in models if m not in model_names]
     sample_keys = list(keys)
     random.shuffle(sample_keys)
     for model in models[:2]:
@@ -198,7 +217,7 @@ def _load_all_thread_memories() -> dict:
         if live is not None:
             pruned = {k: v for k, v in data.items() if k in live or k == "default"}
             if len(pruned) != len(data):
-                atomic_write_json(THREAD_MEMORY_FILE, pruned)
+                _safe_write_json(THREAD_MEMORY_FILE, pruned)
             return pruned
         return data
     except Exception:
@@ -219,7 +238,7 @@ def delete_thread_memory(thread_id: str) -> bool:
             data = dict(data)
             del data[tid]
         return data
-    atomic_update_json(THREAD_MEMORY_FILE, update, dict)
+    _safe_update_json(THREAD_MEMORY_FILE, update, dict)
     return removed
 
 
@@ -242,7 +261,7 @@ def record_thread_note(thread_id: str, note: str) -> None:
             for k in oldest[:len(data) - 60]:
                 del data[k]
         return data
-    atomic_update_json(THREAD_MEMORY_FILE, update, dict)
+    _safe_update_json(THREAD_MEMORY_FILE, update, dict)
 
 
 def save_thread_dialog(thread_id: str, history: list) -> None:
@@ -272,7 +291,7 @@ def save_thread_dialog(thread_id: str, history: list) -> None:
         entry["updated_at"] = time.time()
         data[tid] = entry
         return data
-    atomic_update_json(THREAD_MEMORY_FILE, update, dict)
+    _safe_update_json(THREAD_MEMORY_FILE, update, dict)
 
 
 def load_thread_dialog(thread_id: str) -> list[dict]:

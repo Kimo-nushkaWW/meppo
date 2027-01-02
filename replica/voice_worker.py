@@ -5,6 +5,7 @@ import json
 import shlex
 import math
 import os
+from pathlib import Path
 import re
 import select
 import socket
@@ -658,10 +659,38 @@ def _computer_use(mode: str, target: str) -> dict:
     return {"intent": "reply", "text": result}
 
 
+def _fast_conversation_reply(text: str) -> dict | None:
+    """Answer lightweight chat and progress questions without the architect."""
+    normalized = re.sub(r"[^\w\s]", "", str(text or "").casefold()).strip()
+    if not normalized:
+        return None
+    conversational = (
+        "привет", "здравствуй", "доброе утро", "добрый день", "добрый вечер",
+        "как дела", "ты тут", "ты здесь", "что делаешь", "что нового",
+        "как продвигается", "как идет", "как идёт", "есть новости",
+        "где задача", "что с задачей", "что с задачами", "что там с задач",
+        "статус задач", "проверь черновик", "покажи задачи",
+    )
+    if not any(marker in normalized for marker in conversational):
+        return None
+    jobs = list_background_jobs()[:8]
+    context = active_background_jobs_context(active_thread_id)
+    if jobs or context:
+        return {
+            "intent": "reply",
+            "text": "Я здесь и слежу за задачей.\n" + context,
+        }
+    if normalized.startswith(("привет", "здравствуй", "доброе", "ты тут", "ты здесь")):
+        return {"intent": "reply", "text": "Я здесь. Готова помочь."}
+    return {"intent": "reply", "text": "Сейчас активных фоновых задач нет. Могу продолжить в чате."}
+
+
 def parse_fast_intent(text: str) -> dict | None:
     global pending_item, chat_history
     if pending_item is not None:
         return None
+    if fast_reply := _fast_conversation_reply(text):
+        return fast_reply
     t_raw_clean = text.strip()
     m_rem = re.match(r"^(?:реплика[,\s]+)?запомни(?:[,:\s]+(?:что\s+)?)?(.+)$", t_raw_clean, flags=re.IGNORECASE)
     if m_rem and not any(w in t_raw_clean.lower() for w in ("навык", "триггер", "команду", "макрос")):
@@ -765,8 +794,9 @@ def search_local_system(query: str) -> str:
     if which_res.returncode == 0:
         results.append(f"Бинарник в системе: {which_res.stdout.strip()}")
 
-    # 2. Ищем файлы с похожим именем в репозитории ~/meppo и ~/.local/state/replica
-    for base_dir in [os.path.expanduser("~/meppo"), STATE_DIR]:
+    # 2. Ищем файлы в текущем репозитории и состоянии Replica.
+    repo_dir = os.path.realpath(getattr(architect_engine, "REPO_DIR", os.path.dirname(__file__)))
+    for base_dir in [repo_dir, STATE_DIR]:
         if not os.path.isdir(base_dir):
             continue
         for root_dir, _, files in os.walk(base_dir):
@@ -779,7 +809,7 @@ def search_local_system(query: str) -> str:
                         break
 
     if not results:
-        return f"По запросу '{query}' ничего не найдено в ~/meppo и PATH."
+        return f"По запросу '{query}' ничего не найдено в репозитории и PATH."
     return "Найдено:\n" + "\n".join(results)
 
 
@@ -840,12 +870,10 @@ def _is_autonomous_change_batch(changes: list) -> bool:
     return True
 
 def _visual_check_staged_widgets(staged_list: list, cancel=None) -> str:
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return ""
     try:
         import freefall
-    except ImportError:
-        return ""
+    except ImportError as error:
+        return f"Обязательная визуальная песочница недоступна: {error}"
     for entry in staged_list:
         if len(entry) < 3:
             continue
@@ -853,8 +881,17 @@ def _visual_check_staged_widgets(staged_list: list, cancel=None) -> str:
         norm = rel_p.replace(chr(92), "/").lstrip("./")
         if norm.startswith("replica/"):
             norm = norm[len("replica/"):]
-        if norm.startswith("modules/Custom") and norm.endswith(".qml") and norm != "modules/CustomChat.qml":
+        if norm.startswith("modules/Custom") and norm.endswith(".qml"):
             res = freefall.sandbox_qml_content(norm, content, cancel_event=cancel)
+            if not res.get("ok"):
+                render = res.get("render") or {}
+                lint = res.get("lint") or {}
+                detail = "\n".join(part for part in (
+                    str(res.get("error") or ""),
+                    str(lint.get("stderr") or lint.get("stdout") or "")[-1000:],
+                    str(render.get("stderr") or render.get("stdout") or "")[-1800:],
+                ) if part.strip())
+                return f"Offscreen-проверка {norm} не прошла:\n{detail[:3500]}"
             render = res.get("render") or {}
             stderr = str(render.get("stderr") or "")
             fatal = [l for l in stderr.splitlines() if any(k in l for k in ("ReferenceError", "TypeError", "SyntaxError", "Cannot assign", "is not a function"))]
@@ -1001,7 +1038,7 @@ def delegate_to_architect(text: str, request_context: str | None = None,
             if _continuation_depth < 2:
                 return delegate_to_architect(
                     _continuation_task or text,
-                    request_context=f"Системное замечание: предыдущая команда `{parsed['cmd']}` отклонена ({detail}). Реши задачу декларативно через read_file + propose_config в ~/meppo (например, modules/home/dev.nix для SSH) или одной простой командой без &&, |, ;, >.",
+                    request_context=f"Системное замечание: предыдущая команда `{parsed['cmd']}` отклонена ({detail}). Реши задачу декларативно через read_file + propose_config в репозитории (например, modules/home/dev.nix для SSH) или одной простой командой без &&, |, ;, >.",
                     _continuation_task=_continuation_task or text,
                     _continuation_plan=_continuation_plan,
                     _applied_steps=_applied_steps,
@@ -1091,7 +1128,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 staged = item.get("_staged_list", [])
                 if item.get("_selected_files"):
                     selected_files = set(item.get("_selected_files") or [])
-                    repo_root = os.path.realpath(getattr(architect_engine, "REPO_DIR", os.path.expanduser("~/meppo")))
+                    repo_root = os.path.realpath(getattr(architect_engine, "REPO_DIR", Path(__file__).resolve().parent.parent))
                     def _matches_selected(path_str: str) -> bool:
                         abs_p = os.path.realpath(path_str)
                         rel_p = os.path.relpath(abs_p, repo_root) if os.path.commonpath([repo_root, abs_p]) == repo_root else abs_p
@@ -1103,6 +1140,18 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     staged, item.get("_validation_fingerprint"), cancel_event,
                 )
                 if not applied_successfully:
+                    task = item.get("_continuation_task") or item.get("desc") or "Исправь QML-виджет"
+                    depth = item.get("_continuation_depth", 0)
+                    if any(marker in summary for marker in ("QML sandbox", "Offscreen-проверка", "Визуальный аудит")) and isinstance(depth, int) and depth < 6:
+                        return delegate_to_architect(
+                            task,
+                            request_context=f"Второй клиент без окна отклонил QML до выката:\n{summary}\nИсправь причину и представь новый полный патч.",
+                            _continuation_task=task,
+                            _continuation_plan=item.get("_continuation_plan") or [],
+                            _applied_steps=list(item.get("_applied_steps") or []),
+                            _continuation_depth=depth + 1,
+                            display_text=f"Исправляю QML: {task}", model=model, mode=mode,
+                        )
                     return {"intent": "reply", "text": summary}
                 memory_store.record_thread_note(active_thread_id, f"Применены правки ({item.get('desc', 'config')[:120]}): {summary[:160]}")
                 reload_arch = any(os.path.basename(path) == "architect_engine.py" for _, path, _, _ in staged)
@@ -1141,7 +1190,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                         _applied_steps=applied_steps,
                         _continuation_depth=depth + 1,
                         _applied_diff_fingerprints=diff_fingerprints,
-                        _pre_read={os.path.realpath(os.path.expanduser("~/meppo/replica/docs/replica-arch.md"))},
+                        _pre_read={os.path.realpath(Path(getattr(architect_engine, "REPO_DIR", os.path.dirname(__file__))) / "replica" / "docs" / "replica-arch.md")},
                         display_text=f"Продолжаю: {task}",
                         model=model,
                         mode=mode,
@@ -1208,6 +1257,19 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                     item["code"],
                 )
                 if not ok:
+                    if "Offscreen-проверка" in msg or "Визуальный аудит" in msg:
+                        task = item.get("_continuation_task") or f"Исправь виджет {item.get('name', '')}".strip()
+                        depth = item.get("_continuation_depth", 0)
+                        if isinstance(depth, int) and depth < 6:
+                            return delegate_to_architect(
+                                task,
+                                request_context=f"Второй клиент без окна отклонил QML до выката:\n{msg}\nИсправь причину и представь новый полный код виджета.",
+                                _continuation_task=task,
+                                _continuation_plan=item.get("_continuation_plan") or [],
+                                _applied_steps=list(item.get("_applied_steps") or []),
+                                _continuation_depth=depth + 1,
+                                display_text=f"Исправляю QML: {task}", model=model, mode=mode,
+                            )
                     return {"intent": "reply", "text": msg}
                 memory_store.record_thread_note(active_thread_id, f"Создан QML-виджет: {item['name']} (modules/Custom{item['name'].capitalize()}.qml)")
                 task = item.get("_continuation_task")
@@ -1270,9 +1332,6 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
             )
 
 
-
-    if attachments or mode != "Chat":
-        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 
     return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 

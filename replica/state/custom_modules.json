@@ -20,5 +20,16 @@
     "h": 420,
     "enabled": true,
     "pinned": false
+  },
+  {
+    "id": "custom_dota",
+    "name": "Dota Helper",
+    "desc": "GSI timers, buyback and hero grid categories",
+    "type": "panel",
+    "file": "modules/CustomDota.qml",
+    "w": 400,
+    "h": 350,
+    "enabled": true,
+    "pinned": false
   }
 ]
