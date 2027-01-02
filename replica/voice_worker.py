@@ -411,12 +411,7 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                     bg_ctx = request_context + chr(10) + 'Уже выполнено: {bg_applied_steps}\nРезультат: {msg_t}\nПереходи к следующему этапу или заверши через reply.'
                     continue
                 if b_intent == "propose_shell" and str(parsed.get("cmd") or "").strip().endswith("&"):
-                    clean_bg = str(parsed["cmd"]).strip()[:-1].strip()
-                    try:
-                        bg_argv = shlex.split(clean_bg, posix=True)
-                    except ValueError:
-                        bg_argv = []
-                    ok_bg, msg_bg = capability_broker.CapabilityBroker.run_repo_service(bg_argv)
+                    ok_bg, msg_bg = capability_broker.run_repo_service(str(parsed["cmd"]))
                     if ok_bg:
                         step_tag = f"svc:{msg_bg}"
                         if step_tag in bg_applied_steps:
@@ -1074,14 +1069,8 @@ def delegate_to_architect(text: str, request_context: str | None = None,
 
 
     if intent == "propose_shell" and parsed.get("cmd"):
-        raw_cmd = str(parsed["cmd"]).strip()
-        if raw_cmd.endswith("&"):
-            clean_bg = raw_cmd[:-1].strip()
-            try:
-                bg_argv = shlex.split(clean_bg, posix=True)
-            except ValueError:
-                bg_argv = []
-            ok_bg, msg_bg = capability_broker.CapabilityBroker.run_repo_service(bg_argv)
+        if str(parsed["cmd"]).strip().endswith("&"):
+            ok_bg, msg_bg = capability_broker.run_repo_service(str(parsed["cmd"]))
             if ok_bg:
                 memory_store.record_thread_note(active_thread_id, msg_bg)
                 step_tag = f"svc:{msg_bg}"

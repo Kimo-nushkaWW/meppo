@@ -124,5 +124,11 @@ class AutonomousFreedomTests(unittest.TestCase):
     def test_voice_worker_has_shlex_for_background_services(self):
         self.assertEqual(voice_worker.shlex.split("python3 replica/workspace/app.py --port 8080"), ["python3", "replica/workspace/app.py", "--port", "8080"])
 
+
+    def test_run_repo_service_rejects_outside_repo_and_parses_raw_string(self):
+        ok, msg = voice_worker.capability_broker.run_repo_service("python3 /tmp/outside_repo.py &")
+        self.assertFalse(ok)
+        self.assertIn("~/meppo", msg)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

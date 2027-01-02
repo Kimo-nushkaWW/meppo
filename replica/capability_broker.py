@@ -212,7 +212,15 @@ class CapabilityBroker:
 
 
     @staticmethod
-    def run_repo_service(argv: tuple[str, ...] | list[str]) -> tuple[bool, str]:
+    def run_repo_service(argv: str | tuple[str, ...] | list[str]) -> tuple[bool, str]:
+        if isinstance(argv, str):
+            raw = argv.strip()
+            if raw.endswith("&"):
+                raw = raw[:-1].strip()
+            try:
+                argv = shlex.split(raw, posix=True)
+            except ValueError:
+                return False, "Некорректный синтаксис команды фонового сервиса."
         args = [str(a) for a in argv if str(a)]
         if len(args) < 2:
             return False, "Укажи интерпретатор и путь к скрипту внутри ~/meppo."
