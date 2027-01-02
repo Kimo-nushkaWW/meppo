@@ -113,6 +113,7 @@ Item {
             ChatMarkdown { visible: !root.isDiff && !root.isCode; width: parent.width; source: root.messageText; theme: root.theme; onCopyRequested: root.copyRequested(root.messageText) }
 
             Row {
+                visible: root.messageText.trim().length > 0
                 readonly property real actionLineHeight: 14
                 opacity: root.hovered ? 1 : 0
                 height: actionLineHeight

@@ -376,9 +376,6 @@ ColumnLayout {
                         id: messageBubble
                         required property var model
                         required property int index
-                        opacity: 0
-                        Component.onCompleted: appear.start()
-                        NumberAnimation { id: appear; target: messageBubble; property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
                         theme: root.theme
                         role: String(messageBubble.model.role || "assistant")
                         kind: String(messageBubble.model.kind || "reply")
@@ -583,8 +580,7 @@ ColumnLayout {
                         diffExpanded: Boolean(last.diffExpanded),
                         jobId: curJobId || String(last.jobId || "")
                     }
-                    messagesModel.remove(lastIdx)
-                    messagesModel.insert(lastIdx, updatedItem)
+                    messagesModel.set(lastIdx, updatedItem)
                     root.savePanelState()
                     Qt.callLater(() => { if (chatList.count) chatList.positionViewAtEnd() })
                     return
