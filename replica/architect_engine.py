@@ -331,7 +331,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
             )
             try:
-                max_read = 35.0 if model == "gemini-4-helium" else 95.0
+                max_read = 12.0 if model == "gemini-4-helium" else 60.0
                 response_context = _open_cloud_request(request, timeout=int(max_read))
                 with response_context as response:
                     with _active_http_lock:
@@ -400,7 +400,7 @@ def _request_cloud_pool(messages: list[dict], temperature: float, providers: lis
                 if isinstance(error, TimeoutError) or "timed out" in str(error).lower():
                     model_timeouts[model] = model_timeouts.get(model, 0) + 1
                     publish_progress("quota", f"Таймаут {model} [k{key_idx}], переключаю слот", step=step)
-                    if model == "gemini-4-helium" and model_timeouts[model] >= 2:
+                    if model == "gemini-4-helium" and model_timeouts[model] >= 1:
                         _MODEL_COOLDOWNS[model] = time.monotonic() + 900
                         LOG.warning("Model %s timed out twice, cooling down 900s and failing over", model)
                 else:

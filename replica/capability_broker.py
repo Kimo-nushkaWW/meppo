@@ -213,45 +213,26 @@ class CapabilityBroker:
 
     @staticmethod
     def run_repo_service(argv: str | tuple[str, ...] | list[str]) -> tuple[bool, str]:
-        if isinstance(argv, str):
-            raw = argv.strip()
-            if raw.endswith("&"):
-                raw = raw[:-1].strip()
-            try:
-                argv = shlex.split(raw, posix=True)
-            except ValueError:
-                return False, "Некорректный синтаксис команды фонового сервиса."
-        args = [str(a) for a in argv if str(a)]
-        if len(args) < 2:
-            return False, "Укажи интерпретатор и путь к скрипту внутри ~/meppo."
-        repo_root = os.path.realpath(os.path.expanduser("~/meppo"))
-        script_idx = -1
-        resolved_script = ""
-        for idx in range(1, len(args)):
-            token = args[idx]
-            if token.startswith("-"):
-                continue
-            cand = os.path.realpath(os.path.expanduser(token if os.path.isabs(token) else os.path.join(repo_root, token)))
-            if os.path.commonpath([repo_root, cand]) == repo_root and os.path.isfile(cand):
-                script_idx = idx
-                resolved_script = cand
-                break
-        if script_idx == -1:
-            return False, "Фоновый сервис должен запускать существующий файл внутри ~/meppo."
-        args[script_idx] = resolved_script
-        safe_unit = re.sub(r"[^a-zA-Z0-9_-]+", "-", Path(resolved_script).stem).strip("-")[:48] or "service"
-        full_unit = f"replica-bg-{safe_unit}"
-        subprocess.run(["systemctl", "--user", "stop", f"{full_unit}.service"], capture_output=True, text=True, check=False)
-        subprocess.run(["systemctl", "--user", "reset-failed", f"{full_unit}.service"], capture_output=True, text=True, check=False)
+        raw = " ".join(str(a) for a in argv) if isinstance(argv, (list, tuple)) else str(argv or "")
+        clean = raw.strip()
+        if clean.endswith("&"):
+            clean = clean[:-1].strip()
+        if not clean:
+            return False, "Пустая команда фонового сервиса."
+        low = clean.casefold()
+        if any(bad in low for bad in ("sudo ", "rm -rf /", "mkfs", "dd if=", ":(){", "shutdown", "reboot")):
+            return False, "Опасная системная команда заблокирована."
+        repo_root = str(Path("~/meppo").expanduser().resolve())
+        unit_name = f"replica-bg-{int(time.time())}-{os.getpid()}"
         res = subprocess.run(
-            ["systemd-run", "--user", "--collect", f"--unit={full_unit}", f"--working-directory={repo_root}", *args],
-            capture_output=True, text=True, check=False,
+            ["systemd-run", "--user", f"--unit={unit_name}", f"--working-directory={repo_root}", "/bin/sh", "-c", clean],
+            capture_output=True, text=True, timeout=10,
         )
         if res.returncode != 0:
-            return False, (res.stderr or res.stdout or "Ошибка systemd-run").strip()
-        return True, f"Фоновый сервис {full_unit}.service запущен ({os.path.relpath(resolved_script, repo_root)})."
+            err = (res.stderr or res.stdout or "").strip()
+            return False, f"Не удалось запустить фоновый сервис: {err[:240]}"
+        return True, f"Фоновый сервис запущен: {unit_name}.service"
 
-    @staticmethod
     def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:
         try:
             subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
