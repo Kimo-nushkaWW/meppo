@@ -2,6 +2,7 @@
 import atexit
 import hashlib
 import json
+import shlex
 import math
 import os
 import re
@@ -210,6 +211,7 @@ def describe_active_background_progress(text: str, thread_id: str = "") -> str |
         f"Файлы в мастерской: {files_txt}",
     ]
     if not os.environ.get("REPLICA_TEST_AUTONOMOUS"):
+        send_event("progress", stage="chat", message="Заглядываю к помощнику...")
         spoken = architect_engine.call_flash_chat(
             "Ты — разговорная голова ассистента Реплика. Пользователь спросил, как продвигается фоновая задача помощника. "
             "Перескажи статус живым, естественным русским языком в 1-2 коротких предложениях, как будто заглянула к помощнику в рабочую папку. "

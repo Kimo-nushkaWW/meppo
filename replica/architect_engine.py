@@ -552,18 +552,26 @@ def _list_directory(rel_path: str) -> str:
 
 
 
-def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240, timeout: float = 12.0) -> str:
-    """Fast conversational head using gemini-3.1-flash-lite only (never used for coding)."""
+def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240, timeout: float = 3.5) -> str:
+    """Fast conversational head using gemini-3.1-flash-lite with strict 4.5s total deadline."""
     providers = _cloud_providers()
+    deadline = time.monotonic() + 4.5
+    attempts = 0
     for provider in providers:
         keys = provider.get("keys") or []
-        lite_models = [m for m in (provider.get("models") or []) if "flash-lite" in m.lower()]
-        if not lite_models:
-            lite_models = ["gemini-3.1-flash-lite"]
+        cfg_models = provider.get("models") or []
+        lite_models = [m for m in cfg_models if "flash-lite" in m.lower()] or ["gemini-3.1-flash-lite"]
+        for fb in cfg_models:
+            if "flash" in fb.lower() and fb not in lite_models:
+                lite_models.append(fb)
         for model in lite_models:
             for key_idx, api_key in enumerate(keys):
-                if _slot_cooldown_remaining((provider["name"], model, key_idx)) > 0:
+                if attempts >= 2 or time.monotonic() >= deadline:
+                    return ""
+                slot = (provider["name"], model, key_idx)
+                if _slot_cooldown_remaining(slot) > 0:
                     continue
+                attempts += 1
                 payload = {
                     "model": model,
                     "messages": [
@@ -579,12 +587,14 @@ def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240,
                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
                 )
                 try:
-                    with _open_cloud_request(req, timeout=int(timeout)) as resp:
+                    with _open_cloud_request(req, timeout=int(max(2, timeout))) as resp:
                         raw = json.loads(resp.read().decode("utf-8"))
                     text = str(raw["choices"][0]["message"]["content"] or "").strip()
                     if text:
                         return text
                 except Exception:
+                    with _SLOT_LOCK:
+                        _SLOT_COOLDOWNS[slot] = time.monotonic() + 300
                     continue
     return ""
 

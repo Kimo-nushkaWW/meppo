@@ -120,5 +120,9 @@ class AutonomousFreedomTests(unittest.TestCase):
                 architect_engine.run_architect_session = old_run
 
 
+
+    def test_voice_worker_has_shlex_for_background_services(self):
+        self.assertEqual(voice_worker.shlex.split("python3 replica/workspace/app.py --port 8080"), ["python3", "replica/workspace/app.py", "--port", "8080"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
