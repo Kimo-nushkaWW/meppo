@@ -170,6 +170,35 @@ def should_background(text: str, background: bool = False) -> bool:
     return bool(re.search(r"(?:в\s+фон(?:е|овом)|фонов(?:ую|ая)\s+задач|запусти\s+в\s+фоне)", lowered))
 
 
+
+def describe_active_background_progress(text: str, thread_id: str = "") -> str | None:
+    low = re.sub(r"[^\w\s?]", "", str(text or "").casefold()).strip()
+    if not low or len(low) > 90:
+        return None
+    if not re.search(r"\b(?:как\s+(?:там\s+)?(?:успехи|дела|прогресс|идёт|идет|работа)|что\s+(?:уже\s+)?(?:готово|сделано|происходит|делаешь)|на\s+каком\s+этапе|долго\s+ещё|долго\s+еще|статус\s+задачи)\b", low):
+        return None
+    active_jobs = [j for j in list_background_jobs() if str(j.get("state")) in {"queued", "running", "starting", "paused", "awaiting_confirmation"}]
+    if not active_jobs:
+        return None
+    j = active_jobs[0]
+    jid = str(j.get("job_id") or "")
+    st = str(j.get("state") or "running")
+    stage = str(j.get("stage") or "")
+    msg = str(j.get("message") or "выполняю задачу")
+    step = j.get("step")
+    step_str = f" (шаг {step})" if step else ""
+    notes = ""
+    try:
+        tmem = memory_store.format_thread_memory(thread_id or active_thread_id)
+        if tmem:
+            lines = [ln.strip() for ln in tmem.splitlines() if ln.strip() and not ln.startswith("---")]
+            if lines:
+                notes = "\nУже зафиксировано: " + "; ".join(lines[-3:])
+    except Exception:
+        pass
+    return f"Фоновый помощник ({jid}) сейчас в работе [{st}/{stage}{step_str}]: {msg}.{notes}"
+
+
 def list_background_jobs() -> list[dict]:
     result = []
     if not os.path.isdir(JOB_ROOT):
@@ -313,11 +342,67 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                         return stream.read()
                 except OSError:
                     return ""
-            parsed, _ = architect_engine.run_architect_session(
-                text, [], stop_fast_llm, start_fast_llm, request_context, job_event,
-                attachments=attachments or [], model_override=model, mode=mode, thread_id=active_thread_id,
-                hint_provider=read_hint,
-            )
+            bg_applied_steps: list[str] = []
+            bg_ctx = request_context
+            parsed = {"intent": "reply", "text": "Фоновая задача завершена."}
+            for _bg_turn in range(8):
+                parsed, _ = architect_engine.run_architect_session(
+                    text, [], stop_fast_llm, start_fast_llm, bg_ctx, job_event,
+                    attachments=attachments or [], model_override=model, mode=mode, thread_id=job_thread_id,
+                    hint_provider=read_hint,
+                )
+                if job_event.is_set() or not isinstance(parsed, dict):
+                    break
+                b_intent = parsed.get("intent")
+                if b_intent == "propose_config" and parsed.get("_staged_list") and _is_autonomous_change_batch(parsed.get("_changes") or []):
+                    vis_err = _visual_check_staged_widgets(parsed.get("_staged_list") or [], job_event)
+                    if vis_err:
+                        bg_ctx = request_context + chr(10) + 'Самопроверка в песочнице не пройдена:\n{vis_err}\nИсправь код и повтори.'
+                        continue
+                    ok_a, sum_a = architect_engine.apply_staged_changes(parsed.get("_staged_list", []), parsed.get("_validation_fingerprint"), job_event)
+                    if not ok_a:
+                        parsed = {"intent": "reply", "text": sum_a}
+                        break
+                    touched = [str(ch.get("file")) for ch in (parsed.get("_changes") or []) if ch.get("file")]
+                    step_tag = "cfg:" + ",".join(sorted(touched))
+                    if step_tag in bg_applied_steps:
+                        parsed = {"intent": "reply", "text": sum_a}
+                        break
+                    bg_applied_steps.append(step_tag)
+                    memory_store.record_thread_note(job_thread_id, f"[BG {job_id}] Авто-применено: {chr(44).join(touched)} — {sum_a[:120]}")
+                    bg_ctx = request_context + chr(10) + 'Уже выполнено в этой задаче: {bg_applied_steps}\nРезультат: {sum_a}\nЕсли остался следующий этап (запустить сервис через propose_shell с &, проверить API через probe_local_api или завершить) — выполняй сразу. Если всё готово — верни краткий финальный ответ через reply.'
+                    continue
+                if b_intent == "propose_tool" and parsed.get("name") and parsed.get("code"):
+                    ok_t, msg_t = install_tool(parsed["name"], parsed.get("description", parsed["name"]), parsed.get("language", "python"), parsed["code"], parsed.get("parameters"), parsed.get("_tool_test"))
+                    if not ok_t:
+                        parsed = {"intent": "reply", "text": f"Инструмент отклонён: {msg_t}"}
+                        break
+                    step_tag = f"tool:{parsed[chr(110)+chr(97)+chr(109)+chr(101)]}"
+                    if step_tag in bg_applied_steps:
+                        parsed = {"intent": "reply", "text": msg_t}
+                        break
+                    bg_applied_steps.append(step_tag)
+                    memory_store.record_thread_note(job_thread_id, f"[BG {job_id}] Установлен инструмент: {parsed[chr(110)+chr(97)+chr(109)+chr(101)]}")
+                    bg_ctx = request_context + chr(10) + 'Уже выполнено: {bg_applied_steps}\nРезультат: {msg_t}\nПереходи к следующему этапу или заверши через reply.'
+                    continue
+                if b_intent == "propose_shell" and str(parsed.get("cmd") or "").strip().endswith("&"):
+                    clean_bg = str(parsed["cmd"]).strip()[:-1].strip()
+                    try:
+                        bg_argv = shlex.split(clean_bg, posix=True)
+                    except ValueError:
+                        bg_argv = []
+                    ok_bg, msg_bg = capability_broker.CapabilityBroker.run_repo_service(bg_argv)
+                    if ok_bg:
+                        step_tag = f"svc:{msg_bg}"
+                        if step_tag in bg_applied_steps:
+                            parsed = {"intent": "reply", "text": msg_bg}
+                            break
+                        bg_applied_steps.append(step_tag)
+                        memory_store.record_thread_note(job_thread_id, f"[BG {job_id}] {msg_bg}")
+                        bg_ctx = request_context + chr(10) + 'Уже выполнено: {bg_applied_steps}\nРезультат: {msg_bg}\nПроверь сервис через probe_local_api или дай финальный ответ через reply.'
+                        continue
+                break
+
             if job_event.is_set():
                 _write_job_status(job_id, state="cancelled", stage="cancel", message="Задача отменена")
                 send_event("job", job_id=job_id, state="cancelled")
@@ -1357,7 +1442,8 @@ def handle_user_text(text: str, selected_quote: str = "", background: bool = Fal
             send_event("result", intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
             return
         memory_store.auto_observe_message(clean)
-        result = (None if attachments or mode != "Chat" else parse_fast_intent(clean)) or process_with_ai(clean, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
+        bg_status_text = None if attachments else describe_active_background_progress(clean, active_thread_id)
+        result = (dict(intent="reply", text=bg_status_text) if bg_status_text else None) or (None if attachments or mode != "Chat" else parse_fast_intent(clean)) or process_with_ai(clean, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
         if not cancel_event.is_set() and result.get("intent") != "cancelled":
             _remember_fast_reply(clean, result)
             send_event("result", **result)

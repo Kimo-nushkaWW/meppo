@@ -3,6 +3,7 @@
 
 import atexit
 import json
+import re
 import logging
 import os
 from pathlib import Path
@@ -287,6 +288,10 @@ class ReplicaRuntime:
         if selected_quote or attachments:
             return False
         voice_worker.activate_thread(thread_id, thread_context)
+        bg_reply = voice_worker.describe_active_background_progress(text, thread_id)
+        if bg_reply:
+            self.voice_event("result", request_id=request_id, intent="reply", text=bg_reply)
+            return True
         result = voice_worker.parse_deterministic_fast_intent(text)
         if not result:
             return False
@@ -324,7 +329,7 @@ class ReplicaRuntime:
         if not isinstance(cmd, str) or cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
             "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch", "delete_thread",
-            "clipboard_image", "screenshot", "screenshot_area",
+            "clipboard_image", "screenshot", "screenshot_area", "wake",
         }:
             self.report_error(request_id, "Unknown command", cmd=cmd)
             return
@@ -336,8 +341,9 @@ class ReplicaRuntime:
             self.publish("debug", request_id, command=cmd, accepted=True)
         elif cmd == "cancel":
             with self.command_lock:
+                busy_chat = self.request_thread is not None and self.request_thread.is_alive()
                 voice_worker.cancel_current_request()
-                if getattr(self, "active_job_id", None):
+                if not busy_chat and getattr(self, "active_job_id", None):
                     voice_worker.cancel_background_job(self.active_job_id)
                     self.active_job_id = None
                 self.tts.stop_speaking()

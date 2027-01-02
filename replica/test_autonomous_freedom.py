@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ["REPLICA_TEST_AUTONOMOUS"] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import architect_engine
+import runtime_server
+import voice_worker
+
+
+class AutonomousFreedomTests(unittest.TestCase):
+    def test_autonomous_workshop_auto_applies_without_approve(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_repo = architect_engine.REPO_DIR
+            old_run = architect_engine.run_architect_session
+            old_apply = architect_engine.apply_staged_changes
+            old_pending = voice_worker.pending_item
+            try:
+                architect_engine.REPO_DIR = tmp
+                voice_worker.pending_item = None
+                calls = []
+
+                def fake_session(text, *args, **kwargs):
+                    calls.append(text)
+                    if len(calls) == 1:
+                        return {
+                            "intent": "propose_config",
+                            "desc": "Создать сервис в мастерской",
+                            "_changes": [{"file": "replica/workspace/demo_srv.py", "create_file": True}],
+                            "_staged_list": [("replica/workspace/demo_srv.py", f"{tmp}/replica/workspace/demo_srv.py", "print(1)\n", "")],
+                        }, []
+                    return {"intent": "reply", "text": "Сервис готов без Approve."}, []
+
+                architect_engine.run_architect_session = fake_session
+                architect_engine.apply_staged_changes = lambda staged, fp, cancel: (True, "applied demo_srv.py")
+
+                res = voice_worker.delegate_to_architect("Сделай сервис", model="Auto", mode="Chat")
+                self.assertEqual(res["intent"], "reply")
+                self.assertIn("без Approve", res["text"])
+                self.assertIsNone(voice_worker.pending_item)
+                self.assertEqual(len(calls), 2)
+            finally:
+                architect_engine.REPO_DIR = old_repo
+                architect_engine.run_architect_session = old_run
+                architect_engine.apply_staged_changes = old_apply
+                voice_worker.pending_item = old_pending
+
+    def test_progress_query_answers_instantly_during_background_job(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_job_root = voice_worker.JOB_ROOT
+            try:
+                voice_worker.JOB_ROOT = tmp
+                voice_worker._write_job_status("job-test-1234", state="running", stage="sandbox", step=3, message="Тестирую HTTP-сервер")
+                reply = voice_worker.describe_active_background_progress("Как там успехи?", "default")
+                self.assertIsNotNone(reply)
+                self.assertIn("job-test-1234", reply)
+                self.assertIn("Тестирую HTTP-сервер", reply)
+                self.assertIsNone(voice_worker.describe_active_background_progress("Напиши функцию сортировки", "default"))
+            finally:
+                voice_worker.JOB_ROOT = old_job_root
+
+    def test_cancel_in_chat_preserves_background_job(self):
+        srv = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+        srv.command_lock = threading.Lock()
+        srv.active_job_id = "job-bg-9999"
+        srv.awaiting_confirmation = False
+        srv.context_label = ""
+        srv.publish = lambda *a, **kw: None
+        srv.tts = mock.Mock()
+        dummy_thread = threading.Thread(target=lambda: time.sleep(0.3), daemon=True)
+        dummy_thread.start()
+        srv.request_thread = dummy_thread
+
+        cancelled_bg = []
+        with mock.patch.object(voice_worker, "cancel_current_request") as m_cur, \
+             mock.patch.object(voice_worker, "cancel_background_job", side_effect=lambda jid: cancelled_bg.append(jid)):
+            srv.handle_command({"id": "req-1", "cmd": "cancel"})
+            m_cur.assert_called_once()
+            self.assertEqual(cancelled_bg, [])
+            self.assertEqual(srv.active_job_id, "job-bg-9999")
+
+    def test_socket_wake_triggers_background_job_and_rate_limits(self):
+        srv = runtime_server.ReplicaRuntime.__new__(runtime_server.ReplicaRuntime)
+        srv.active_thread_id = "default"
+        srv.active_model = "Auto"
+        published = []
+        srv.publish = lambda *a, **kw: published.append((a, kw))
+        started = []
+        with mock.patch.object(voice_worker, "start_background_job", side_effect=lambda body, *a, **kw: started.append(body) or "job-wake-1"):
+            srv.handle_command({"id": "w-1", "cmd": "wake", "source": "dota_watcher", "prompt": "Матч завершён", "payload": {"win": True}})
+            self.assertEqual(len(started), 1)
+            self.assertIn("[WAKE:dota_watcher]", started[0])
+            srv.handle_command({"id": "w-2", "cmd": "wake", "source": "dota_watcher", "prompt": "Спам"})
+            self.assertEqual(len(started), 1)
+
+    def test_spawn_helpers_runs_isolated_workers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_repo = architect_engine.REPO_DIR
+            old_run = architect_engine.run_architect_session
+            try:
+                architect_engine.REPO_DIR = tmp
+                architect_engine.run_architect_session = lambda goal, **kw: ({"intent": "reply", "text": f"done:{goal}"}, [])
+                out = architect_engine._run_parallel_helpers([
+                    {"id": "api", "goal": "make api"},
+                    {"id": "ui", "goal": "make ui"},
+                ])
+                self.assertEqual(len(out), 2)
+                self.assertTrue((Path(tmp) / "replica" / "workspace" / "helpers" / "api").is_dir())
+                self.assertTrue((Path(tmp) / "replica" / "workspace" / "helpers" / "ui").is_dir())
+            finally:
+                architect_engine.REPO_DIR = old_repo
+                architect_engine.run_architect_session = old_run
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

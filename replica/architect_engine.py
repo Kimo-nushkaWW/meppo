@@ -554,7 +554,7 @@ def _run_parallel_helpers(tasks: list, model: str = "Auto", mode: str = "Chat", 
     clean_tasks = [t for t in (tasks or []) if isinstance(t, dict) and str(t.get("goal") or t.get("task") or "").strip()][:4]
     if not clean_tasks:
         return []
-    base_ws = Path(_cfg("REPO_DIR", REPO_DIR)).expanduser().resolve() / "replica" / "workspace" / "helpers"
+    base_ws = Path(REPO_DIR).expanduser().resolve() / "replica" / "workspace" / "helpers"
     base_ws.mkdir(parents=True, exist_ok=True)
 
     def _worker(idx: int, spec: dict) -> dict:
