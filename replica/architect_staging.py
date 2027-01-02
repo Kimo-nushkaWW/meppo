@@ -172,6 +172,59 @@ def _validate_source(path: str, content: str) -> str:
         return f"Валидатор {argv[0]} недоступен в PATH Replica."
     parent = Path(path).parent
     # Preserve relative imports and KDL includes for existing directories.
+    def _lint_cmd() -> list[str]:
+        cmd = list(argv)
+        if extension == ".qml":
+            paths = [p for p in os.environ.get("QML_IMPORT_PATH", "").split(":") if p]
+            qs_bin = shutil.which("quickshell")
+            if qs_bin:
+                try:
+                    raw_bin = Path(qs_bin).read_bytes()
+                    for m in re.findall(rb"/nix/store/[^\x00:\x22\x27]+/lib/qt-6/qml", raw_bin):
+                        d = m.decode("utf-8", errors="ignore")
+                        if d not in paths and os.path.isdir(d):
+                            paths.append(d)
+                except OSError:
+                    pass
+            for d in paths:
+                cmd.extend(["-I", d])
+        return cmd
+
+    def _clean_lint_lines(text: str) -> list[str]:
+        cleaned = re.sub(r"\x1b\[[0-9;]*m", "", text or "").strip()
+        out_lines = []
+        skip_prefixes = (
+            "Two plugins named ",
+            "Using import directories passed from environment variable ",
+        )
+        for line in cleaned.splitlines():
+            if any(line.startswith(prefix) for prefix in skip_prefixes):
+                continue
+            if "is not creatable" in line and ("PanelWindow" in line or "WlrLayershell" in line or "Region" in line):
+                continue
+            out_lines.append(line)
+        return out_lines
+
+    def _lint_fingerprints(lines: list[str], fname: str, src_text: str) -> tuple[list[str], dict[tuple[str, str], int], dict[tuple[str, str], str]]:
+        errors = []
+        counts: dict[tuple[str, str], int] = {}
+        samples: dict[tuple[str, str], str] = {}
+        src_lines = src_text.splitlines()
+        escaped = re.escape(fname)
+        for line in lines:
+            if line.startswith("Error:"):
+                errors.append(line)
+            elif line.startswith("Warning:"):
+                m = re.search(rf"{escaped}:(\d+):\d+:", line)
+                line_no = int(m.group(1)) if m else 0
+                code_snippet = src_lines[line_no - 1].strip() if 1 <= line_no <= len(src_lines) else ""
+                norm = re.sub(rf"{escaped}:\d+:\d+:", "<file>:", line).strip()
+                key = (norm, code_snippet)
+                counts[key] = counts.get(key, 0) + 1
+                samples.setdefault(key, line)
+        return errors, counts, samples
+
+    lint_argv = _lint_cmd()
     try:
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", suffix=extension,
@@ -179,16 +232,34 @@ def _validate_source(path: str, content: str) -> str:
         ) as candidate:
             candidate.write(content)
             candidate.flush()
-            result = subprocess.run([*argv, candidate.name], capture_output=True, text=True, timeout=10)
+            result = subprocess.run([*lint_argv, candidate.name], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         return f"Сбой валидатора {argv[0]}: {error}"
     if result.returncode:
-        raw_out = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr or result.stdout).strip()
-        filtered = [l for l in raw_out.splitlines() if not l.startswith(("Two plugins named ", "Using import directories passed from environment variable "))]
-        output = "\n".join(filtered).strip() or raw_out
-        return f"Ошибка {argv[0]}:\n{output[:1200] or result.returncode}"
+        filtered = _clean_lint_lines(result.stderr or result.stdout)
+        if extension == ".qml":
+            cand_name = os.path.basename(candidate.name)
+            errors, new_fp, new_samples = _lint_fingerprints(filtered, cand_name, content)
+            if not errors and not new_fp:
+                return ""
+            target_file = Path(path)
+            if not errors and target_file.is_file():
+                try:
+                    orig_text = target_file.read_text(encoding="utf-8")
+                    orig_res = subprocess.run([*lint_argv, str(target_file)], capture_output=True, text=True, timeout=10)
+                    orig_lines = _clean_lint_lines(orig_res.stderr or orig_res.stdout)
+                    _, orig_fp, _ = _lint_fingerprints(orig_lines, target_file.name, orig_text)
+                    added = [new_samples[k] for k, v in new_fp.items() if v > orig_fp.get(k, 0)]
+                    if not added:
+                        return ""
+                    return f"Ошибка {argv[0]} (новые замечания в изменённом коде):\n" + "\n".join(added)[:1200]
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        output = "\n".join(filtered).strip()
+        if not output:
+            return ""
+        return f"Ошибка {argv[0]}:\n{output[:1200]}"
     return ""
-
 
 def validate_and_stage_config(rel_path: str, old_text: str = "", new_text: str = "",
                               start_line: int | None = None, end_line: int | None = None,

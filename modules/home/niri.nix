@@ -122,7 +122,7 @@ in {
       Environment = [
         "REPLICA_TTS_VOICE_EFFECT=1"
         "REPLICA_STATE_DIR=${stateDir}"
-        "QML_IMPORT_PATH=${pkgs.kdePackages.qtdeclarative}/lib/qt-6/qml:${pkgs.quickshell}/lib/qt-6/qml"
+        "QML_IMPORT_PATH=${pkgs.kdePackages.qtdeclarative}/lib/qt-6/qml:${pkgs.kdePackages.qtwayland}/lib/qt-6/qml:${pkgs.quickshell}/lib/qt-6/qml"
         "PATH=${lib.concatStringsSep ":" ([
           (lib.makeBinPath ((with pkgs; [
             pulseaudio whisper-cpp-vulkan llama-cpp-vulkan procps piper-tts sox
