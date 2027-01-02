@@ -129,7 +129,7 @@ ColumnLayout {
             result.push({
                 role: String(item.role || ""),
                 msgText: String(item.msgText || ""),
-                kind: String(item.kind || "reply"),
+                kind: (String(item.kind || "reply") === "thinking" ? "job" : String(item.kind || "reply")),
                 timestamp: String(item.timestamp || ""),
                 attachments: root.plainAttachments(item.attachments),
                 activity: root.plainActivity(item.activity),
@@ -597,7 +597,19 @@ ColumnLayout {
         }
         function onJobUpdated(jobId, state, details) {
             root.jobPaused = state === "paused"
-            if (["done", "error", "cancelled"].includes(state)) root.appendMessage("assistant", details?.result?.text || ("Job " + state), state === "error" ? "error" : "job")
+            const jid = String(jobId || "")
+            if (["done", "error", "cancelled"].includes(state)) {
+                if (jid.length > 0) {
+                    for (let i = messagesModel.count - 1; i >= 0; i--) {
+                        const m = messagesModel.get(i)
+                        if (String(m.jobId || "") === jid) {
+                            messagesModel.setProperty(i, "kind", state === "error" ? "error" : "job")
+                            break
+                        }
+                    }
+                }
+                root.savePanelState()
+            }
         }
         function onAttachmentReceived(attachment) { composer.attachments = composer.attachments.concat([attachment]).slice(-6) }
     }

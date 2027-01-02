@@ -182,6 +182,27 @@ def active_background_jobs_context(thread_id: str = "") -> str:
         f"Файлы в мастерской: {files_str}",
     ])
 
+
+def _cleanup_orphaned_jobs() -> None:
+    if not os.path.isdir(JOB_ROOT):
+        return
+    my_pid = os.getpid()
+    for name in os.listdir(JOB_ROOT):
+        path = _job_status_path(name)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                st = json.load(stream)
+            if isinstance(st, dict) and str(st.get("state")) in {"queued", "running", "starting", "paused", "awaiting_confirmation"}:
+                old_pid = int(st.get("pid") or 0)
+                if old_pid != my_pid:
+                    _write_job_status(name, state="cancelled", stage="cancel", message="Прервано перезапуском рантайма")
+        except (OSError, ValueError):
+            continue
+
+
+_cleanup_orphaned_jobs()
+
+
 def list_background_jobs() -> list[dict]:
     result = []
     if not os.path.isdir(JOB_ROOT):
