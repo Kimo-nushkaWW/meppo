@@ -186,6 +186,8 @@ assume it owns the full screen or changes `root.mode` directly.
 - A single overlay ignores displays added after startup.
 - Calling an IPC function that is not in `IpcHandler` silently breaks the Niri bind.
 - Reading `FileView.text()` before `onLoaded` can use stale or empty data.
+- `Quickshell.Services` is not a valid import module (use `Quickshell.Io` for `Process`/`FileView`, or specific submodules like `Quickshell.Services.Pipewire`).
+- Remove unused `import` lines (such as `import Quickshell` when only `Quickshell.Io` is used) so `qmllint -E` does not reject the file on `[unused-imports]`.
 ## Check before editing
 1. Read the target QML and this guide.
 2. Keep screen-specific state in `Variants`/`PanelWindow` properties.
