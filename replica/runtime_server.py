@@ -388,11 +388,9 @@ class ReplicaRuntime:
                     self.report_error(request_id, f"Could not capture image: {error}")
         elif cmd == "llm_on":
             voice_worker.llm_enabled = True
-            voice_worker.start_fast_llm()
             self.publish("debug", request_id, command=cmd, accepted=True)
         elif cmd == "llm_off":
             voice_worker.llm_enabled = False
-            voice_worker.stop_fast_llm()
             self.publish("debug", request_id, command=cmd, accepted=True)
         elif cmd in {"tts_on", "tts_off"}:
             self.set_tts_enabled(cmd == "tts_on")
@@ -541,7 +539,6 @@ class ReplicaRuntime:
         self.context_broker.stop()
         if self.listener:
             self.listener.close()
-        voice_worker.stop_fast_llm()
         self.tts.close()
         if self.socket_path.exists() and stat.S_ISSOCK(self.socket_path.stat().st_mode):
             self.socket_path.unlink()

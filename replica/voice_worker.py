@@ -45,8 +45,6 @@ capability_broker = CapabilityBroker()
 
 WHISPER_MODEL = os.path.join(MODELS_DIR, "ggml-small.bin")
 
-FAST_LLM_PORT = 11435
-
 SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 800
 SILENCE_THRESHOLD = 300
@@ -60,36 +58,15 @@ def get_whisper_prompt() -> str:
         return BASE_WHISPER_PROMPT + " Команды: " + ", ".join(triggers) + "."
     return BASE_WHISPER_PROMPT
 
-FAST_SYSTEM_PROMPT = (
-    "You are the fast Replica router in NixOS + Niri. Respond ONLY with a JSON object.\n"
-    "MAIN RULE: If the user asks to perform ANY command not in the list below (check IP, system check, enable Bluetooth, create plugin, change NixOS/Niri config) — "
-    'DO NOT ANSWER YOURSELF! Immediately return: {"intent": "escalate"}\n'
-    '- For any question about weather, news, prices, rates, internet facts, or web search, immediately return: {"intent": "escalate"}. Do not guess.\n'
-    '- If the user complains about Replica, asks for a new feature, or asks something not in the list — immediately return: {"intent": "escalate"}\n'
-    "Your limited list of basic commands:\n"
-    '- {"intent": "volume", "action": "up" | "down" | "mute" | "unmute" | "set", "value": 50}\n'
-    '- {"intent": "media", "action": "play-pause" | "next" | "previous"}\n'
-    '- {"intent": "app", "target": "zen-beta" | "kitty" | "Telegram" | "discord" | "steam" | "codium" | "thunar" | "steam steam://rungameid/570"}\n'
-    '- {"intent": "open_file", "app": "codium", "query": "filename"}\n'
-    '- {"intent": "niri", "action": "close-window" | "fullscreen-window" | "focus-workspace" | "move-window-to-workspace", "target": "2"}\n'
-    '- {"intent": "ui", "target": "notifications" | "launcher" | "clock" | "modules"}\n'
-    '- {"intent": "tts", "enabled": True | False, "text": "Voice toggled."}\n'
-    '- {"intent": "loopback_mic", "enabled": true | false | null, "text": "Switching voice output."} (use for requests to enable/disable or switch voice output / virtual mic; for switching set "enabled": null and NEVER replace with reply; if asked to develop or change behavior — return escalate!)\n'
-    '- {"intent": "observer_status", "text": "Checking system status."}\n'
-    '- {"intent": "observer_quiet", "enabled": True | False, "text": "Toggling quiet mode."}\n'
-    '- {"intent": "record", "mode": "screen" | "mic"}\n'
-    '- {"intent": "search", "query": "filename_or_app"}\n'
-    '- {"intent": "reply", "text": "short response ONLY for greetings or simple small talk"}\n'
-    "Paths: /home/kimo/.local/state/replica/skills.json, /home/kimo/.local/state/replica/modules.json, /home/kimo/meppo/replica/, /home/kimo/meppo/niri/config.kdl."
-)
-
 is_recording = False
 record_process = None
 record_process_lock = threading.Lock()
-fast_llm_proc = None
 llm_enabled = False
 
 chat_history = []
+pending_item = None
+interview_turns = 0
+last_interview_question = ""
 chat_histories: dict[str, list] = {}
 active_thread_id = "default"
 cancel_event = threading.Event()
@@ -611,51 +588,12 @@ def save_skill(skill_obj: dict):
     return True, ""
 
 
-def find_model(keyword: str) -> str:
-    if not os.path.isdir(MODELS_DIR):
-        return ""
-    for fname in os.listdir(MODELS_DIR):
-        if fname.lower().endswith(".gguf") and keyword.lower() in fname.lower():
-            return os.path.join(MODELS_DIR, fname)
-    return ""
+def start_fast_llm() -> None:
+    pass
 
 
-def start_fast_llm():
-    global fast_llm_proc
-    if fast_llm_proc and fast_llm_proc.poll() is None:
-        return
-    model_file = find_model(os.environ.get("REPLICA_FAST_LLM_MODEL", "fast-router"))
-    if not model_file:
-        return
-
-    fast_llm_proc = subprocess.Popen(
-        [
-            "llama-server",
-            "-m", model_file,
-            "-ngl", "99",
-            "-t", "4",
-            "-c", "8192",
-            "-np", "1",
-            "--port", str(FAST_LLM_PORT),
-            "--host", "127.0.0.1",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-
-
-def stop_fast_llm():
-    global fast_llm_proc
-    if fast_llm_proc and fast_llm_proc.poll() is None:
-        fast_llm_proc.terminate()
-        try:
-            fast_llm_proc.wait(timeout=3)
-        except Exception:
-            fast_llm_proc.kill()
-    fast_llm_proc = None
-
-
-atexit.register(stop_fast_llm)
+def stop_fast_llm() -> None:
+    pass
 
 
 def calc_rms(pcm_bytes: bytes) -> float:
@@ -840,41 +778,6 @@ def search_local_system(query: str) -> str:
     if not results:
         return f"По запросу '{query}' ничего не найдено в ~/meppo и PATH."
     return "Найдено:\n" + "\n".join(results)
-
-def query_llm_server(port: int, sys_prompt: str, messages_list: list, timeout_sec: int = 12) -> str:
-    body = json.dumps({
-        "messages": [{"role": "system", "content": sys_prompt}] + messages_list,
-        "temperature": 0.1,
-        "max_tokens": 250,
-        "repeat_penalty" : 1.15,
-        "response_format": {"type": "json_object"},
-    }).encode("utf-8")
-
-    deadline = time.monotonic() + timeout_sec
-    while not cancel_event.is_set():
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Локальная модель не ответила вовремя")
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/v1/chat/completions",
-            data=body,
-            headers={"Content-Type": "application/json"},
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=remaining) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data["choices"][0]["message"]["content"].strip()
-        except urllib.error.URLError as error:
-            starting = isinstance(error.reason, ConnectionRefusedError) or getattr(error, "code", None) == 503
-            if not starting:
-                raise
-            cancel_event.wait(min(0.25, remaining))
-    return "{}"
-
-
-pending_item = None  # Хранит ожидающий подтверждения skill / plugin / config / shell
-interview_turns: int = 0
-last_interview_question: str = ""
 
 
 def reset_interview() -> None:
@@ -1368,70 +1271,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
     if attachments or mode != "Chat":
         return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 
-    if interview_turns:
-        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
-
-    if not llm_enabled:
-        return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
-
-    # Быстрая локальная маршрутизация для коротких бытовых команд.
-    if not fast_llm_proc or fast_llm_proc.poll() is not None:
-        start_fast_llm()
-
-    try:
-        request_context = context_for_request(text)
-        user_message = text + ("\n\n" + request_context if request_context else "")
-        msgs = list(chat_history) + [{"role": "user", "content": user_message}]
-        raw = query_llm_server(
-            FAST_LLM_PORT,
-            FAST_SYSTEM_PROMPT,
-            msgs,
-            timeout_sec=10,
-        )
-        if cancel_event.is_set():
-            return {"intent": "cancelled"}
-        parsed = json.loads(raw)
-        intent = parsed.get("intent") if isinstance(parsed, dict) else None
-        if intent not in (
-            "search", "open_file", "escalate", "reply", "app", "volume", "media", "niri", "ui",
-            "tts", "loopback_mic", "observer_status", "observer_quiet", "record",
-        ):
-            return delegate_to_architect(text, request_context, attachments=attachments or [], model=model, mode=mode)
-
-        if intent == "search" and parsed.get("query"):
-            info = search_local_system(parsed["query"])
-            return {"intent": "reply", "text": info}
-
-        if parsed.get("intent") == "open_file" and parsed.get("query"):
-            q = parsed["query"].strip().lower()
-            if not q:
-                return {"intent": "reply", "text": "Укажи имя файла."}
-            app_bin = "codium"
-            found_path = ""
-            for base_dir in [os.path.expanduser("~/meppo"), STATE_DIR]:
-                for root_dir, dirs, files in os.walk(base_dir):
-                    dirs[:] = [name for name in dirs if not name.startswith(".") and name not in {"__pycache__", "graphify-out"}]
-                    for fname in files:
-                        if q in fname.lower():
-                            found_path = os.path.join(root_dir, fname)
-                            break
-                    if found_path:
-                        break
-                if found_path:
-                    break
-            if found_path:
-                return {"intent": "app", "argv": [app_bin, found_path], "text": f"Открываю {found_path}"}
-            return {"intent": "reply", "text": f"Не нашёл файл '{parsed['query']}'."}
-
-        # Неизвестные задачи передаются облачному архитектору с подтверждением действий.
-        if parsed.get("intent") == "escalate" or "не умею" in parsed.get("text", "").lower():
-            return delegate_to_architect(text, request_context, attachments=attachments or [], model=model, mode=mode)
-
-        return parsed
-    except Exception:
-        if cancel_event.is_set():
-            return {"intent": "cancelled"}
-        return delegate_to_architect(text, locals().get("request_context", ""), attachments=attachments or [], model=model, mode=mode)
+    return delegate_to_architect(text, attachments=attachments or [], model=model, mode=mode, selected_quote=selected_quote)
 
 
 def _remember_fast_reply(user_text: str, result: dict) -> None:
