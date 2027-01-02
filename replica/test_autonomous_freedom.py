@@ -53,17 +53,15 @@ class AutonomousFreedomTests(unittest.TestCase):
                 architect_engine.apply_staged_changes = old_apply
                 voice_worker.pending_item = old_pending
 
-    def test_progress_query_answers_instantly_during_background_job(self):
+    def test_active_background_jobs_context_exposes_live_state_without_hardcode(self):
         with tempfile.TemporaryDirectory() as tmp:
             old_job_root = voice_worker.JOB_ROOT
             try:
                 voice_worker.JOB_ROOT = tmp
                 voice_worker._write_job_status("job-test-1234", state="running", stage="sandbox", step=3, message="Тестирую HTTP-сервер")
-                reply = voice_worker.describe_active_background_progress("Как там успехи?", "default")
-                self.assertIsNotNone(reply)
-                self.assertIn("Помощник сейчас", reply)
-                self.assertIn("Тестирую HTTP-сервер", reply)
-                self.assertIsNone(voice_worker.describe_active_background_progress("Напиши функцию сортировки", "default"))
+                ctx = voice_worker.active_background_jobs_context("default")
+                self.assertIn("job-test-1234", ctx)
+                self.assertIn("Тестирую HTTP-сервер", ctx)
             finally:
                 voice_worker.JOB_ROOT = old_job_root
 

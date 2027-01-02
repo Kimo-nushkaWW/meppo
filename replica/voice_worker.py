@@ -149,22 +149,15 @@ def should_background(text: str, background: bool = False) -> bool:
 
 
 
-def describe_active_background_progress(text: str, thread_id: str = "") -> str | None:
-    low = re.sub(r"[^\w\s?]", "", str(text or "").casefold()).strip()
-    if not low or len(low) > 90:
-        return None
-    if not re.search(r"\b(?:как\s+(?:там\s+)?(?:успехи|дела|прогресс|идёт|идет|работа)|что\s+(?:уже\s+)?(?:готово|сделано|происходит|делаешь)|на\s+каком\s+этапе|долго\s+ещё|долго\s+еще|статус\s+задачи)\b", low):
-        return None
+def active_background_jobs_context(thread_id: str = "") -> str:
     active_jobs = [j for j in list_background_jobs() if str(j.get("state")) in {"queued", "running", "starting", "paused", "awaiting_confirmation"}]
     if not active_jobs:
-        return None
+        return ""
     j = active_jobs[0]
     jid = str(j.get("job_id") or "")
     stage = str(j.get("stage") or "")
     msg = str(j.get("message") or "")
     step = j.get("step")
-    if stage == "quota" or "облачные слоты" in msg or "ожидаю решение архитектора" in msg:
-        msg = "думает над следующим шагом решения"
     notes_list = []
     try:
         tmem = memory_store.format_thread_memory(thread_id or active_thread_id)
@@ -179,27 +172,15 @@ def describe_active_background_progress(text: str, thread_id: str = "") -> str |
             ws_files = [p.name for p in sorted(ws_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)[:5]]
     except Exception:
         pass
-    done_txt = "; ".join(notes_list[-3:]) if notes_list else "пока на первом этапе"
-    files_txt = ", ".join(ws_files) if ws_files else "пока создаются"
-    facts = [
-        f"ID задачи: {jid}",
-        f"Текущий этап: {msg}" + (f" (шаг {step})" if step else ""),
-        f"Уже выполненные вехи: {done_txt}",
-        f"Файлы в мастерской: {files_txt}",
-    ]
-    if not os.environ.get("REPLICA_TEST_AUTONOMOUS"):
-        send_event("progress", stage="chat", message="Заглядываю к помощнику...")
-        spoken = architect_engine.call_flash_chat(
-            "Ты — разговорная голова ассистента Реплика. Пользователь спросил, как продвигается фоновая задача помощника. "
-            "Перескажи статус живым, естественным русским языком в 1-2 коротких предложениях, как будто заглянула к помощнику в рабочую папку. "
-            "Не используй технические теги, английские названия стадий и слова вроде quota или job_id.",
-            "Вопрос пользователя: " + str(text) + "\nСрез работы помощника:\n" + "\n".join(facts),
-        )
-        if spoken:
-            return spoken
-    done_part = (" Уже готово: " + "; ".join(notes_list[-2:]) + ".") if notes_list else ""
-    return f"Помощник сейчас {msg}.{done_part}" 
-
+    done_str = "; ".join(notes_list[-3:]) if notes_list else "пока в процессе"
+    files_str = ", ".join(ws_files) if ws_files else "пока создаются"
+    state_str = str(j.get("state") or "running")
+    return "\n".join([
+        f"[Активный фоновый помощник {jid}]",
+        f"Состояние: {state_str} | Этап: {stage} (шаг {step or 0}): {msg}",
+        f"Уже зафиксировано: {done_str}",
+        f"Файлы в мастерской: {files_str}",
+    ])
 
 def list_background_jobs() -> list[dict]:
     result = []
@@ -468,6 +449,7 @@ def stop_current_recording() -> None:
 
 
 def context_for_request(text: str) -> str:
+    bg_ctx = active_background_jobs_context(active_thread_id)
     if context_broker is None:
         return ""
 
@@ -1296,8 +1278,7 @@ def handle_user_text(text: str, selected_quote: str = "", background: bool = Fal
             send_event("result", intent="reply", text=f"Запустила фоновую задачу {job_id}. Можно продолжать чат.", job_id=job_id)
             return
         memory_store.auto_observe_message(clean)
-        bg_status_text = None if attachments else describe_active_background_progress(clean, active_thread_id)
-        result = (dict(intent="reply", text=bg_status_text) if bg_status_text else None) or (None if attachments or mode != "Chat" else parse_fast_intent(clean)) or process_with_ai(clean, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
+        result = (None if attachments or mode != "Chat" else parse_fast_intent(clean)) or process_with_ai(clean, selected_quote=selected_quote, attachments=attachments or [], model=model, mode=mode)
         if not cancel_event.is_set() and result.get("intent") != "cancelled":
             _remember_fast_reply(clean, result)
             send_event("result", **result)
