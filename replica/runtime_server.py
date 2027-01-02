@@ -324,7 +324,7 @@ class ReplicaRuntime:
             return
         if not isinstance(cmd, str) or cmd not in {
             "start", "stop", "cancel", "llm_on", "llm_off", "tts_on", "tts_off",
-            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch", "delete_thread",
+            "status", "quiet_on", "quiet_off", "ping", "text_input", "job_hint", "job_status", "job_cancel", "job_pause", "job_resume", "approve_patch", "confirm_action", "delete_thread",
             "clipboard_image", "screenshot", "screenshot_area", "wake",
         }:
             self.report_error(request_id, "Unknown command", cmd=cmd)
@@ -366,6 +366,12 @@ class ReplicaRuntime:
             files = command.get("files") if isinstance(command.get("files"), list) else []
             ok = voice_worker.select_pending_changes(files)
             self.publish("debug", request_id, stage="approve_patch", ok=ok, text="Patch selection saved." if ok else "No pending patch.")
+        elif cmd == "confirm_action":
+            approved = bool(command.get("approved", True))
+            files = command.get("files") if isinstance(command.get("files"), list) else []
+            ok, msg_text = voice_worker.resolve_pending_confirmation(approved, files)
+            self.publish("confirmation_required", request_id, awaiting_confirmation=False)
+            self.publish("debug", request_id, stage="confirm_action", ok=ok, approved=approved, text=msg_text)
         elif cmd == "delete_thread":
             tid = str(command.get("thread_id") or "")
             ok = voice_worker.delete_thread_memory(tid)

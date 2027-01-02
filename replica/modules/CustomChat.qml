@@ -215,15 +215,28 @@ ColumnLayout {
     function newThread() { root.savePanelState(); root.assistantController.createChatThread("New chat"); Qt.callLater(root.restorePanelState) }
     function switchThread(id) { root.savePanelState(); root.assistantController.switchChatThread(String(id)); Qt.callLater(root.restorePanelState) }
     function deleteThread(id) { root.undoThreadId = String(id); root.assistantController.softDeleteChatThread(String(id)); undoTimer.restart() }
-    function sendApproval(value) { root.sendText(value, [], composer.selectedModel, composer.selectedMode, false) }
+    function sendApproval(value) {
+        const approved = String(value || "").toLowerCase() === "yes"
+        if (!root.assistantController) return
+        root.assistantController.sendCommand("confirm_action", "", {
+            approved: approved,
+            files: [],
+            job_id: root.activeJobId
+        })
+    }
     function approveSelected() {
         const files = []
         for (let i = 0; i < approvalFilesModel.count; i++) {
             const item = approvalFilesModel.get(i);
             if (item.checked) files.push(String(item.name));
         }
-        if (approvalFilesModel.count > 0) root.assistantController.sendCommand("approve_patch", "", {files: files})
-        if (approvalFilesModel.count === 0 || files.length) root.sendApproval("yes")
+        if (approvalFilesModel.count > 0 && files.length === 0) return
+        if (!root.assistantController) return
+        root.assistantController.sendCommand("confirm_action", "", {
+            approved: true,
+            files: files,
+            job_id: root.activeJobId
+        })
     }
 
     Timer { id: undoTimer; interval: 6000; repeat: false; onTriggered: { if (root.undoThreadId.length > 0 && root.assistantController) root.assistantController.sendCommand("delete_thread", "", {thread_id: root.undoThreadId}); root.undoThreadId = "" } }
@@ -439,7 +452,20 @@ ColumnLayout {
                     anchors.rightMargin: 8
                     spacing: 7
                     Text { text: root.approvalExpanded ? "▾" : "▸"; color: root.theme.primary; font.pixelSize: 10; MouseArea { anchors.fill: parent; onClicked: root.approvalExpanded = !root.approvalExpanded } }
-                    Text { Layout.fillWidth: true; text: "Apply " + ((root.assistantController?.confirmation?.files || []).length || 0) + " file changes?"; color: root.theme.foreground; font.pixelSize: 9; MouseArea { anchors.fill: parent; onClicked: root.approvalExpanded = !root.approvalExpanded } }
+                    Text {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: {
+                            const conf = root.assistantController?.confirmation || {}
+                            const count = (conf.files || []).length || 0
+                            if (count > 0) return "Apply " + count + " file changes?"
+                            const desc = String(conf.description || conf.action || "").trim()
+                            return desc ? desc : "Approve action?"
+                        }
+                        color: root.theme.foreground
+                        font.pixelSize: 9
+                        MouseArea { anchors.fill: parent; onClicked: root.approvalExpanded = !root.approvalExpanded }
+                    }
                     Text { text: "Reject"; color: root.theme.muted; font.pixelSize: 8; MouseArea { anchors.fill: parent; onClicked: root.sendApproval("no") } }
                     ChatButton { theme: root.theme; text: "Approve"; onClicked: root.approveSelected() }
                 }

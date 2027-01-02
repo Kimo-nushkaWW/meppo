@@ -270,6 +270,25 @@ def select_pending_changes(files: list[str]) -> bool:
     return True
 
 
+
+def resolve_pending_confirmation(approved: bool, files: list | None = None) -> tuple[bool, str]:
+    global pending_item
+    if pending_item is None:
+        return False, "Нет активного запроса на подтверждение."
+    if approved and isinstance(files, list) and files:
+        select_pending_changes(files)
+    answer_text = "yes" if approved else "no"
+    out = handle_confirmation_reply(answer_text)
+    if isinstance(out, dict):
+        if out.get("intent") == "cancelled":
+            send_event("confirmation_required", awaiting_confirmation=False)
+            return True, str(out.get("text") or "Действие отклонено.")
+        if out.get("intent") == "reply" and out.get("text"):
+            send_event("confirmation_required", awaiting_confirmation=False)
+            return True, str(out.get("text"))
+    send_event("confirmation_required", awaiting_confirmation=False)
+    return True, "Подтверждение передано в задачу." if approved else "Действие отклонено."
+
 def start_background_job(text: str, selected_quote: str = "", *, attachments: list | None = None, model: str = "Auto", mode: str = "Chat") -> str:
     job_thread_id = active_thread_id
     job_id = f"job-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
@@ -843,18 +862,41 @@ def request_confirmation(item: dict, text: str) -> dict:
 
 
 def _is_autonomous_sandbox_target(rel_path: str) -> bool:
-    norm = str(rel_path or "").replace(chr(92), "/").lstrip("./")
-    if norm.startswith("replica/"):
-        norm = norm[len("replica/"):]
-    if norm == "state/custom_modules.json":
-        return True
-    if norm.startswith("workspace/") and ".." not in norm.split("/"):
-        return True
-    if norm.startswith("modules/Custom") and norm.endswith(".qml") and norm != "modules/CustomChat.qml":
-        return True
-    if (norm.endswith("_bridge.py") or norm.startswith("helpers/") or norm.startswith("tools/")) and ".." not in norm.split("/"):
-        return True
-    return False
+    raw = str(rel_path or "").strip()
+    if not raw:
+        return False
+    norm = raw.replace(chr(92), "/")
+    home = str(Path.home().resolve())
+    repo_root = str((Path.home() / "meppo").resolve())
+    if norm.startswith("~/"):
+        abs_path = str((Path.home() / norm[2:]).resolve())
+    elif norm.startswith("/"):
+        abs_path = str(Path(norm).resolve())
+    else:
+        abs_path = str((Path(repo_root) / norm.lstrip("./")).resolve())
+    if abs_path != home and not abs_path.startswith(home + "/"):
+        return False
+    rel_home = abs_path[len(home) + 1:] if abs_path.startswith(home + "/") else ""
+    parts = [p for p in rel_home.split("/") if p]
+    if any(p in {".ssh", ".gnupg", ".aws"} for p in parts) or any(p == ".env" or p.startswith(".env.") for p in parts):
+        return False
+    protected_suffixes = (
+        "/configuration.nix",
+        "/hardware-configuration.nix",
+        "/flake.nix",
+        "/flake.lock",
+        "/niri/config.kdl",
+        "/replica/voice_worker.py",
+        "/replica/runtime_server.py",
+        "/replica/architect_engine.py",
+        "/replica/architect_staging.py",
+        "/replica/architect_validation.py",
+        "/replica/capability_broker.py",
+        "/replica/modules/CustomChat.qml",
+    )
+    if any(abs_path.endswith(sfx) for sfx in protected_suffixes):
+        return False
+    return True
 
 def _is_autonomous_change_batch(changes: list) -> bool:
     is_smoke = "pytest" in sys.modules or "capability_evolution_smoke_test" in sys.modules or str(getattr(sys.modules.get("__main__"), "__file__", "")).endswith("capability_evolution_smoke_test.py")

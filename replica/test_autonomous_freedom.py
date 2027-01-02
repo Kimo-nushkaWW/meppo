@@ -194,5 +194,23 @@ class AutonomousFreedomTests(unittest.TestCase):
             src = py_file.read_text(encoding="utf-8")
             compile(src, str(py_file), "exec")
 
+
+    def test_autonomous_allows_home_game_configs_without_approve(self):
+        with mock.patch.dict(os.environ, {"REPLICA_TEST_AUTONOMOUS": "1"}):
+            game_cfg = str(Path.home() / ".local/share/Steam/steamapps/common/dota 2 beta/game/dota/cfg/gamestate_integration/gamestate_integration_replica.cfg")
+            self.assertTrue(voice_worker._is_autonomous_change_batch([{"file": game_cfg, "old_text": "", "new_text": "test"}]))
+            self.assertFalse(voice_worker._is_autonomous_change_batch([{"file": "replica/voice_worker.py", "old_text": "a", "new_text": "b"}]))
+            self.assertFalse(voice_worker._is_autonomous_change_batch([{"file": "hosts/sicily/configuration.nix", "old_text": "a", "new_text": "b"}]))
+
+    def test_confirm_action_command_resolves_pending_without_new_job(self):
+        voice_worker.pending_item = {"intent": "propose_shell", "cmd": "echo ok"}
+        with mock.patch.object(voice_worker, "handle_confirmation_reply", return_value={"intent": "reply", "text": "Выполнено"}) as mock_reply,              mock.patch.object(voice_worker, "send_event"):
+            ok, msg = voice_worker.resolve_pending_confirmation(True, [])
+            self.assertTrue(ok)
+            self.assertEqual(msg, "Выполнено")
+            mock_reply.assert_called_once_with("yes")
+        voice_worker.pending_item = None
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
