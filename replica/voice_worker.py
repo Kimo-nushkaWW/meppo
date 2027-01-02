@@ -182,21 +182,44 @@ def describe_active_background_progress(text: str, thread_id: str = "") -> str |
         return None
     j = active_jobs[0]
     jid = str(j.get("job_id") or "")
-    st = str(j.get("state") or "running")
     stage = str(j.get("stage") or "")
-    msg = str(j.get("message") or "выполняю задачу")
+    msg = str(j.get("message") or "")
     step = j.get("step")
-    step_str = f" (шаг {step})" if step else ""
-    notes = ""
+    if stage == "quota" or "облачные слоты" in msg or "ожидаю решение архитектора" in msg:
+        msg = "думает над следующим шагом решения"
+    notes_list = []
     try:
         tmem = memory_store.format_thread_memory(thread_id or active_thread_id)
         if tmem:
-            lines = [ln.strip() for ln in tmem.splitlines() if ln.strip() and not ln.startswith("---")]
-            if lines:
-                notes = "\nУже зафиксировано: " + "; ".join(lines[-3:])
+            notes_list = [ln.strip() for ln in tmem.splitlines() if ln.strip() and not ln.startswith("---")]
     except Exception:
         pass
-    return f"Фоновый помощник ({jid}) сейчас в работе [{st}/{stage}{step_str}]: {msg}.{notes}"
+    ws_files = []
+    try:
+        ws_dir = Path(architect_engine.REPO_DIR).expanduser().resolve() / "replica" / "workspace"
+        if ws_dir.is_dir():
+            ws_files = [p.name for p in sorted(ws_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)[:5]]
+    except Exception:
+        pass
+    done_txt = "; ".join(notes_list[-3:]) if notes_list else "пока на первом этапе"
+    files_txt = ", ".join(ws_files) if ws_files else "пока создаются"
+    facts = [
+        f"ID задачи: {jid}",
+        f"Текущий этап: {msg}" + (f" (шаг {step})" if step else ""),
+        f"Уже выполненные вехи: {done_txt}",
+        f"Файлы в мастерской: {files_txt}",
+    ]
+    if not os.environ.get("REPLICA_TEST_AUTONOMOUS"):
+        spoken = architect_engine.call_flash_chat(
+            "Ты — разговорная голова ассистента Реплика. Пользователь спросил, как продвигается фоновая задача помощника. "
+            "Перескажи статус живым, естественным русским языком в 1-2 коротких предложениях, как будто заглянула к помощнику в рабочую папку. "
+            "Не используй технические теги, английские названия стадий и слова вроде quota или job_id.",
+            "Вопрос пользователя: " + str(text) + "\nСрез работы помощника:\n" + "\n".join(facts),
+        )
+        if spoken:
+            return spoken
+    done_part = (" Уже готово: " + "; ".join(notes_list[-2:]) + ".") if notes_list else ""
+    return f"Помощник сейчас {msg}.{done_part}" 
 
 
 def list_background_jobs() -> list[dict]:

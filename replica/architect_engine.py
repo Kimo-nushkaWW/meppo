@@ -268,7 +268,9 @@ def _pool_slots(providers: list[dict], step: int) -> list[tuple[dict, str, int, 
         if provider["name"] == "gemini" and keys:
             offset = step % len(keys)
             key_order = key_order[offset:] + key_order[:offset]
-        for model in provider["models"]:
+        work_models = [m for m in provider["models"] if "flash-lite" not in m.lower()]
+        chosen_models = work_models if work_models else provider["models"]
+        for model in chosen_models:
             slots.extend((provider, model, key_idx, keys[key_idx]) for key_idx in key_order)
     return slots
 
@@ -547,6 +549,44 @@ def _list_directory(rel_path: str) -> str:
         entries.append(name + ("/" if os.path.isdir(full) else ""))
     return chr(10).join(entries) if entries else "(папка пуста)"
 
+
+
+
+def call_flash_chat(system_prompt: str, user_prompt: str, max_tokens: int = 240, timeout: float = 12.0) -> str:
+    """Fast conversational head using gemini-3.1-flash-lite only (never used for coding)."""
+    providers = _cloud_providers()
+    for provider in providers:
+        keys = provider.get("keys") or []
+        lite_models = [m for m in (provider.get("models") or []) if "flash-lite" in m.lower()]
+        if not lite_models:
+            lite_models = ["gemini-3.1-flash-lite"]
+        for model in lite_models:
+            for key_idx, api_key in enumerate(keys):
+                if _slot_cooldown_remaining((provider["name"], model, key_idx)) > 0:
+                    continue
+                payload = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.4,
+                    "max_tokens": max_tokens,
+                }
+                req = urllib.request.Request(
+                    provider["url"],
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}", "User-Agent": "Replica/1.0"},
+                )
+                try:
+                    with _open_cloud_request(req, timeout=int(timeout)) as resp:
+                        raw = json.loads(resp.read().decode("utf-8"))
+                    text = str(raw["choices"][0]["message"]["content"] or "").strip()
+                    if text:
+                        return text
+                except Exception:
+                    continue
+    return ""
 
 
 def _run_parallel_helpers(tasks: list, model: str = "Auto", mode: str = "Chat", cancel=None) -> list[dict]:

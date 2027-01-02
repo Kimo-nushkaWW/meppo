@@ -551,11 +551,20 @@ ColumnLayout {
         function onActivityReceived(stage, message, details) {
             const entry = root.activityEntry(stage, message, details)
             let targetIdx = -1
-            if (messagesModel.count > 0) {
+            const evJobId = String((details && details.job_id) || "")
+            if (evJobId.length > 0) {
+                for (let i = messagesModel.count - 1; i >= 0; i--) {
+                    const m = messagesModel.get(i)
+                    if (String(m.jobId || "") === evJobId) {
+                        targetIdx = i
+                        break
+                    }
+                }
+            }
+            if (targetIdx === -1 && messagesModel.count > 0) {
                 let lastIdx = messagesModel.count - 1
                 let last = messagesModel.get(lastIdx)
-                // Привязываем активность к последнему сообщению ассистента или создаем новое, если последнее от юзера
-                if (last.role === "assistant" || last.role === "error" || last.kind === "thinking") targetIdx = lastIdx
+                if (!evJobId && (last.role === "assistant" || last.role === "error" || last.kind === "thinking")) targetIdx = lastIdx
             }
             
             if (targetIdx !== -1) {
@@ -575,6 +584,7 @@ ColumnLayout {
                     role: "assistant", 
                     msgText: "", 
                     kind: "thinking", 
+                    jobId: evJobId,
                     timestamp: new Date().toISOString(), 
                     attachments: [], 
                     activity: [entry],
