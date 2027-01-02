@@ -171,10 +171,11 @@ QtObject {
                             assistant.confirmation = {action: String(pending.intent || "propose_config"), description: String(pending.confirm_text || "Background task proposes a protected action."), files: (pending._changes || []).map((item) => String(item.file || "")).filter((item) => item), risk: "Background task requires approval", attachments: Array.isArray(pending.attachments) ? pending.attachments : []};
                         } else if (jobState === "done") {
                             const jobResult = msg.result || {};
-                            const replyText = String(jobResult.text || "").trim();
+                            const replyText = String(jobResult.text || jobResult.answer || jobResult.message || jobResult.summary || msg.message || "Задача завершена.").trim();
+                            const targetThread = (!msg.thread_id || msg.thread_id === "default") ? assistant.activeThreadId : eventThreadId;
                             if (replyText) {
-                                if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
-                                else assistant.rememberChatMessageForThread(eventThreadId, "assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
+                                if (targetThread === assistant.activeThreadId) assistant.messageReceived("assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
+                                else assistant.rememberChatMessageForThread(targetThread, "assistant", replyText, String(jobResult.intent || "reply"), Array.isArray(jobResult.attachments) ? jobResult.attachments : []);
                                 assistant.lastText = replyText;
                                 assistant.appendHistory("assistant", replyText);
                             }

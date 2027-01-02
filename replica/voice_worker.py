@@ -433,7 +433,10 @@ def start_background_job(text: str, selected_quote: str = "", *, attachments: li
                         _write_job_status(job_id, state="awaiting_confirmation", stage="confirmation", message=confirmation_text, result=pending)
                         send_event("job", job_id=job_id, state="awaiting_confirmation", result=pending)
                 else:
-                    _write_job_status(job_id, state="done", stage="done", message="Задача завершена", result=parsed)
+                    if isinstance(parsed, dict) and not str(parsed.get("text") or "").strip():
+                        fallback_txt = str(parsed.get("answer") or parsed.get("message") or parsed.get("summary") or "Задача завершена.").strip()
+                        parsed["text"] = fallback_txt
+                    _write_job_status(job_id, state="done", stage="done", message=str(parsed.get("text") or "Задача завершена"), result=parsed)
                     send_event("job", job_id=job_id, thread_id=job_thread_id, state="done", result=parsed)
         except Exception as error:
             _write_job_status(job_id, state="error", stage="error", message=str(error), error=type(error).__name__)
