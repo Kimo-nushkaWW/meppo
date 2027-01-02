@@ -392,7 +392,7 @@ ColumnLayout {
                         onQuoteRequested: root.quotedMessage = messageText
                         onRetryRequested: root.sendText(messageText, [], composer.selectedModel, composer.selectedMode, false)
                         onEditRequested: composer.setText(messageText)
-                        onApplyRequested: root.sendApproval("yes")
+                        onApplyRequested: root.approveSelected()
                         onRejectRequested: root.sendApproval("no")
                         onCancelRequested: root.assistantController.sendCommand("cancel", "")
                         onActivityToggleRequested: messagesModel.setProperty(messageBubble.index, "activityExpanded", !messageBubble.model.activityExpanded)
@@ -566,11 +566,27 @@ ColumnLayout {
                 let last = messagesModel.get(lastIdx)
                 const curJobId = String((root.assistantController && root.assistantController.activeJobId) || "")
                 if (last.role === "assistant" && (!last.msgText || last.kind === "thinking")) {
-                    messagesModel.setProperty(lastIdx, "msgText", text)
-                    messagesModel.setProperty(lastIdx, "kind", kind || "reply")
-                    messagesModel.setProperty(lastIdx, "attachments", attachments || [])
-                    if (curJobId && !last.jobId) messagesModel.setProperty(lastIdx, "jobId", curJobId)
+                    const preservedActivity = []
+                    if (last.activity && typeof last.activity.count === "number") {
+                        for (let ai = 0; ai < last.activity.count; ai++) preservedActivity.push(last.activity.get(ai))
+                    } else if (Array.isArray(last.activity)) {
+                        for (let ai = 0; ai < last.activity.length; ai++) preservedActivity.push(last.activity[ai])
+                    }
+                    const updatedItem = {
+                        role: "assistant",
+                        msgText: String(text || ""),
+                        kind: kind || "reply",
+                        timestamp: String(last.timestamp || new Date().toISOString()),
+                        attachments: attachments || [],
+                        activity: preservedActivity,
+                        activityExpanded: last.activityExpanded === true,
+                        diffExpanded: Boolean(last.diffExpanded),
+                        jobId: curJobId || String(last.jobId || "")
+                    }
+                    messagesModel.remove(lastIdx)
+                    messagesModel.insert(lastIdx, updatedItem)
                     root.savePanelState()
+                    Qt.callLater(() => { if (chatList.count) chatList.positionViewAtEnd() })
                     return
                 }
             }
