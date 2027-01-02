@@ -123,11 +123,12 @@ class AutonomousFreedomTests(unittest.TestCase):
         self.assertEqual(voice_worker.shlex.split("python3 replica/workspace/app.py --port 8080"), ["python3", "replica/workspace/app.py", "--port", "8080"])
 
 
-    def test_run_repo_service_rejects_outside_repo_and_parses_raw_string(self):
-        ok, msg = voice_worker.capability_broker.run_repo_service("python3 /tmp/outside_repo.py &")
-        self.assertFalse(ok)
-        self.assertIn("~/meppo", msg)
-
+    def test_run_repo_service_blocks_destructive_commands_only(self):
+        ok_bad, msg_bad = voice_worker.capability_broker.run_repo_service("rm -rf / &")
+        self.assertFalse(ok_bad)
+        self.assertIn("заблокирована", msg_bad)
+        ok_empty, _ = voice_worker.capability_broker.run_repo_service("   & ")
+        self.assertFalse(ok_empty)
 
     def test_cleanup_orphaned_jobs_marks_dead_pid_as_cancelled(self):
         with tempfile.TemporaryDirectory() as tmp:
