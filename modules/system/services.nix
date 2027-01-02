@@ -1,4 +1,5 @@
 {lib,pkgs, hostName ? "sicily", inputs, ...}: {
+security.sudo.enable = true;
   #SERVICES
   #sddm
   services.displayManager.sddm = {

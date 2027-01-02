@@ -92,7 +92,7 @@ def _run_process(argv: list[str], payload: dict, cwd: Path, timeout: float) -> d
         "PATH": os.environ.get("PATH", ""),
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
-        "HOME": str(cwd),
+        "HOME": os.path.expanduser("~"),
         "TMPDIR": str(cwd),
     }
     started = time.monotonic()

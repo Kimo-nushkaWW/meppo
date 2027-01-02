@@ -403,6 +403,41 @@ class ReplicaRuntime:
             self.publish("result", request_id, intent="reply", text=text, observer="quiet_mode")
             if self.tts_enabled and self.state in {"idle", "speaking"}:
                 self.tts.speak(text)
+        elif cmd == "wake":
+            source = re.sub(r"[^a-zA-Z0-9_.:-]+", "_", str(command.get("source") or "external")).strip("_")[:48] or "external"
+            prompt_txt = str(command.get("prompt") or command.get("text") or "").strip()
+            payload_obj = command.get("payload")
+            delay_sec = 0.0
+            try:
+                delay_sec = max(0.0, min(float(command.get("delay_sec") or 0.0), 86400.0))
+            except (TypeError, ValueError):
+                delay_sec = 0.0
+            if not prompt_txt and payload_obj is None:
+                self.report_error(request_id, "wake requires prompt or payload")
+                return
+            wake_body = f"[WAKE:{source}] " + (prompt_txt or "Сработал триггер события.")
+            if payload_obj is not None:
+                wake_body += chr(10) + "Контекст события: " + json.dumps(payload_obj, ensure_ascii=False, default=str)[:4000]
+
+            def _trigger_wake(src=source, body=wake_body):
+                now_ts = time.time()
+                hist = getattr(self, "_wake_history", [])
+                hist = [item for item in hist if now_ts - item[0] < 3600.0]
+                last_src = max((item[0] for item in hist if item[1] == src), default=0.0)
+                if now_ts - last_src < 30.0 or len(hist) >= 15:
+                    return
+                hist.append((now_ts, src))
+                self._wake_history = hist
+                voice_worker.start_background_job(body, "", attachments=[], model=getattr(self, "active_model", "Auto") or "Auto", mode="Chat")
+
+            if delay_sec > 0.0:
+                t = threading.Timer(delay_sec, _trigger_wake)
+                t.daemon = True
+                t.start()
+                self.publish("result", request_id, intent="reply", text=f"Будильник wake ({source}) поставлен на {delay_sec:.0f}с.")
+            else:
+                _trigger_wake()
+                self.publish("result", request_id, intent="reply", text=f"Фоновое пробуждение wake ({source}) запущено.")
         elif cmd == "text_input":
             text = command.get("text")
             if not isinstance(text, str) or not text.strip():

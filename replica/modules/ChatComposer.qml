@@ -136,8 +136,6 @@ Rectangle {
                 font.pixelSize: 8
             }
             Item { Layout.fillWidth: true }
-            ChatComboBox { theme: root.theme; Layout.preferredWidth: 118; Layout.minimumWidth: 55; model: root.models; currentIndex: Math.max(0, root.models.indexOf(root.selectedModel)); onActivated: root.selectedModel = currentText; font.pixelSize: 8 }
-            ChatComboBox { theme: root.theme; Layout.preferredWidth: 80; Layout.minimumWidth: 50; model: root.modes; currentIndex: Math.max(0, root.modes.indexOf(root.selectedMode)); onActivated: root.selectedMode = currentText; font.pixelSize: 8 }
             Rectangle {
                 implicitWidth: 30
                 implicitHeight: 26

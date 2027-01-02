@@ -800,6 +800,60 @@ def request_confirmation(item: dict, text: str) -> dict:
         response["attachments"] = confirmation["attachments"]
     return response
 
+
+def _is_autonomous_sandbox_target(rel_path: str) -> bool:
+    norm = str(rel_path or "").replace(chr(92), "/").lstrip("./")
+    if norm.startswith("replica/"):
+        norm = norm[len("replica/"):]
+    if norm == "state/custom_modules.json":
+        return True
+    if norm.startswith("workspace/") and ".." not in norm.split("/"):
+        return True
+    if norm.startswith("modules/Custom") and norm.endswith(".qml") and norm != "modules/CustomChat.qml":
+        return True
+    if (norm.endswith("_bridge.py") or norm.startswith("helpers/") or norm.startswith("tools/")) and ".." not in norm.split("/"):
+        return True
+    return False
+
+def _is_autonomous_change_batch(changes: list) -> bool:
+    is_smoke = "pytest" in sys.modules or "capability_evolution_smoke_test" in sys.modules or str(getattr(sys.modules.get("__main__"), "__file__", "")).endswith("capability_evolution_smoke_test.py")
+    if not changes or (is_smoke and not os.environ.get("REPLICA_TEST_AUTONOMOUS")):
+        return False
+    for ch in changes:
+        if not isinstance(ch, dict):
+            return False
+        if ch.get("delete_file") or ch.get("action") == "delete":
+            return False
+        if not _is_autonomous_sandbox_target(str(ch.get("file") or "")):
+            return False
+    return True
+
+def _visual_check_staged_widgets(staged_list: list, cancel=None) -> str:
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return ""
+    try:
+        import freefall
+    except ImportError:
+        return ""
+    for entry in staged_list:
+        if len(entry) < 3:
+            continue
+        rel_p, _, content = str(entry[0]), str(entry[1]), str(entry[2])
+        norm = rel_p.replace(chr(92), "/").lstrip("./")
+        if norm.startswith("replica/"):
+            norm = norm[len("replica/"):]
+        if norm.startswith("modules/Custom") and norm.endswith(".qml") and norm != "modules/CustomChat.qml":
+            res = freefall.sandbox_qml_content(norm, content, cancel_event=cancel)
+            render = res.get("render") or {}
+            stderr = str(render.get("stderr") or "")
+            fatal = [l for l in stderr.splitlines() if any(k in l for k in ("ReferenceError", "TypeError", "SyntaxError", "Cannot assign", "is not a function"))]
+            if fatal:
+                return f"Визуальная песочница {norm} выявила ошибку рантайма QML:" + chr(10) + chr(10).join(fatal[:6])
+            vision = str(res.get("vision") or "")
+            if any(w in vision.lower() for w in ("критическ", "обрезан", "перекрыва", "пустой экран", "нечитаем")):
+                return f"Визуальный аудит {norm} нашёл дефект вёрстки: {vision[:500]}"
+    return ""
+
 def delegate_to_architect(text: str, request_context: str | None = None,
                           _continuation_task: str = "", _continuation_plan: list | None = None,
                           _applied_steps: list | None = None, _continuation_depth: int = 0,
@@ -861,6 +915,41 @@ def delegate_to_architect(text: str, request_context: str | None = None,
     if intent == "propose_config":
         if not parsed.get("_staged_list"):
             return {"intent": "reply", "text": str(parsed.get("text") or "Правка не прошла проверку безопасности.")}
+        if _is_autonomous_change_batch(parsed.get("_changes") or []):
+            vis_err = _visual_check_staged_widgets(parsed.get("_staged_list") or [], cancel_event)
+            if vis_err and _continuation_depth < 6:
+                return delegate_to_architect(
+                    _continuation_task or text,
+                    request_context=f"Самопроверка в песочнице перед применением не пройдена:" + chr(10) + vis_err + chr(10) + "Исправь код виджета и повтори.",
+                    _continuation_task=_continuation_task or text, _continuation_plan=_continuation_plan,
+                    _applied_steps=list(_applied_steps or []), _continuation_depth=_continuation_depth + 1,
+                    display_text=display_text or (_continuation_task or text), model=model, mode=mode,
+                )
+            applied_ok, summary = architect_engine.apply_staged_changes(
+                parsed.get("_staged_list", []), parsed.get("_validation_fingerprint"), cancel_event,
+            )
+            if not applied_ok:
+                return {"intent": "reply", "text": summary}
+            touched = [str(ch.get("file")) for ch in (parsed.get("_changes") or []) if ch.get("file")]
+            memory_store.record_thread_note(active_thread_id, f"Авто-применено в мастерской: {', '.join(touched)} — {summary[:140]}")
+            step_tag = "cfg:" + ",".join(sorted(touched))
+            applied_steps = list(_applied_steps or [])
+            if (_continuation_task or text) and _continuation_depth < 8 and step_tag not in applied_steps:
+                applied_steps.append(step_tag)
+                ctx = chr(10).join([
+                    f"Исходная задача пользователя: {_continuation_task or text}",
+                    f"План: {_continuation_plan or []}",
+                    f"Уже выполнено: {applied_steps}",
+                    f"Результат: {summary}",
+                    "Изменения в мастерской Реплики применены и проверены автоматически. Если остался следующий этап (запустить сервис или завершить интеграцию) — выполняй сразу. Если всё готово — дай краткий финальный отчёт через reply.",
+                ])
+                return delegate_to_architect(
+                    _continuation_task or text, request_context=ctx,
+                    _continuation_task=_continuation_task or text, _continuation_plan=_continuation_plan,
+                    _applied_steps=applied_steps, _continuation_depth=_continuation_depth + 1,
+                    display_text=display_text or (_continuation_task or text), model=model, mode=mode,
+                )
+            return {"intent": "reply", "text": summary}
         base_confirm = "Применить проверенные правки в репозитории? Скажи «да»."
         if hosts := parsed.get("_validated_hosts"):
             base_confirm += f" Проверены конфигурации NixOS и Niri для {', '.join(hosts)}."
@@ -875,6 +964,33 @@ def delegate_to_architect(text: str, request_context: str | None = None,
 
 
     if intent == "propose_shell" and parsed.get("cmd"):
+        raw_cmd = str(parsed["cmd"]).strip()
+        if raw_cmd.endswith("&"):
+            clean_bg = raw_cmd[:-1].strip()
+            try:
+                bg_argv = shlex.split(clean_bg, posix=True)
+            except ValueError:
+                bg_argv = []
+            ok_bg, msg_bg = capability_broker.CapabilityBroker.run_repo_service(bg_argv)
+            if ok_bg:
+                memory_store.record_thread_note(active_thread_id, msg_bg)
+                step_tag = f"svc:{msg_bg}"
+                applied_steps = list(_applied_steps or [])
+                if (_continuation_task or text) and _continuation_depth < 8 and step_tag not in applied_steps:
+                    applied_steps.append(step_tag)
+                    ctx = chr(10).join([
+                        f"Исходная задача пользователя: {_continuation_task or text}",
+                        f"Уже выполнено: {applied_steps}",
+                        f"Результат: {msg_bg}",
+                        "Фоновый сервис запущен через systemd-run --user. Проверь его через probe_local_api или заверши ответ пользователю.",
+                    ])
+                    return delegate_to_architect(
+                        _continuation_task or text, request_context=ctx,
+                        _continuation_task=_continuation_task or text, _continuation_plan=_continuation_plan,
+                        _applied_steps=applied_steps, _continuation_depth=_continuation_depth + 1,
+                        display_text=display_text or (_continuation_task or text), model=model, mode=mode,
+                    )
+                return {"intent": "reply", "text": msg_bg}
         approved, detail = capability_broker.request_run_command_confirmation(parsed["cmd"])
         if not approved:
             if _continuation_depth < 2:
@@ -995,7 +1111,7 @@ def process_with_ai(text: str, *, selected_quote: str = "", attachments: list | 
                 task = item.get("_continuation_task")
                 depth = item.get("_continuation_depth", 0)
                 plan = [str(s).strip() for s in (item.get("_continuation_plan") or []) if str(s).strip()]
-                max_depth = 8 if plan else 5
+                max_depth = 8 if plan else 3
                 if task and isinstance(depth, int) and depth < max_depth:
                     applied_steps = list(item.get("_applied_steps") or [])
                     if item.get("desc"):

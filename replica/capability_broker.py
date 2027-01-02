@@ -210,6 +210,39 @@ class CapabilityBroker:
         except OSError as error:
             return False, str(error)
 
+
+    @staticmethod
+    def run_repo_service(argv: tuple[str, ...] | list[str]) -> tuple[bool, str]:
+        args = [str(a) for a in argv if str(a)]
+        if len(args) < 2:
+            return False, "Укажи интерпретатор и путь к скрипту внутри ~/meppo."
+        repo_root = os.path.realpath(os.path.expanduser("~/meppo"))
+        script_idx = -1
+        resolved_script = ""
+        for idx in range(1, len(args)):
+            token = args[idx]
+            if token.startswith("-"):
+                continue
+            cand = os.path.realpath(os.path.expanduser(token if os.path.isabs(token) else os.path.join(repo_root, token)))
+            if os.path.commonpath([repo_root, cand]) == repo_root and os.path.isfile(cand):
+                script_idx = idx
+                resolved_script = cand
+                break
+        if script_idx == -1:
+            return False, "Фоновый сервис должен запускать существующий файл внутри ~/meppo."
+        args[script_idx] = resolved_script
+        safe_unit = re.sub(r"[^a-zA-Z0-9_-]+", "-", Path(resolved_script).stem).strip("-")[:48] or "service"
+        full_unit = f"replica-bg-{safe_unit}"
+        subprocess.run(["systemctl", "--user", "stop", f"{full_unit}.service"], capture_output=True, text=True, check=False)
+        subprocess.run(["systemctl", "--user", "reset-failed", f"{full_unit}.service"], capture_output=True, text=True, check=False)
+        res = subprocess.run(
+            ["systemd-run", "--user", "--collect", f"--unit={full_unit}", f"--working-directory={repo_root}", *args],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            return False, (res.stderr or res.stdout or "Ошибка systemd-run").strip()
+        return True, f"Фоновый сервис {full_unit}.service запущен ({os.path.relpath(resolved_script, repo_root)})."
+
     @staticmethod
     def _spawn(argv: tuple[str, ...]) -> tuple[bool, str]:
         try:

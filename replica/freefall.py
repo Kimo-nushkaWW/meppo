@@ -167,10 +167,27 @@ def sandbox_qml(source: str | os.PathLike, cancel_event=None) -> dict:
         wrapper = Path(workdir) / "capture.qml"
         source_name = str(copied.relative_to(work_root)).replace(os.sep, "/")
         wrapper.write_text(_qml_capture_wrapper(source_name, screenshot.name, _load_theme()), encoding="utf-8")
-        lint = _run_isolated(["qmllint", str(copied)], workdir, timeout=20, cancel_event=cancel_event)
+        qml_dirs = [str(modules_copy)]
+        for d in os.environ.get("QML_IMPORT_PATH", "").split(":"):
+            if d and d not in qml_dirs and os.path.isdir(d):
+                qml_dirs.append(d)
+        qs_bin = shutil.which("quickshell")
+        if qs_bin:
+            try:
+                for m in re.findall(rb"/nix/store/[a-zA-Z0-9._+-]+/lib/qt-6/qml", Path(qs_bin).read_bytes()):
+                    d = m.decode("utf-8", errors="ignore")
+                    if d not in qml_dirs and os.path.isdir(d):
+                        qml_dirs.append(d)
+            except OSError:
+                pass
+        lint_cmd = ["qmllint"]
+        for d in qml_dirs:
+            lint_cmd.extend(["-I", d])
+        lint_cmd.append(str(copied))
+        lint = _run_isolated(lint_cmd, workdir, timeout=20, env={"QML_IMPORT_PATH": ":".join(qml_dirs)}, cancel_event=cancel_event)
         render = _run_isolated(
             ["quickshell", "--path", str(wrapper)], workdir, timeout=12,
-            env={"QML2_IMPORT_PATH": str(modules_copy)}, cancel_event=cancel_event,
+            env={"QML_IMPORT_PATH": ":".join(qml_dirs)}, cancel_event=cancel_event,
         )
         vision = "Визуальный аудит пропущен: offscreen QML не создал PNG."
         try:
@@ -209,6 +226,22 @@ def run_task(goal: str, live: bool = False, cancel_event=None, command: list[str
         result = _run_isolated(argv, workdir, timeout=60, cancel_event=cancel_event)
         result.update({"ok": result["returncode"] == 0 and not result["timeout"], "goal": goal, "live": bool(live), "sandbox": workdir})
         return result
+
+
+
+def sandbox_qml_content(rel_name: str, content: str, cancel_event=None) -> dict:
+    """Render candidate QML content offscreen before staging it on disk."""
+    state_root = Path(os.environ.get("REPLICA_STATE_DIR") or "~/.local/state/replica").expanduser().resolve()
+    jobs_dir = state_root / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(rel_name or "Candidate").stem) or "Candidate"
+    with tempfile.NamedTemporaryFile(dir=jobs_dir, prefix=f"{safe_stem}_", suffix=".qml", mode="w", encoding="utf-8", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+        tmp.write(content)
+    try:
+        return sandbox_qml(tmp_path, cancel_event=cancel_event)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def qa_widget(widget_id: str, cancel_event=None) -> dict:

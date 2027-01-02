@@ -208,11 +208,13 @@ QtObject {
                         if (result.observer && result.text) {
                             assistant.runCmd(["notify-send", "REPLICA // OBSERVER", result.text]);
                         }
-                        if (result.intent || result.text) {
+                        if (result.intent || result.text || result.confirm_text) {
+                            const replyBody = String(result.text || result.confirm_text || (result.confirmation && result.confirmation.description) || "").trim();
+                            const displayMsg = replyBody || String(result.intent || "Выполнено");
                             const resultAttachments = Array.isArray(result.attachments) ? result.attachments : (result.attachment ? [result.attachment] : []);
-                            if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", result.text || "", result.intent || "reply", resultAttachments);
-                            else assistant.rememberChatMessageForThread(eventThreadId, "assistant", result.text || "", result.intent || "reply", resultAttachments);
-                            assistant.appendHistory("result", result.text || result.intent || "Действие выполнено");
+                            if (eventThreadId === assistant.activeThreadId) assistant.messageReceived("assistant", displayMsg, result.intent || "reply", resultAttachments);
+                            else assistant.rememberChatMessageForThread(eventThreadId, "assistant", displayMsg, result.intent || "reply", resultAttachments);
+                            assistant.appendHistory("result", displayMsg);
                             assistant.executeIntent(result);
                         }
                     } else if (msg.event === "interview") {

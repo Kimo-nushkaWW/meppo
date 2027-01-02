@@ -10,6 +10,10 @@ ColumnLayout {
     
     property var gsi: ({})
     property string role: "mid"
+    property var gridData: ({})
+    property string currentCategory: "none"
+    property string gridError: ""
+    property bool gridLoaded: false
     
     function playSound(name) {
         soundProc.command = ["pw-play", "/run/current-system/sw/share/sounds/freedesktop/stereo/" + name + ".oga"];
@@ -17,6 +21,43 @@ ColumnLayout {
     }
 
     Process { id: soundProc }
+
+    function updateGrid() {
+        const xhr = new XMLHttpRequest();
+        xhr.open("GET", "http://localhost:3000/grid?name=PIZDAC");
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === 4) {
+                if (xhr.status === 200) {
+                    try {
+                        const res = JSON.parse(xhr.responseText);
+                        if (res.ok) {
+                            root.gridData = res.grid;
+                            root.gridError = "";
+                            root.gridLoaded = true;
+                        } else {
+                            root.gridError = res.error || "unknown error";
+                        }
+                    } catch(e) {
+                        root.gridError = "parse error";
+                        console.log("Dota Grid Error: " + e.toString());
+                    }
+                } else {
+                    root.gridError = "offline";
+                }
+            }
+        };
+        xhr.send();
+    }
+
+    Timer {
+        id: gridRetryTimer
+        interval: 10000
+        running: !root.gridLoaded
+        repeat: true
+        onTriggered: root.updateGrid()
+    }
+
+    Component.onCompleted: updateGrid()
 
     function update() {
         const xhr = new XMLHttpRequest();
@@ -47,7 +88,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
-        Text { text: "ROLE:"; color: "#94a3b8"; font.pixelSize: 11; font.family: "Monocraft" }
+        Text { text: "role:"; color: "#94a3b8"; font.pixelSize: 11; font.family: "Monocraft" }
         
         Repeater {
             model: ["mid", "safe", "off", "sup"]
@@ -77,7 +118,45 @@ ColumnLayout {
 
         ColumnLayout {
             spacing: 4
-            Text { text: "NEXT RUNE"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Monocraft"; Layout.alignment: Qt.AlignHCenter }
+            Text { text: "next rune:"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Monocraft"; Layout.alignment: Qt.AlignHCenter }
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#3b4052"; visible: root.gridLoaded || root.gridError !== "" }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.gridLoaded || root.gridError !== ""
+                spacing: 4
+
+                Text {
+                    text: root.gridError !== "" ? "grid error: " + root.gridError : "hero grid: " + (root.gridData.config_name || "")
+                    color: root.gridError !== "" ? "#f7768e" : "#94a3b8"
+                    font.pixelSize: 10
+                    font.family: "Monocraft"
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    visible: root.gridLoaded && root.gridError === ""
+                    Repeater {
+                        model: (root.gridData.categories || []).filter(c => !c.category_name.includes("===") && c.category_name.trim().length > 0)
+                        delegate: Rectangle {
+                            width: catTxt.implicitWidth + 12; height: 18; radius: 4
+                            color: root.currentCategory === modelData.category_name ? "#7aa2f7" : "#1e2230"
+                            Text {
+                                id: catTxt
+                                anchors.centerIn: parent
+                                text: modelData.category_name.toLowerCase()
+                                color: root.currentCategory === modelData.category_name ? "#1a1b26" : "#94a3b8"
+                                font.pixelSize: 9; font.family: "Monocraft"
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: root.currentCategory = (root.currentCategory === modelData.category_name ? "none" : modelData.category_name)
+                            }
+                        }
+                    }
+                }
+            }
             Text {
                 property int time: root.gsi?.map?.game_time || 0
                 text: {
@@ -92,10 +171,10 @@ ColumnLayout {
 
         ColumnLayout {
             spacing: 4
-            Text { text: "BUYBACK"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Monocraft"; Layout.alignment: Qt.AlignHCenter }
+            Text { text: "buyback:"; color: "#94a3b8"; font.pixelSize: 10; font.family: "Monocraft"; Layout.alignment: Qt.AlignHCenter }
             Text {
                 property int bb: root.gsi?.player?.buyback_cooldown || 0
-                text: bb === 0 ? "READY" : bb + "s"
+                text: bb === 0 ? "ready" : bb + "s"
                 color: bb === 0 ? "#9ece6a" : "#f7768e"
                 font.pixelSize: 20; font.family: "Monocraft"; font.bold: true
             }
@@ -114,7 +193,7 @@ ColumnLayout {
             spacing: 8
             Text { text: "⚠"; color: "#e0af68"; font.pixelSize: 14 }
             Text {
-                text: "HIGH GOLD: " + (root.gsi?.player?.gold || 0)
+                text: "high gold: " + (root.gsi?.player?.gold || 0)
                 color: "#e6e8ef"; font.pixelSize: 11; font.bold: true; font.family: "Monocraft"
             }
         }
