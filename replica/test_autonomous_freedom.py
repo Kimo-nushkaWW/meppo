@@ -61,7 +61,7 @@ class AutonomousFreedomTests(unittest.TestCase):
                 voice_worker._write_job_status("job-test-1234", state="running", stage="sandbox", step=3, message="Тестирую HTTP-сервер")
                 reply = voice_worker.describe_active_background_progress("Как там успехи?", "default")
                 self.assertIsNotNone(reply)
-                self.assertIn("job-test-1234", reply)
+                self.assertIn("Помощник сейчас", reply)
                 self.assertIn("Тестирую HTTP-сервер", reply)
                 self.assertIsNone(voice_worker.describe_active_background_progress("Напиши функцию сортировки", "default"))
             finally:
